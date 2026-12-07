@@ -19,7 +19,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
     -ldflags="-s -w -X github.com/obleey/omegacd/internal/version.Version=${VERSION}" \
     -o /omegacd ./cmd/omegacd
 
-FROM alpine:3.24
+FROM alpine:3.25
 ARG VERSION=""
 LABEL org.opencontainers.image.title="OmegaCD" \
       org.opencontainers.image.description="GitOps continuous delivery for Docker Compose" \
