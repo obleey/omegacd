@@ -25,6 +25,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/obleey/omegacd/internal/appdef"
+	"github.com/obleey/omegacd/internal/config"
 	"github.com/obleey/omegacd/internal/domain"
 	"github.com/obleey/omegacd/internal/secretkey"
 	"github.com/obleey/omegacd/internal/secrets"
@@ -514,7 +515,11 @@ func planStack(ctx context.Context, h Host, req Request, s Stack, storage map[st
 			recipients = req.Recipients
 			r.RecipientsShort = short(recipients)
 		}
-		b, err := secrets.Encrypt(out[rel], enc, recipients)
+		only := "" // a Control Plane's settings: its secrets alone, the rest readable in Git (Q394); another file whole
+		if path.Base(rel) == "omegacd.yaml" && settings(out[rel]) {
+			only = config.SecretKeys
+		}
+		b, err := secrets.EncryptKeys(out[rel], enc, recipients, only)
 		if err != nil {
 			return err
 		}
@@ -851,6 +856,12 @@ func secretContent(b []byte) bool {
 		}
 	}
 	return false
+}
+
+// settings is whether b is OmegaCD's omegacd.yaml, keys known: only its secret keys are encrypted then.
+func settings(b []byte) bool {
+	_, err := config.Parse(b)
+	return err == nil
 }
 
 // secretFile guesses from a file name that it holds a key or credential.

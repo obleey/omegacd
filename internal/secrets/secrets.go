@@ -91,6 +91,12 @@ func (Decryptor) DecryptDir(dir string, identities []string) ([]string, error) {
 // from the decrypted name's extension, as DecryptDir reads it back. Used by omegacd import; the result is a
 // regular SOPS file the sops CLI opens too.
 func Encrypt(plain []byte, name string, recipients []string) ([]byte, error) {
+	return EncryptKeys(plain, name, recipients, "")
+}
+
+// EncryptKeys is Encrypt with only the values whose keys match encryptedRegex encrypted, SOPS's encrypted_regex (all
+// when ""): the rest stays readable in Git, as omegacd.sops.yaml's settings do (Q394). The MAC covers every value.
+func EncryptKeys(plain []byte, name string, recipients []string, encryptedRegex string) ([]byte, error) {
 	if len(recipients) == 0 {
 		return nil, errors.New("encrypt: no age recipient")
 	}
@@ -107,7 +113,8 @@ func Encrypt(plain []byte, name string, recipients []string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("encrypt %s: %w", name, err)
 	}
-	tree := sops.Tree{Branches: branches, Metadata: sops.Metadata{KeyGroups: []sops.KeyGroup{group}, Version: version.Version}}
+	tree := sops.Tree{Branches: branches, Metadata: sops.Metadata{KeyGroups: []sops.KeyGroup{group}, Version: version.Version,
+		EncryptedRegex: encryptedRegex}}
 	dataKey, errs := tree.GenerateDataKeyWithKeyServices([]keyservice.KeyServiceClient{keyservice.NewLocalClient()})
 	if len(errs) > 0 { // coverage: unreachable, age recipients just parsed always wrap a key
 		return nil, fmt.Errorf("encrypt %s: %v", name, errors.Join(errs...))
