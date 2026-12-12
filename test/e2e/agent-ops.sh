@@ -104,8 +104,15 @@ synced() { "$BIN" app sync $PRE-$1 --wait --no-health --timeout 3m >/dev/null 2>
 for a in priv vol keep later gone; do "$BIN" app create $PRE-$a --repo "$REPO" --path $a --host edge >/dev/null; done
 
 # Q85-Q87: a private registry through the Agent
-check "without its credentials the private image doesn't pull" '! synced priv'
-curl -sf "${H[@]}" -d "{\"registry\":\"$REG\",\"username\":\"puller\",\"password\":\"$PW\"}" $API/settings/registry-credentials >/dev/null
+out=$("$BIN" app sync $PRE-priv --wait --no-health --timeout 3m 2>&1)
+check "without its credentials the private image doesn't pull, said in OmegaCD's words (Q370)" \
+  'echo "$out" | grep -qF "pulling $REG/private/busybox:1: $REG refused it (unauthorized): add a credential for $REG in Settings → Registry credentials" || { echo "$out"; false; }'
+CRED=$(curl -sf "${H[@]}" -d "{\"registry\":\"$REG\",\"username\":\"puller\",\"password\":\"wrong-$PW\"}" $API/settings/registry-credentials |
+  python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+out=$("$BIN" app sync $PRE-priv --wait --no-health --timeout 3m 2>&1)
+check "with a wrong one, it says the registry refused that credential (Q370)" \
+  'echo "$out" | grep -qF "pulling $REG/private/busybox:1: $REG refused the credential for it: check it in Settings → Registry credentials" || { echo "$out"; false; }'
+curl -sf "${H[@]}" -X PUT -d "{\"registry\":\"$REG\",\"username\":\"puller\",\"password\":\"$PW\"}" $API/settings/registry-credentials/$CRED >/dev/null
 curl -sN -H "Authorization: Bearer $OMEGACD_TOKEN" $API/events > "$T/events" & PIDS+=($!)
 sleep 1
 check "with them, the Agent pulls it: they reach it when it pulls (Q85)" 'synced priv && docker logs $(ctr priv) 2>&1 | grep -q pulled-from-the-private-registry'

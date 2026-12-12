@@ -477,7 +477,7 @@ func (e *Engine) Sync(ctx context.Context, app domain.Application, dir string, o
 	// the app's new container created but never started, and its old one gone (M2-11)
 	up := p
 	if inits := initServices(p); len(inits) > 0 {
-		if err := e.runInits(ctx, svc, hc.cli.Client(), p, inits, create); err != nil {
+		if err := e.runInits(ctx, svc, hc.cli.Client(), p, inits, create, opts.Registries); err != nil {
 			return err
 		}
 		// they completed: the rest comes up without them, or Compose would run each once more. Its config hash leaves
@@ -494,7 +494,7 @@ func (e *Engine) Sync(ctx context.Context, app domain.Application, dir string, o
 		"services", create.Services, "dependencies", create.RecreateDependencies, "removeOrphans", create.RemoveOrphans)
 	err = svc.Up(ctx, up, api.UpOptions{Create: create})
 	if err != nil {
-		return fmt.Errorf("compose up: %w", err)
+		return fmt.Errorf("compose up: %w", pullRefused(ctx, hc.cli.Client(), up, opts.Registries, err))
 	}
 	if err := settleUndeclared(ctx, e.cfg.Log, hc.cli.Client(), p, opts.Prune); err != nil {
 		return err
@@ -960,7 +960,7 @@ func initServices(p *types.Project) []string {
 
 // runInits brings up the init services and what they depend on, leaving every other container as it is, and waits
 // for each to exit: one that fails stops the Sync with its last log lines, before anything else changed.
-func (e *Engine) runInits(ctx context.Context, svc api.Compose, c client.APIClient, p *types.Project, inits []string, create api.CreateOptions) error {
+func (e *Engine) runInits(ctx context.Context, svc api.Compose, c client.APIClient, p *types.Project, inits []string, create api.CreateOptions, regs []domain.RegistryCredential) error {
 	pre, err := p.WithSelectedServices(inits)
 	if err != nil { // coverage: unreachable, initServices names only services of the project
 		return err
@@ -971,7 +971,7 @@ func (e *Engine) runInits(ctx context.Context, svc api.Compose, c client.APIClie
 	}
 	e.cfg.Log.DebugContext(ctx, "compose up: init services first", "inits", inits, "services", slices.Sorted(maps.Keys(pre.Services)))
 	if err := svc.Up(ctx, pre, api.UpOptions{Create: create}); err != nil {
-		return fmt.Errorf("compose up (init services %s): %w", strings.Join(inits, ", "), err)
+		return fmt.Errorf("compose up (init services %s): %w", strings.Join(inits, ", "), pullRefused(ctx, c, pre, regs, err))
 	}
 	for _, name := range inits {
 		res, err := c.ContainerList(ctx, client.ContainerListOptions{All: true,
