@@ -58,21 +58,43 @@ fetch() { # url file
 	if have curl; then curl -fsSL "$1" -o "$2"; elif have wget; then wget -qO "$2" "$1"; else die "need curl or wget"; fi
 }
 
+# known_hosts: the published SSH host keys of the common Git hosts (Q368), checked 2026-12-12: GitHub's from
+# `gh api meta` (api.github.com/meta), GitLab's from docs.gitlab.com/user/gitlab_com/#ssh-known_hosts-entries,
+# Codeberg's by ssh-keyscan, matching the fingerprints on docs.codeberg.org/security/ssh-fingerprint/
+known_hosts() {
+	cat <<'EOF'
+github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+github.com ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=
+github.com ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCj7ndNxQowgcQnjshcLrqPEiiphnt+VTTvDP6mHBL9j1aNUkY4Ue1gvwnGLVlOhGeYrnZaMgRK6+PKCUXaDbC7qtbW8gIkhL7aGCsOr/C56SJMy/BCZfxd1nWzAOxSDPgVsmerOBYfNqltV9/hWCqBywINIR+5dIg6JTJ72pcEpEjcYgXkE2YEFXV1JHnsKgbLWNlhScqb2UmyRkQyytRLtL+38TGxkxCflmO+5Z8CSSNY7GidjMIZ7Q4zMjA2n1nGrlTDkzwDCsw+wqFPGQA179cnfGWOWRVruj16z6XyvxvjJwbz0wQZ75XK5tKSb7FNyeIEs4TT4jk+S4dhPeAUC5y+bDYirYgM4GC7uEnztnZyaVWQ7B381AK4Qdrwt51ZqExKbQpTUNn+EjqoTwvqNj4kqx5QUCI0ThS/YkOxJCXmPUWZbhjpCg56i+2aB6CmK2JGhn57K5mj0MNdBXA4/WnwH6XoPWJzK5Nyu2zB3nAZp+S5hpQs+p1vN1/wsjk=
+gitlab.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAfuCHKVTjquxvt6CM6tdG4SLp1Btn/nOeHHE5UOzRdf
+gitlab.com ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBFSMqzJeV9rUzU4kWitGjeR4PWSa29SPqJ1fVkhtj3Hw9xjLVXVYrU9QlYWrOLXBpQ6KWjbjTDTdDkoohFzgbEY=
+gitlab.com ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQCsj2bNKTBSpIYDEGk9KxsGh3mySTRgMtXL583qmBpzeQ+jqCMRgBqB98u3z++J1sKlXHWfM9dyhSevkMwSbhoR8XIq/U0tCNyokEi/ueaBMCvbcTHhO7FcwzY92WK4Yt0aGROY5qX2UKSeOvuP4D6TPqKF1onrSzH9bx9XUf2lEdWT/ia1NEKjunUqu1xOB/StKDHMoX4/OKyIzuS0q/T1zOATthvasJFoPrAjkohTyaDUz2LN5JoH839hViyEG82yB+MjcFV5MU3N1l1QL3cVUCh93xSaua1N85qivl+siMkPGbO5xR/En4iEY6K2XPASUEMaieWVNTRCtJ4S8H+9
+codeberg.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIVIC02vnjFyL+I4RHfvIGNtOgJMe769VTF1VR4EB3ZB
+codeberg.org ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBL2pDxWr18SoiDJCGZ5LmxPygTlPu+cCKSkpqkvCyQzl5xmIMeKNdfdBpfbCGDPoZQghePzFZkKJNR/v9Win3Sc=
+codeberg.org ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQC8hZi7K1/2E2uBX8gwPRJAHvRAob+3Sn+y2hxiEhN0buv1igjYFTgFO2qQD8vLfU/HT/P/rqvEeTvaDfY1y/vcvQ8+YuUYyTwE2UaVU5aJv89y6PEZBYycaJCPdGIfZlLMmjilh/Sk8IWSEK6dQr+g686lu5cSWrFW60ixWpHpEVB26eRWin3lKYWSQGMwwKv4LwmW3ouqqs4Z4vsqRFqXJ/eCi3yhpT+nOjljXvZKiYTpYajqUC48IHAxTWugrKe1vXWOPxVXXMQEPsaIRc2hpK+v1LmfB7GnEGvF1UAKnEZbUuiD9PBEeD5a1MZQIzcoPWCrTxipEpuXQ5Tni4mN
+EOF
+}
+
 install_compose() {
 	have docker || die "Docker is not installed (https://docs.docker.com/engine/install/)"
 	docker compose version >/dev/null 2>&1 || die "the Docker Compose plugin is missing"
 	docker info >/dev/null 2>&1 || die "cannot reach the Docker engine (running? permission for this user?)"
 
 	ask OMEGACD_DIR "Install folder (compose.yaml, .env)" /opt/omegacd
-	ask OMEGACD_PORT "Port for the web UI" 8080
+	port=$(sed -n 's/^OMEGACD_PORT=//p' "$OMEGACD_DIR/.env" 2>/dev/null | tail -1) # a rerun's default: the port it has
+	ask OMEGACD_PORT "Port for the web UI" "${port:-8080}"
 	own "$OMEGACD_DIR"
 	cd "$OMEGACD_DIR"
 	fetch "$RAW/compose.yaml" compose.yaml
-	# the Control Plane makes its Master Key at its first start, in the omegacd-keys volume, and keeps it (Q115)
-	cat >.env <<EOF
-OMEGACD_IMAGE=$IMAGE
-OMEGACD_PORT=$OMEGACD_PORT
-EOF
+	# the Control Plane makes its Master Key at its first start, in the omegacd-keys volume, and keeps it (Q115); a rerun
+	# sets the image and the port and keeps the rest of .env, such as OMEGACD_DOMAIN and COMPOSE_FILE (Q267)
+	{
+		[ ! -f .env ] || sed -e '/^OMEGACD_IMAGE=/d' -e '/^OMEGACD_PORT=/d' .env
+		echo "OMEGACD_IMAGE=$IMAGE"
+		echo "OMEGACD_PORT=$OMEGACD_PORT"
+	} >.env.new && mv .env.new .env
+	# Git over SSH checks the Git host's key here, mounted into the Source Server (Q368); one already there is kept
+	if [ ! -e known_hosts ]; then known_hosts >known_hosts.new && mv known_hosts.new known_hosts; fi
 	docker compose up -d --pull missing
 
 	say "Waiting for OmegaCD..."
@@ -86,10 +108,11 @@ EOF
 	pw=$(docker compose exec -T omegacd cat /data/initial-admin-password 2>/dev/null)
 
 	say ""
-	say "OmegaCD $VERSION is running: http://$(hostname -f 2>/dev/null || hostname):$OMEGACD_PORT"
+	say "OmegaCD $VERSION is running. On this machine it listens on http://127.0.0.1:$OMEGACD_PORT"
+	say "Everyone else reaches it through a TLS reverse proxy: put one in front before exposing it; deploy/proxy has Caddy, Traefik and nginx (README -> Reverse proxy)."
 	if [ -n "$pw" ]; then say "Initial admin password: $pw   (log in as admin and change it; until then it is also in /data/initial-admin-password)"; fi
 	say "Back up its Master Key (age.key in the omegacd-keys volume) apart from your backups."
-	say "Put OmegaCD behind a TLS reverse proxy before exposing it: deploy/proxy has Caddy, Traefik and nginx (README -> Reverse proxy)."
+	say "Git over SSH: $OMEGACD_DIR/known_hosts holds the Git hosts' keys (GitHub, GitLab, Codeberg); add yours there (README -> Git access)."
 	say "Next: open the UI and add a Host (Hosts -> Add Host), this machine too if Applications should run on it."
 }
 

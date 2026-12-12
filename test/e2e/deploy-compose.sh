@@ -90,6 +90,13 @@ setup $CP "$CPD" compose.yaml "$T/cp-cover.yaml" OMEGACD_MODE=full OMEGACD_DIR="
     '[ "$(stat -c %u "$CPD")" = "$(id -u)" ] && [ "$(stat -c %u "$T/opt")" = 0 ] || { cat "$T/install.out"; false; }'
 check "install.sh full brings up deploy/compose.yaml's Control Plane and Source Server, naming the next step (Q233)" \
   'waitfor "curl -sf $API/version >/dev/null" && grep -q "add a Host" "$T/install.out" || { cat "$T/install.out"; false; }'
+check "it names the address on this machine and the proxy for everyone else, not a hostname (M7-04 row 1)" \
+  'grep -q "listens on http://127.0.0.1:18080" "$T/install.out" && grep -q "Everyone else reaches it through a TLS reverse proxy" "$T/install.out"'
+check "install.sh full writes known_hosts with the common Git hosts' keys (Q368)" \
+  'grep -q "^github.com ssh-ed25519 " "$CPD/known_hosts" && grep -q "^gitlab.com " "$CPD/known_hosts" && grep -q "^codeberg.org " "$CPD/known_hosts"'
+check "and compose.yaml mounts it read-only into the Source Server, where it reads it (Q368)" \
+  '[ "$(docker inspect -f "{{range .Mounts}}{{if eq .Destination \"/etc/omegacd/known_hosts\"}}{{.RW}}{{end}}{{end}}" $CP-source-server-1)" = false ] &&
+   docker exec $CP-source-server-1 grep -q "^github.com " /etc/omegacd/known_hosts'
 check "neither runs as root: the image's omegacd user (Q236)" \
   '[ "$(docker exec $CP-omegacd-1 id -u)" = 10001 ] && [ "$(docker exec $CP-source-server-1 id -u)" = 10001 ]'
 check "the Control Plane uses the standalone Source Server (Q231)" 'cp_ logs omegacd 2>&1 | grep -q "using the standalone source server.*url=https://source-server:9090"'
@@ -141,9 +148,15 @@ check "it deploys an Application with a bind-mounted file from Git" '[ $rc -eq 0
 connected() { agentlog | grep -c "connected to the Control Plane, approved"; }
 n=$(connected)
 docker tag $IMAGE omegacd-e2e:compose2 # a newer release, as far as install.sh can tell
-setup $CP "$CPD" compose.yaml "$T/cp-cover.yaml" OMEGACD_MODE=full OMEGACD_DIR="$CPD" OMEGACD_PORT=18080 OMEGACD_IMAGE=omegacd-e2e:compose2
+# settings the user added since, and a Git host's key: a rerun keeps them (M7-04 row 1, Q267, Q368)
+echo "OMEGACD_DOMAIN=omegacd.example.com" >> "$CPD/.env"
+echo "git.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >> "$CPD/known_hosts"
+setup $CP "$CPD" compose.yaml "$T/cp-cover.yaml" OMEGACD_MODE=full OMEGACD_DIR="$CPD" OMEGACD_IMAGE=omegacd-e2e:compose2
 check "install.sh full run again moves to the new image, keeping the Master Key (Q267)" \
   '[ "$(docker inspect -f "{{.Config.Image}}" $CP-omegacd-1)" = omegacd-e2e:compose2 ] && [ "$(docker run --rm -v ${CP}_omegacd-keys:/k busybox:1.38 cat /k/age.key | cksum)" = "$MK" ] || { cat "$T/install.out"; false; }'
+check "and keeps the rest of .env, its port too when not given, and known_hosts as it was (M7-04 row 1, Q368)" \
+  'grep -qx OMEGACD_DOMAIN=omegacd.example.com "$CPD/.env" && [ "$(grep -c "^OMEGACD_IMAGE=" "$CPD/.env")" = 1 ] &&
+   grep -qx OMEGACD_IMAGE=omegacd-e2e:compose2 "$CPD/.env" && grep -qx OMEGACD_PORT=18080 "$CPD/.env" && grep -q "^git.example.com " "$CPD/known_hosts" || { cat "$CPD/.env"; false; }'
 check "recreated, the two keep their certificates (Q231)" '[ "$(docker run --rm -v ${CP}_source-tls:/c busybox:1.38 cat /c/ca.pem | cksum)" = "$CA" ]'
 # a Sync while the Agent is still reconnecting is queued, and --wait doesn't wait for that; its backoff, not reset by a
 # connection shorter than a minute, can be some 40 s by now

@@ -23,6 +23,9 @@ services:
     volumes:
       - source-data:/data # Git credentials, sealed with source.key there, and the clones
       - source-tls:/etc/omegacd/source-tls:ro
+      # the Git hosts' SSH keys, for Git over SSH (Q368): install.sh writes it with GitHub's, GitLab's and Codeberg's;
+      # add others with ssh-keyscan (README → Git access)
+      - ./known_hosts:/etc/omegacd/known_hosts:ro
     depends_on:
       source-certs:
         condition: service_completed_successfully
