@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -22,6 +23,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/compose-spec/compose-go/v2/dotenv"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 
@@ -38,6 +40,7 @@ import (
 	"github.com/obleey/omegacd/internal/logging"
 	"github.com/obleey/omegacd/internal/source"
 	"github.com/obleey/omegacd/internal/store"
+	"github.com/obleey/omegacd/internal/version"
 	"github.com/obleey/omegacd/web"
 )
 
@@ -58,6 +61,12 @@ func main() {
 			return
 		}
 		run, section = runAgent, "agent"
+	case len(os.Args) > 2 && os.Args[1] == "config" && os.Args[2] == "example": // reads no settings file
+		if err := configExample(os.Stdin, os.Stdout, os.Stderr, os.Args[3:]); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
+		return
 	case len(os.Args) > 1 && os.Args[1] == "config":
 		run, section = func(*slog.Logger) error { return showConfig(os.Stdout, cfg, os.Getenv, os.Args[2:]) }, ""
 	case len(os.Args) > 1 && os.Args[1] != "server":
@@ -93,6 +102,72 @@ func logSettings(log *slog.Logger, cfg *config.File, section string, set []strin
 		log.Debug("no settings file: defaults and environment", "looked", path)
 	}
 	return log
+}
+
+// configExample is omegacd config example [--update FILE|-] [--env-file FILE]... [--set NAME=VALUE]... [--default
+// NAME=VALUE]... [--section NAME,…] (Q396): a whole commented omegacd.yaml, or FILE with what it lacks added; the
+// values of the env files and --set (variable names) set in the sections named, --default's where FILE doesn't set them. install.sh writes and converts the files with it (Q395).
+func configExample(stdin io.Reader, stdout, stderr io.Writer, args []string) error {
+	flags := flag.NewFlagSet("config example", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	update := flags.String("update", "", "")
+	section := flags.String("section", "", "")
+	var envFiles []string
+	values, defaults := map[string]string{}, map[string]string{}
+	flags.Func("env-file", "", func(v string) error { envFiles = append(envFiles, v); return nil })
+	flags.Func("set", "", func(v string) error { return pair(values, v) })
+	flags.Func("default", "", func(v string) error { return pair(defaults, v) })
+	if err := flags.Parse(args); err != nil || flags.NArg() > 0 {
+		return fmt.Errorf("%v: usage: omegacd config example [--update FILE|-] [--env-file FILE]... [--set NAME=VALUE]... "+
+			"[--default NAME=VALUE]... [--section NAME,…]", cmp.Or(err, errors.New("too many arguments")))
+	}
+	env := map[string]string{} // the env files' values, under --set's
+	for _, f := range envFiles {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return err
+		}
+		m, err := dotenv.UnmarshalWithLookup(string(b), nil)
+		if err != nil {
+			return fmt.Errorf("%s: %w", f, err)
+		}
+		maps.Copy(env, m)
+	}
+	maps.Copy(env, values)
+	var old []byte
+	var err error
+	switch *update {
+	case "":
+	case "-":
+		old, err = io.ReadAll(stdin)
+	default:
+		if old, err = os.ReadFile(*update); errors.Is(err, fs.ErrNotExist) {
+			err = nil // a first install: the whole example
+		}
+	}
+	if err != nil {
+		return err
+	}
+	var only []string
+	if *section != "" {
+		only = strings.Split(*section, ",")
+	}
+	out, report := config.Update(old, env, defaults, only, cmp.Or(version.Version, "dev"))
+	for _, r := range report {
+		fmt.Fprintln(stderr, "omegacd.yaml:", r)
+	}
+	_, err = stdout.Write(out)
+	return err
+}
+
+// pair adds NAME=VALUE, a line of an env file (quoted as Compose's .env may be), to m.
+func pair(m map[string]string, kv string) error {
+	p, err := dotenv.UnmarshalWithLookup(kv, nil)
+	if err != nil || len(p) != 1 {
+		return errors.New("want NAME=VALUE")
+	}
+	maps.Copy(m, p)
+	return nil
 }
 
 // showConfig is omegacd config show [--section NAME]: the settings in effect, secrets as ••••, each with where it

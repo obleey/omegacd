@@ -9,7 +9,7 @@ import (
 )
 
 // machineIDFiles hold the machine's ID (systemd's, or D-Bus's where that's older); a variable for tests. In a container
-// deploy/agent.yaml mounts the Host's at the first.
+// deploy/compose.agent.yaml mounts the Host's at the first.
 var machineIDFiles = []string{"/etc/machine-id", "/var/lib/dbus/machine-id"}
 
 // Machine is the machine the Agent runs on, as the sha256 (hex) of its ID, for the Control Plane's one Agent per

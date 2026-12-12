@@ -28,31 +28,6 @@ type Config struct {
 	AllowRoot      bool
 }
 
-// settings is every environment variable LoadConfig reads, for --help.
-var settings = []struct{ name, def, help string }{
-	{"OMEGACD_AGENT_CONTROL_PLANE", "", "URL of the Control Plane, e.g. https://omegacd.example.com"},
-	{"OMEGACD_AGENT_CA_FILE", "the system's certificates", "a PEM file of CA certificates to trust for the Control Plane, " +
-		"for one with a private or self-signed certificate"},
-	{"OMEGACD_AGENT_INVITE", "", "single-use invite from Add Host, for the first connection"},
-	{"OMEGACD_AGENT_STATE_DIR", "$STATE_DIRECTORY (systemd), else $XDG_DATA_HOME/omegacd-agent, else ~/.local/share/omegacd-agent",
-		"keys, database and cache; keep it, losing it loses the Host Key"},
-	{"OMEGACD_AGENT_WORKDIR", "$XDG_RUNTIME_DIR/omegacd, else /run/omegacd",
-		"where Applications' files are written, decrypted secrets included: in RAM (tmpfs, the default) they never touch a " +
-			"disk and are restored from the cache after a reboot; on a disk path they stay there across reboots (the Agent warns)"},
-	{"OMEGACD_AGENT_WORKDIR_ALLOW", "", "comma-separated absolute paths an Application may name as its own work dir " +
-		"(workDir:), besides the work dir above; the Agent refuses any other, so Git can't aim it at /etc"},
-	{"DOCKER_HOST", "the first socket found of rootful Docker, rootless Docker, rootless Podman, rootful Podman",
-		"Docker or Podman socket, e.g. unix:///run/user/1000/docker.sock for rootless Docker; one Agent, one engine: the log " +
-			"names the one it uses and any others found"},
-	{"OMEGACD_AGENT_CACHE_REVISIONS", "10", "Revisions kept per Application for offline restore and rollback"},
-	{"OMEGACD_AGENT_SECRET_GROUP", "", "a group (name or gid) decrypted files belong to, mode 0640, for containers that read them " +
-		"as a non-root user and join it with group_add: (the gid; with rootless Docker or Podman \"0\"); without it they are 0600, readable by containers running as root " +
-		"(rootful) or as the Agent's user (rootless). (On macOS, Docker Desktop and OrbStack ignore owner and mode of shared folders.)"},
-	{"OMEGACD_AGENT_ALLOW_ROOT", "false", "true runs the Agent as root; use a docker-group user or rootless Docker instead"},
-	{"OMEGACD_LOG_LEVEL", "info", "debug, info, warn or error; debug says why the Agent did what it did (never a secret)"},
-	{"OMEGACD_LOG_FORMAT", "text", "text or json (one object per line)"},
-}
-
 // Usage documents every setting.
 func Usage(w io.Writer) {
 	fmt.Fprintln(w, "Usage: omegacd agent [restore --files | rollback [APP [REVISION]]]\n\n"+
@@ -65,8 +40,13 @@ func Usage(w io.Writer) {
 		"\nSettings go in omegacd.yaml's agent: section, or in environment variables, which win (Q390): the file is\n"+
 		"OMEGACD_CONFIG, else ~/.config/omegacd/omegacd.yaml where there is one, else "+config.System+",\n"+
 		"its owner's and group's alone (mode 0600 or 0640). omegacd config show --section agent: the settings in effect.")
-	for _, s := range settings {
-		fmt.Fprintf(w, "\n  %s (%s)\n      %s\n      default: %s\n", config.Key("agent", s.name), s.name, s.help, cmp.Or(s.def, "(none)"))
+	for _, sec := range config.Sections {
+		if sec.Name != "agent" {
+			continue
+		}
+		for _, s := range sec.Settings {
+			fmt.Fprintf(w, "\n  %s (%s)\n      %s\n      default: %s\n", s.Key, s.Env, s.Help, s.Shown())
+		}
 	}
 	fmt.Fprintln(w, "\nSecrets: SOPS with age, decrypted with the Host Key the Agent creates in its state dir (host.key).")
 }

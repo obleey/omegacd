@@ -47,10 +47,10 @@ func TestPath(t *testing.T) {
 	if p, _ := Path(env(map[string]string{"HOME": home, "XDG_CONFIG_HOME": xdg})); p != filepath.Join(xdg, "omegacd/omegacd.yaml") {
 		t.Errorf("XDG_CONFIG_HOME: %s", p)
 	}
-	if os.Geteuid() != 0 { // a folder it can't look into: its file is taken, for Load to say why it can't be read
+	if os.Geteuid() != 0 { // a folder it can't look into (sudo -u keeping root's HOME): the system's
 		os.Chmod(filepath.Join(xdg, "omegacd"), 0)
 		defer os.Chmod(filepath.Join(xdg, "omegacd"), 0o700)
-		if p, _ := Path(env(map[string]string{"XDG_CONFIG_HOME": xdg})); p != filepath.Join(xdg, "omegacd/omegacd.yaml") {
+		if p, _ := Path(env(map[string]string{"XDG_CONFIG_HOME": xdg})); p != System {
 			t.Errorf("unreadable: %s", p)
 		}
 	}
@@ -174,7 +174,7 @@ func TestApply(t *testing.T) {
 func TestShow(t *testing.T) {
 	secret := rand.Text()
 	f := &File{Path: "/etc/omegacd/omegacd.yaml", Values: map[string]map[string]string{
-		"controlPlane": {"webhookSecret": secret, "pollInterval": "1m", "addr": ":1"}}}
+		"controlPlane": {"webhookSecret": secret, "pollInterval": "1m", "addr": ":1", "trustedProxies": ""}}}
 	var b strings.Builder
 	if err := f.Show(&b, env(map[string]string{"OMEGACD_ADDR": ":2"}), ""); err != nil {
 		t.Fatal(err)
@@ -216,5 +216,24 @@ func TestKeys(t *testing.T) {
 	}
 	if SecretKeys != "^(webhookSecret|invite)$" {
 		t.Errorf("SecretKeys = %s", SecretKeys)
+	}
+}
+
+// Q395: the env files before omegacd.yaml are refused, not ignored
+func TestLoadRefusesOldEnvFiles(t *testing.T) {
+	sys, home := t.TempDir(), t.TempDir()
+	defer func(s string) { System = s }(System)
+	System = filepath.Join(sys, "omegacd.yaml")
+	use := env(map[string]string{"HOME": home})
+	for _, f := range []string{filepath.Join(sys, "agent.env"), filepath.Join(sys, "omegacd.env"), filepath.Join(home, ".config/omegacd/agent.env")} {
+		write(t, f, "", 0o600)
+		if _, err := Load(use); err == nil || err.Error() != f+" is no longer read (Q395): run install.sh again, or upgrade the package, which "+
+			"moves its settings into omegacd.yaml; or move them yourself and delete it (README → Configuration)" {
+			t.Errorf("%s: %v", f, err)
+		}
+		os.Remove(f)
+	}
+	if f, err := Load(env(nil)); err != nil || f.Path != "" {
+		t.Errorf("none: %v", err)
 	}
 }

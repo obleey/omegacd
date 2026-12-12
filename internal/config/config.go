@@ -6,6 +6,7 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -19,63 +20,89 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Setting is one key of a section and the environment variable it stands for.
+// Setting is one key of a section and the environment variable it stands for: the one table the file's check,
+// config show, config example, the Agent's --help and README → Configuration are made from (Q396).
 type Setting struct {
-	Key, Env, Default string
-	Secret            bool // shown as ••••; the only keys omegacd import encrypts (Q394)
+	Key, Env string
+	Default  string // the value it has unset, as the file takes it; "" when there is none, or it depends (Unset)
+	Unset    string // what it is unset when Default can't say it
+	Help     string // one line
+	Secret   bool   // shown as ••••; the only keys omegacd import encrypts (Q394)
 }
 
 // Section is a process's part of the file.
 type Section struct {
-	Name     string
-	Settings []Setting
+	Name, Process string
+	Settings      []Setting
 }
 
 // Sections are the file's: each process reads its own (Q389). The key is the variable's name without OMEGACD_ (and
 // the section's own AGENT_ or SOURCE_), in camelCase.
 var Sections = []Section{
-	{"controlPlane", []Setting{
-		{Key: "addr", Env: "OMEGACD_ADDR", Default: ":8080"},
-		{Key: "data", Env: "OMEGACD_DATA", Default: "/data"},
-		{Key: "ageKeyFile", Env: "OMEGACD_AGE_KEY_FILE", Default: "/etc/omegacd/age.key"},
-		{Key: "pollInterval", Env: "OMEGACD_POLL_INTERVAL", Default: "3m"},
-		{Key: "webhookSecret", Env: "OMEGACD_WEBHOOK_SECRET", Secret: true},
-		{Key: "trustedProxies", Env: "OMEGACD_TRUSTED_PROXIES"},
-		{Key: "historyKeep", Env: "OMEGACD_HISTORY_KEEP", Default: "(all)"},
-		{Key: "historyMaxAge", Env: "OMEGACD_HISTORY_MAX_AGE", Default: "(forever)"},
-		{Key: "sshKnownHosts", Env: "OMEGACD_SSH_KNOWN_HOSTS", Default: "/etc/omegacd/known_hosts"},
-		{Key: "sourceServer", Env: "OMEGACD_SOURCE_SERVER", Default: "(in-process)"},
-		{Key: "sourceTlsDir", Env: "OMEGACD_SOURCE_TLS_DIR", Default: "/etc/omegacd/source-tls"},
-		{Key: "logLevel", Env: "OMEGACD_LOG_LEVEL", Default: "info"},
-		{Key: "logFormat", Env: "OMEGACD_LOG_FORMAT", Default: "text"},
+	{"controlPlane", "omegacd server, and omegacd reset-admin-password", []Setting{
+		{Key: "addr", Env: "OMEGACD_ADDR", Default: ":8080", Help: "listen address"},
+		{Key: "data", Env: "OMEGACD_DATA", Default: "/data", Help: "database, Git cache and rendered files"},
+		{Key: "ageKeyFile", Env: "OMEGACD_AGE_KEY_FILE", Default: "/etc/omegacd/age.key",
+			Help: "the Master Key, made at the first start: back it up apart from the data"},
+		{Key: "pollInterval", Env: "OMEGACD_POLL_INTERVAL", Default: "3m", Help: "how often Git is polled (a Go duration); 0: webhooks only"},
+		{Key: "webhookSecret", Env: "OMEGACD_WEBHOOK_SECRET", Unset: "none, anyone may call the webhooks",
+			Help: "the webhooks' shared secret, the same in your Git host's", Secret: true},
+		{Key: "trustedProxies", Env: "OMEGACD_TRUSTED_PROXIES", Unset: "none",
+			Help: "reverse proxies (IPs, CIDRs, a list) whose X-Forwarded-For is believed"},
+		{Key: "historyKeep", Env: "OMEGACD_HISTORY_KEEP", Unset: "all", Help: "Sync Operations kept per Application, the deployed one always"},
+		{Key: "historyMaxAge", Env: "OMEGACD_HISTORY_MAX_AGE", Unset: "forever", Help: "older Sync Operations are deleted (a Go duration, e.g. 720h)"},
+		{Key: "sshKnownHosts", Env: "OMEGACD_SSH_KNOWN_HOSTS", Default: "/etc/omegacd/known_hosts",
+			Help: "Git servers' host keys, for Git over SSH (in-process Source Server)"},
+		{Key: "sourceServer", Env: "OMEGACD_SOURCE_SERVER", Unset: "in-process", Help: "https://host:port of a standalone Source Server"},
+		{Key: "sourceTlsDir", Env: "OMEGACD_SOURCE_TLS_DIR", Default: "/etc/omegacd/source-tls",
+			Help: "ca.pem, client.pem, client.key from omegacd source-certs"},
+		{Key: "logLevel", Env: "OMEGACD_LOG_LEVEL", Default: "info", Help: "debug, info, warn or error"},
+		{Key: "logFormat", Env: "OMEGACD_LOG_FORMAT", Default: "text", Help: "text, or json: one object per line"},
 	}},
-	{"sourceServer", []Setting{
-		{Key: "addr", Env: "OMEGACD_SOURCE_ADDR", Default: ":9090"},
-		{Key: "data", Env: "OMEGACD_DATA", Default: "/data"},
-		{Key: "tlsDir", Env: "OMEGACD_SOURCE_TLS_DIR", Default: "/etc/omegacd/source-tls"},
-		{Key: "sshKnownHosts", Env: "OMEGACD_SSH_KNOWN_HOSTS", Default: "/etc/omegacd/known_hosts"},
-		{Key: "logLevel", Env: "OMEGACD_LOG_LEVEL", Default: "info"},
-		{Key: "logFormat", Env: "OMEGACD_LOG_FORMAT", Default: "text"},
+	{"sourceServer", "omegacd source-server", []Setting{
+		{Key: "addr", Env: "OMEGACD_SOURCE_ADDR", Default: ":9090", Help: "listen address"},
+		{Key: "data", Env: "OMEGACD_DATA", Default: "/data", Help: "Git credentials and clones"},
+		{Key: "tlsDir", Env: "OMEGACD_SOURCE_TLS_DIR", Default: "/etc/omegacd/source-tls",
+			Help: "ca.pem, server.pem, server.key from omegacd source-certs"},
+		{Key: "sshKnownHosts", Env: "OMEGACD_SSH_KNOWN_HOSTS", Default: "/etc/omegacd/known_hosts", Help: "Git servers' host keys, for Git over SSH"},
+		{Key: "logLevel", Env: "OMEGACD_LOG_LEVEL", Default: "info", Help: "debug, info, warn or error"},
+		{Key: "logFormat", Env: "OMEGACD_LOG_FORMAT", Default: "text", Help: "text, or json: one object per line"},
 	}},
-	{"agent", []Setting{
-		{Key: "controlPlane", Env: "OMEGACD_AGENT_CONTROL_PLANE", Default: "(none: on its own)"},
-		{Key: "invite", Env: "OMEGACD_AGENT_INVITE", Secret: true},
-		{Key: "caFile", Env: "OMEGACD_AGENT_CA_FILE", Default: "(the system's certificates)"},
-		{Key: "stateDir", Env: "OMEGACD_AGENT_STATE_DIR", Default: "$STATE_DIRECTORY, else ~/.local/share/omegacd-agent"},
-		{Key: "workDir", Env: "OMEGACD_AGENT_WORKDIR", Default: "$XDG_RUNTIME_DIR/omegacd, else /run/omegacd"},
-		{Key: "workDirAllow", Env: "OMEGACD_AGENT_WORKDIR_ALLOW"},
-		{Key: "cacheRevisions", Env: "OMEGACD_AGENT_CACHE_REVISIONS", Default: "10"},
-		{Key: "secretGroup", Env: "OMEGACD_AGENT_SECRET_GROUP", Default: "(none: decrypted files 0600)"},
-		{Key: "allowRoot", Env: "OMEGACD_AGENT_ALLOW_ROOT", Default: "false"},
-		{Key: "dockerHost", Env: "DOCKER_HOST", Default: "(the first engine socket found)"},
-		{Key: "machineIdFile", Env: "OMEGACD_AGENT_MACHINE_ID_FILE", Default: "/etc/machine-id"},
-		{Key: "logLevel", Env: "OMEGACD_LOG_LEVEL", Default: "info"},
-		{Key: "logFormat", Env: "OMEGACD_LOG_FORMAT", Default: "text"},
+	{"agent", "omegacd agent, its restore --files and rollback", []Setting{
+		{Key: "controlPlane", Env: "OMEGACD_AGENT_CONTROL_PLANE", Unset: "none, the Agent works on its own",
+			Help: "the Control Plane's URL, https:// (http:// on this machine only)"},
+		{Key: "invite", Env: "OMEGACD_AGENT_INVITE", Help: "single-use, from Add Host, for the first connection", Secret: true},
+		{Key: "caFile", Env: "OMEGACD_AGENT_CA_FILE", Unset: "the system's certificates",
+			Help: "PEM CA certificates to trust for the Control Plane, for a private one"},
+		{Key: "stateDir", Env: "OMEGACD_AGENT_STATE_DIR", Unset: "$STATE_DIRECTORY, else ~/.local/share/omegacd-agent",
+			Help: "keys, database and cache: back up its signing.key and host.key"},
+		{Key: "workDir", Env: "OMEGACD_AGENT_WORKDIR", Unset: "$XDG_RUNTIME_DIR/omegacd, else /run/omegacd",
+			Help: "the Applications' files, decrypted secrets too: keep it in RAM"},
+		{Key: "workDirAllow", Env: "OMEGACD_AGENT_WORKDIR_ALLOW", Unset: "none",
+			Help: "further absolute paths an Application may name as its workDir (a list)"},
+		{Key: "cacheRevisions", Env: "OMEGACD_AGENT_CACHE_REVISIONS", Default: "10", Help: "Revisions kept per Application for restore and rollback"},
+		{Key: "secretGroup", Env: "OMEGACD_AGENT_SECRET_GROUP", Unset: "none, decrypted files 0600",
+			Help: "a group (name or gid) decrypted files belong to, 0640, for containers joining it"},
+		{Key: "allowRoot", Env: "OMEGACD_AGENT_ALLOW_ROOT", Default: "false", Help: "true runs the Agent as root"},
+		{Key: "dockerHost", Env: "DOCKER_HOST", Unset: "the first engine socket found",
+			Help: "the Docker or Podman socket, e.g. unix:///run/user/1000/podman/podman.sock"},
+		{Key: "machineIdFile", Env: "OMEGACD_AGENT_MACHINE_ID_FILE", Default: "/etc/machine-id", Help: "the machine's ID: one Agent per machine"},
+		{Key: "logLevel", Env: "OMEGACD_LOG_LEVEL", Default: "info", Help: "debug, info, warn or error"},
+		{Key: "logFormat", Env: "OMEGACD_LOG_FORMAT", Default: "text", Help: "text, or json: one object per line"},
 	}},
 }
 
+// Shown is what it is unset, said for people.
+func (s Setting) Shown() string {
+	if s.Default != "" {
+		return s.Default
+	}
+	return "(" + cmp.Or(s.Unset, "none") + ")"
+}
+
 // System is the file of a system install (the .deb, Q389); a user's own, ~/.config/omegacd/omegacd.yaml, comes first.
-const System = "/etc/omegacd/omegacd.yaml"
+// Tests move it.
+var System = "/etc/omegacd/omegacd.yaml"
 
 // SecretKeys matches the secret keys' names, for SOPS's encrypted_regex (Q394).
 var SecretKeys = func() string {
@@ -101,22 +128,39 @@ func Path(getenv func(string) string) (path string, explicit bool) {
 	if p := getenv("OMEGACD_CONFIG"); p != "" {
 		return p, true
 	}
-	dir := getenv("XDG_CONFIG_HOME")
-	if dir == "" && getenv("HOME") != "" {
-		dir = filepath.Join(getenv("HOME"), ".config")
-	}
-	if dir != "" {
-		p := filepath.Join(dir, "omegacd", "omegacd.yaml")
-		if _, err := os.Stat(p); !errors.Is(err, fs.ErrNotExist) { // one there but unreadable is said by Load
+	if dir := userDir(getenv); dir != "" {
+		p := filepath.Join(dir, "omegacd.yaml")
+		if exists(p) { // a home it can't look into (sudo -u keeping root's HOME) has none
 			return p, false
 		}
 	}
 	return System, false
 }
 
+// userDir is the user's own settings folder, ~/.config/omegacd; "" without a home.
+func userDir(getenv func(string) string) string {
+	dir := getenv("XDG_CONFIG_HOME")
+	if dir == "" && getenv("HOME") != "" {
+		dir = filepath.Join(getenv("HOME"), ".config")
+	}
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "omegacd")
+}
+
 // Load reads the file Path names. None there is fine (defaults and the environment), unless OMEGACD_CONFIG names it;
 // one there must be the owner's and its group's alone (Q391) and hold known keys only (Q392).
 func Load(getenv func(string) string) (*File, error) {
+	// the env files before it are no longer read (Q395): refused, so their settings aren't lost without a word
+	for _, dir := range []string{filepath.Dir(System), userDir(getenv)} {
+		for _, f := range []string{"agent.env", "omegacd.env"} {
+			if p := filepath.Join(dir, f); dir != "" && exists(p) {
+				return nil, fmt.Errorf("%s is no longer read (Q395): run install.sh again, or upgrade the package, which "+
+					"moves its settings into omegacd.yaml; or move them yourself and delete it (README → Configuration)", p)
+			}
+		}
+	}
 	path, explicit := Path(getenv)
 	fi, err := os.Stat(path)
 	switch {
@@ -140,6 +184,11 @@ func Load(getenv func(string) string) (*File, error) {
 		return nil, fmt.Errorf("settings file %s: %w", path, err)
 	}
 	return &File{Path: path, Values: values}, nil
+}
+
+func exists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
 }
 
 // Parse reads omegacd.yaml's content: sections of scalar values (a list is joined with commas, as the variables
@@ -321,7 +370,7 @@ func (f *File) Show(w io.Writer, getenv func(string) string, only string) error 
 		}
 		fmt.Fprintf(tw, "%s:\n", s.Name)
 		for _, k := range s.Settings {
-			v, from := k.Default, "default"
+			v, from := k.Shown(), "default"
 			if fv, ok := f.Values[s.Name][k.Key]; ok {
 				v, from = fv, "file"
 			}
