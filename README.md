@@ -69,11 +69,11 @@ OmegaCD (the Control Plane) makes an [age](https://github.com/FiloSottile/age) k
 curl -fsSL https://github.com/obleey/omegacd/releases/latest/download/install.sh | sh
 ```
 
-[`install.sh`](deploy/install.sh) asks **full** (OmegaCD itself) or **agent** (a [Host's](#hosts) Agent). Full mode asks for the folder and the port, starts OmegaCD with Docker Compose and prints its address on this machine (`http://127.0.0.1:PORT`; everyone else comes through a [reverse proxy](#reverse-proxy)) and the first admin password, which you change at the first login; then open the UI and add a Host. Its folder also gets a `known_hosts` with GitHub's, GitLab's and Codeberg's SSH keys, for [Git over SSH](#git-access). Agent mode takes OmegaCD's address and an invite (Hosts → Add Host shows the line with both filled in), asks how to install the Agent (systemd, the default where apt is, or container) and installs it for the engine it finds (install Docker or Podman first; on Debian with its recommended packages, as apt does by default: a minimal image without them lacks the `docker` command and Podman's networking): the [`.deb`](#option-2-binary--systemd)'s systemd service where apt is there (as its own user with rootful Docker, as you with rootless Docker or Podman), or [in a container](#the-agent-in-a-container). Run it as the user whose Docker or Podman the Agent uses; it asks for `sudo` where it needs root. Each release has its own `install.sh`, which installs that release; running it again upgrades to it and keeps the keys and settings (full mode sets `OMEGACD_IMAGE` and `OMEGACD_PORT` in `.env` and keeps the rest, and never overwrites `known_hosts`). It runs unattended with the settings listed at its top (`OMEGACD_MODE`, `OMEGACD_PORT`, `OMEGACD_AGENT_CONTROL_PLANE`, …). The options below do the same by hand.
+[`install.sh`](deploy/install.sh) asks **full** (OmegaCD itself) or **agent** (a [Host's](#hosts) Agent). Full mode asks for the folder and the port, starts OmegaCD with Docker Compose and prints its address on this machine (`http://127.0.0.1:PORT`; everyone else comes through a [reverse proxy](#reverse-proxy)) and the first admin password, which you change at the first login; then open the UI and add a Host. Its folder's `.env` (owner-only) gets a [webhook secret](#webhooks), never printed, and the folder a `known_hosts` with GitHub's, GitLab's and Codeberg's SSH keys, for [Git over SSH](#git-access). Agent mode takes OmegaCD's address and an invite (Hosts → Add Host shows the line with both filled in), asks how to install the Agent (systemd, the default where apt is, or container) and installs it for the engine it finds (install Docker or Podman first; on Debian with its recommended packages, as apt does by default: a minimal image without them lacks the `docker` command and Podman's networking): the [`.deb`](#option-2-binary--systemd)'s systemd service where apt is there (as its own user with rootful Docker, as you with rootless Docker or Podman), or [in a container](#the-agent-in-a-container). Run it as the user whose Docker or Podman the Agent uses; it asks for `sudo` where it needs root. Each release has its own `install.sh`, which installs that release; running it again upgrades to it and keeps the keys and settings (full mode sets `OMEGACD_IMAGE` and `OMEGACD_PORT` in `.env` and keeps the rest, and never overwrites `known_hosts`). It runs unattended with the settings listed at its top (`OMEGACD_MODE`, `OMEGACD_PORT`, `OMEGACD_AGENT_CONTROL_PLANE`, …). The options below do the same by hand.
 
 ### Option 1: Docker Compose (recommended)
 
-Download [`deploy/compose.yaml`](deploy/compose.yaml): OmegaCD and its [Source Server](#standalone-source-server) as two services, both as the image's `omegacd` user (uid 10001), never root, and no Docker socket: OmegaCD deploys through Agents. Their mTLS certificates are made at the first start and kept; the Master Key too, in the `omegacd-keys` volume. Every setting has a default you can override with environment variables or a `.env` file next to it: `OMEGACD_IMAGE` (pin a release), `OMEGACD_PORT`, `OMEGACD_DATA` (a folder owned by uid 10001 instead of the volume).
+Download [`deploy/compose.yaml`](deploy/compose.yaml): OmegaCD and its [Source Server](#standalone-source-server) as two services, both as the image's `omegacd` user (uid 10001), never root, and no Docker socket: OmegaCD deploys through Agents. Their mTLS certificates are made at the first start and kept; the Master Key too, in the `omegacd-keys` volume. Every setting has a default you can override with environment variables or a `.env` file next to it: `OMEGACD_IMAGE` (pin a release), `OMEGACD_PORT`, `OMEGACD_DATA` (a folder owned by uid 10001 instead of the volume), and the Control Plane's own [settings](#configuration) such as `OMEGACD_WEBHOOK_SECRET`; after changing `.env`, run `docker compose up -d` again.
 
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/obleey/omegacd/main/deploy/compose.yaml
@@ -500,7 +500,9 @@ before rootless Docker's `docker.service` and Podman's `podman-restart.service` 
 without a restart policy only created, and the Agent starts them (Degraded until then, never Progressing). **Podman** also needs its events and logs in files, which Self-Heal reads,
 with the logs capped: copy `/usr/share/omegacd/containers.conf.d/omegacd-agent.conf` (from
 [`packaging/containers.conf.d/`](packaging/containers.conf.d/omegacd-agent.conf)) into
-`~/.config/containers/containers.conf.d/`, then `systemctl --user restart podman.socket`.
+`~/.config/containers/containers.conf.d/`, then `systemctl --user restart podman.socket`. `omegacd agent rollback`
+runs as you with the unit's settings:
+`set -a; . ~/.config/omegacd/agent.env; set +a; omegacd agent rollback [APP [REVISION]]`.
 
 Without the package, the units are in [`packaging/`](packaging/): the system ones into `/etc/systemd/system/` with the
 user `omegacd-agent` made by hand, the user ones into `~/.config/systemd/user/`, and the binary at `/usr/bin/omegacd`.
@@ -600,7 +602,7 @@ curl -fsS -H "Authorization: Bearer $OMEGACD_WEBHOOK_SECRET" -d '{"repoURL":"htt
   https://omegacd.example.com/api/webhooks/generic
 ```
 
-Set the same value in `OMEGACD_WEBHOOK_SECRET`. A webhook only triggers a refresh of the Applications using that repository; without a secret anyone who can reach the URL can trigger refreshes, so set one (the server warns at start when it is unset).
+Set the same value in `OMEGACD_WEBHOOK_SECRET`: with Docker Compose in `.env` next to `compose.yaml`, where `install.sh` puts one it made (`grep OMEGACD_WEBHOOK_SECRET .env`), then `docker compose up -d`; with the `.deb` in `/etc/omegacd/omegacd.env`. A webhook only triggers a refresh of the Applications using that repository; without a secret anyone who can reach the URL can trigger refreshes, so set one (the server warns at start when it is unset). The log shows each webhook: a refused one at warn with its sender's address, an accepted one with the Applications it refreshes.
 
 **Polling with webhooks.** Webhooks are always on; polling is the safety net for a push OmegaCD missed (it was down, or the Git host could not reach it). With webhooks set up, a long interval like `OMEGACD_POLL_INTERVAL=1h` is a good fit; `0` turns polling off entirely — changes then arrive only through webhooks, **Refresh**, or a restart of OmegaCD, which checks everything once.
 
@@ -732,7 +734,7 @@ Every command talking to a server takes `--server`, `--token` and `-o table|json
 
 ## Configuration
 
-All server settings are environment variables:
+All server settings are environment variables. With Docker Compose, put them into `.env` next to `compose.yaml` and run `docker compose up -d`: it passes the Control Plane's settings below on (`OMEGACD_WEBHOOK_SECRET`, `OMEGACD_POLL_INTERVAL`, `OMEGACD_TRUSTED_PROXIES`, `OMEGACD_HISTORY_KEEP`, `OMEGACD_HISTORY_MAX_AGE`, `OMEGACD_LOG_LEVEL`, `OMEGACD_LOG_FORMAT`; the rest it sets itself), empty meaning the default; a `deploy/proxy` override sets its own `OMEGACD_TRUSTED_PROXIES`. With the `.deb`, they go into `/etc/omegacd/omegacd.env`.
 
 | Variable | Default | |
 | --- | --- | --- |

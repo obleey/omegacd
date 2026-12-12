@@ -1237,3 +1237,30 @@ and a delete with volumes would remove the other's data.
   Self-Heal treat a created container as not running, whatever its Health, so Compose brings it up, logged at Info
   ("restoring"). An App of Apps Sync still syncs only OutOfSync children (by design): a Synced child that is down
   shows Degraded, and Self-Heal or the next restore starts it.
+- **Q370** (row 5) A pull a registry refused (Docker's "unauthorized", "no basic auth credentials", "pull access
+  denied"; Podman's "invalid username/password", "requested access to the resource is denied") is said in OmegaCD's
+  words before the engine's: "pulling IMAGE: HOST refused it (unauthorized): add a credential for HOST in Settings →
+  Registry credentials", or, when a credential for HOST was sent, "HOST refused the credential for it: check it in
+  Settings → Registry credentials". The images named are the project's still missing after the failure; with none
+  missing the error stays as it was. Never the credential (Q62).
+- **Q371** (row 4) In the Compose install the Control Plane's settings come from `.env`: `deploy/compose.yaml`'s
+  `omegacd` service passes `OMEGACD_WEBHOOK_SECRET`, `OMEGACD_POLL_INTERVAL`, `OMEGACD_TRUSTED_PROXIES`,
+  `OMEGACD_HISTORY_KEEP`, `OMEGACD_HISTORY_MAX_AGE`, `OMEGACD_LOG_LEVEL` and `OMEGACD_LOG_FORMAT` with empty defaults
+  (each reads empty as unset), the Source Server the two log settings; the rest compose.yaml sets itself. A proxy
+  override's `OMEGACD_TRUSTED_PROXIES` wins. `install.sh` full makes a webhook secret into `.env` when it has none
+  (32 random bytes, hex, `.env` mode 0600), never prints it, says where it is, and keeps it on a rerun.
+- **Q372** (row 1, first planned for M7-08) A failed login logs at Warn with the client address, as `clientIP`
+  resolves it behind trusted proxies, and the username tried (its first 64 bytes), never the password (Q62); a login the
+  throttle refuses (429) logs once per backoff, not per request.
+- **Q373** (row 4, first planned for M7-08) A webhook refused (an unknown provider, a bad signature or Bearer, a body
+  not in its format) logs at Warn with the provider, the client address and why, never the secret or the signature;
+  an accepted one at Info with the provider, the repository URL (its user and password taken out, as the Source
+  Server does) and the Applications it refreshes, or that no Application uses it.
+- **Q374** (row 7) A rollback run on the Host (`omegacd agent rollback`) shows in History as "rolled back on HOST with
+  omegacd agent rollback", not an empty message; a failed one keeps its error.
+- **Q375** (row 7, docs) README → the Agent with systemd gives `omegacd agent rollback` for the rootless user unit
+  too: `set -a; . ~/.config/omegacd/agent.env; set +a; omegacd agent rollback [APP [REVISION]]`.
+- **Q376** (row 4) An App of Apps' Sync says what it did to its children, in History and the Control Plane's log:
+  "synced to SHA; created a; updated b; c not in Git (Prune off)", or "…; pruned c (volumes kept)", names sorted;
+  just "synced to SHA" when nothing changed. The Agent removes the App of Apps' folder in its work dir with its last
+  child, only when empty.
