@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 
 	"github.com/obleey/omegacd/internal/domain"
@@ -152,8 +153,10 @@ func TestAgentRestoresCreatedContainers(t *testing.T) {
 	if _, err := c.ContainerRemove(ctx, insp.Container.ID, client.ContainerRemoveOptions{Force: true}); err != nil {
 		t.Fatal(err)
 	}
+	// its labels (Compose's config hash among them) and network: Podman's inspected HostConfig doesn't go back in as is
+	insp.Container.Config.Hostname = ""
 	if _, err := c.ContainerCreate(ctx, client.ContainerCreateOptions{Name: strings.TrimPrefix(insp.Container.Name, "/"),
-		Config: insp.Container.Config, HostConfig: insp.Container.HostConfig}); err != nil {
+		Config: insp.Container.Config, HostConfig: &container.HostConfig{NetworkMode: insp.Container.HostConfig.NetworkMode}}); err != nil {
 		t.Fatal(err)
 	}
 	live, err = ag.Status(ctx, name)
