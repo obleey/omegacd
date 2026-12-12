@@ -214,6 +214,26 @@ func ExistingNames(file string) ([]string, error) {
 	return slices.Sorted(maps.Keys(m)), err
 }
 
+// RepoURLs are the repoURLs the definitions in file use already, each once, sorted: the one a new definition takes
+// when they agree (Q385).
+func RepoURLs(file string) ([]string, error) {
+	if _, err := os.Stat(file); errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	apps, err := appdef.Parse(filepath.Dir(file))
+	if err != nil {
+		return nil, err
+	}
+	var urls []string
+	for _, a := range apps {
+		if a.RepoURL != "" && !slices.Contains(urls, a.RepoURL) {
+			urls = append(urls, a.RepoURL)
+		}
+	}
+	slices.Sort(urls)
+	return urls, nil
+}
+
 func existingNames(file string) (map[string]bool, error) {
 	names := map[string]bool{}
 	if _, err := os.Stat(file); errors.Is(err, os.ErrNotExist) {

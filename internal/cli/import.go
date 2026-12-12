@@ -30,7 +30,7 @@ func (c *CLI) importStacks(ctx context.Context, args []string) error {
 	hostOnly := fs.Bool("host-only", false, "encrypt for the Host alone when no person's key covers it: nobody can edit the files again")
 	appsDir := fs.String("apps-dir", "apps", "folder for the stacks, relative to the repository root")
 	defs := fs.String("definitions", "platform/apps.yaml", "App of Apps file to add the definitions to, relative to the repository root")
-	repoURL := fs.String("repo-url", "", "repository URL for the definitions (default: the origin remote)")
+	repoURL := fs.String("repo-url", "", "repository URL for the definitions (default: the one the definitions file uses, else the origin remote)")
 	force := fs.Bool("force", false, "overwrite an existing apps/<name>")
 	dryRun := fs.Bool("dry-run", false, "only report what would be imported")
 	timeout := fs.Duration("timeout", 5*time.Minute, "how long to wait for the Agent's answer")
@@ -46,7 +46,7 @@ func (c *CLI) importStacks(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if *repoURL, err = repoURLOf(ctx, *repoURL); err != nil {
+	if *repoURL, err = c.importRepoURL(ctx, *repoURL, filepath.Join(root, filepath.FromSlash(*defs))); err != nil {
 		return err
 	}
 	revision, _ := git(ctx, "branch", "--show-current") // a detached HEAD prints nothing, and that is all that goes wrong here
@@ -80,6 +80,31 @@ func (c *CLI) importStacks(ctx context.Context, args []string) error {
 	}
 	return importer.Write(importer.Options{Repo: root, AppsDir: *appsDir, Definitions: *defs, Force: *force, DryRun: *dryRun,
 		Out: c.Stdout}, results)
+}
+
+// importRepoURL is the repoURL the new definitions get (Q385): the one given, else the one the definitions file's
+// entries all use (the URL OmegaCD has a credential for, which the checkout's origin may not be: HTTPS beside an SSH
+// deploy key), else the origin remote. Where the origin differs from the file's, it says which it took.
+func (c *CLI) importRepoURL(ctx context.Context, given, defs string) (string, error) {
+	if given != "" {
+		return given, nil
+	}
+	used, err := importer.RepoURLs(defs)
+	if err != nil {
+		return "", err
+	}
+	if len(used) != 1 {
+		if len(used) > 1 {
+			fmt.Fprintf(c.Stderr, "%s's definitions use several repoURLs (%s): took the origin remote; --repo-url sets another\n",
+				filepath.Base(defs), strings.Join(used, ", "))
+		}
+		return repoURLOf(ctx, "")
+	}
+	if origin, err := git(ctx, "remote", "get-url", "origin"); err == nil && origin != used[0] { // the same repository over HTTPS is still another URL to OmegaCD
+		fmt.Fprintf(c.Stderr, "the origin remote is %s, but %s's definitions use %s: took %s, as OmegaCD reads it; --repo-url sets another\n",
+			origin, filepath.Base(defs), used[0], used[0])
+	}
+	return used[0], nil
 }
 
 // hostRecipients are the Host Key and the people's keys covering the Host (Q194), on the OmegaCD the CLI is logged in
