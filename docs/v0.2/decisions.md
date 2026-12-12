@@ -1285,3 +1285,6 @@ and a delete with volumes would remove the other's data.
   the App of Apps' folder with it. Never for another OmegaCD's project or one without an owner.
 - **Q381** (row 14) When the Source Server answers again, the Control Plane refreshes at once the Applications it left
   Unknown for that reason (and their Auto-Sync runs), instead of at the next poll.
+- **Q382** (row 12) Every delete shows "Deleting" live from its start: the Application's view carries how it is
+  deleted while the delete runs (as well as while it waits for an offline Host, Q83), and an event goes out as it
+  starts, so a stack slow to stop shows it; a removal that fails clears it, its error shown as before.
