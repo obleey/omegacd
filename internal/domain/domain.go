@@ -614,6 +614,10 @@ type Store interface {
 	// RefuseInvite records why an Agent of another OmegaCD refused the invite on its Host (Q340), and returns the Host;
 	// the invite stays unused. Enroll clears it.
 	RefuseInvite(ctx context.Context, invite, why string) (string, error)
+	// HostByMachine is the Host whose Agent runs on machine (the sha256 of its machine ID, Q383); ErrNotFound for none
+	// or "". SetHostMachine records it for host.
+	HostByMachine(ctx context.Context, machine string) (string, error)
+	SetHostMachine(ctx context.Context, host, machine string) error
 	// ApproveHost approves the Host's key if fingerprint is the key's (ErrInvalid otherwise, or without a key).
 	ApproveHost(ctx context.Context, host, fingerprint string) error
 	// SetAgentApps records a Host's Agent's resync: its Applications' checksums (Q119), the unknown ones (Q118).

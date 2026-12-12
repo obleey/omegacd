@@ -114,6 +114,7 @@ type Connection struct {
 	WorkDirAllow []string            // and the further roots an Application may name (OMEGACD_AGENT_WORKDIR_ALLOW)
 	HTTPClient   *http.Client        // trusts OMEGACD_AGENT_CA_FILE's CAs; nil: the system's (Q95)
 	HostKey      *age.X25519Identity // decrypts the registry credentials the Control Plane sends (Q86)
+	Machine      string              // reported in Hello: Machine's, one Agent per machine (Q383)
 }
 
 // Connect holds the connection to the Control Plane until ctx ends, reconnecting with backoff (Q20, Q51).
@@ -158,7 +159,7 @@ func (ag *Agent) serve(ctx context.Context, conn *wire.Conn, c *Connection) erro
 			out := []*agentv1.Envelope{{Body: &agentv1.Envelope_Hello{Hello: &agentv1.Hello{AgentVersion: version.String(),
 				ProtocolVersion: ProtocolVersion, Os: runtime.GOOS, Arch: runtime.GOARCH, Hostname: host,
 				Engine: c.Engine.Name, EngineVersion: c.Engine.Version, Rootless: c.Engine.Rootless,
-				WorkDir: c.WorkDir, WorkDirAllow: c.WorkDirAllow}}}}
+				WorkDir: c.WorkDir, WorkDirAllow: c.WorkDirAllow, Machine: c.Machine}}}}
 			if c.Invite != "" {
 				out = append(out, &agentv1.Envelope{Body: &agentv1.Envelope_Enroll{Enroll: &agentv1.Enroll{
 					Invite: c.Invite, AgeRecipient: c.AgeRecipient}}})

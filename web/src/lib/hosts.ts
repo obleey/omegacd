@@ -39,6 +39,11 @@ export function lockFacts(c: AgentConnection): string {
 	return [c.hostname, c.engine ? engineLabel(c) : '', c.os && `${c.os}/${c.arch ?? ''}`, c.workDir].filter(Boolean).join(' · ');
 }
 
+/** Why a Host's invite went unused: its Agent belongs to another OmegaCD (Q340), or its machine runs another Host's
+ * Agent (Q383), which says it all. */
+export const inviteRefusal = (refused: string) =>
+	refused.includes('one Agent per machine') ? `Its Agent was refused: ${refused}` : `The Agent given this invite refused it: ${refused}`;
+
 /** The allowlist editor's text as the API takes it: one address or CIDR per line (commas and spaces too). */
 export const parseAllowlist = (text: string) => text.split(/[\s,]+/).filter(Boolean);
 

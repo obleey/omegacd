@@ -32,6 +32,8 @@ services:
       - omegacd-agent:/var/lib/omegacd-agent # its keys: back up signing.key and host.key (Q127)
       # the work dir at the same path on both sides: the engine resolves the Applications' bind mounts on the Host
       - ${OMEGACD_AGENT_WORKDIR:-/run/omegacd}:${OMEGACD_AGENT_WORKDIR:-/run/omegacd}
+      # the Host's machine ID, read-only: one Agent per machine (Q383)
+      - ${OMEGACD_MACHINE_ID_FILE:-/etc/machine-id}:/etc/machine-id:ro
     restart: unless-stopped
 
 volumes:

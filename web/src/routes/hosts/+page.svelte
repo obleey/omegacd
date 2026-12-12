@@ -9,7 +9,7 @@
 	import { when } from '#lib/display.svelte.ts';
 	import Empty from '#lib/Empty.svelte';
 	import { peopleFor, shortKey, sopsYaml } from '#lib/hostkeys.ts';
-	import { groupByParent, hostState, hostTone, lastSeen, lockFacts, parseAllowlist, renameBlocked, workDirLabel } from '#lib/hosts.ts';
+	import { groupByParent, hostState, hostTone, inviteRefusal, lastSeen, lockFacts, parseAllowlist, renameBlocked, workDirLabel } from '#lib/hosts.ts';
 	import { hostBadges } from '#lib/badges.ts';
 	import HostBadges from '#lib/HostBadges.svelte';
 	import Icon from '#lib/Icon.svelte';
@@ -166,7 +166,7 @@
 				{:else if h.agent?.refused}
 					<p class="alert" role="alert"><Icon name="x-circle" size={15} />{h.agent.refused}</p>
 				{:else if h.refused && !h.fingerprint}
-					<p class="alert" role="alert"><Icon name="x-circle" size={15} />The Agent given this invite refused it: {h.refused}</p>
+					<p class="alert" role="alert"><Icon name="x-circle" size={15} />{inviteRefusal(h.refused)}</p>
 				{/if}
 
 				<dl>

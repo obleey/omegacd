@@ -420,6 +420,16 @@ History, or `omegacd app cancel NAME`. Logs come only from the Agent: OmegaCD st
 
 Applications with `host: web-1` then deploy through it; a Sync to it while it's offline waits for it, and its Applications show their last known state. `omegacd agent --help` lists its settings (its work dir, state dir, engine). The machine OmegaCD runs on is a Host like any other: give it an Agent too, and OmegaCD can deploy its own Compose project as an Application — an Agent only refuses the project it runs in itself.
 
+### One Agent per machine
+
+**A machine is one Host, with one Agent.** Two Agents of one OmegaCD on one machine would be two Hosts sharing an
+engine, a work dir and the same containers, each believing the machine its own. So each Agent sends the sha256 of the
+machine's ID (`/etc/machine-id`; in a container [`deploy/agent.yaml`](deploy/agent.yaml) mounts the Host's, read-only),
+and OmegaCD refuses an Agent on a machine another Host's Agent already runs on: "this machine already runs the Agent of
+Host web: one Agent per machine". The Agent logs it and the refused Host shows it (Hosts page, `host list`). The same
+Host's Agent reinstalled, or with a rotated key, is fine; deleting a Host frees its machine. Where there is no machine
+ID (macOS for development), nothing is checked.
+
 ### One OmegaCD per Agent, and two OmegaCDs on one Host
 
 Each OmegaCD has an ID of its own, made at its first start and never changed. **An Agent belongs to the first OmegaCD

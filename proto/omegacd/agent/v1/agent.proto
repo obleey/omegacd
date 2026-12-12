@@ -56,6 +56,9 @@ message Hello {
   // the Host's work dir and the further roots an Application may name as its own (Q57, Q157, Q211)
   string work_dir = 9;
   repeated string work_dir_allow = 10;
+  // the machine the Agent runs on, as the sha256 (hex) of its /etc/machine-id: one Agent per machine (Q383); empty
+  // where it has none (macOS) and from an older Agent
+  string machine = 11;
 }
 
 message Challenge {

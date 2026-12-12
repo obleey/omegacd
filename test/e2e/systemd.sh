@@ -113,7 +113,8 @@ inst() {
     OMEGACD_AGENT_ENGINE="$engine" "$@" sh "$ROOT/deploy/install.sh" > "$T/install.out" 2>&1 </dev/null
 }
 # the units as shipped; a drop-in only logs at debug and collects coverage
-dropin() { printf '[Service]\nEnvironment=OMEGACD_LOG_LEVEL=debug GOCOVERDIR=%s\n' $COV; }
+# its Hosts share this machine on purpose, so no machine ID (Q383: tested in enrollment.sh)
+dropin() { printf '[Service]\nEnvironment=OMEGACD_LOG_LEVEL=debug GOCOVERDIR=%s OMEGACD_AGENT_MACHINE_ID_FILE=/nonexistent\n' $COV; }
 
 SECRET=$(openssl rand -hex 12) && echo "$SECRET" > "$T/secret"
 OMEGACD_ADDR=127.0.0.1:18080 OMEGACD_DATA=$T/data OMEGACD_AGE_KEY_FILE=$T/age.key OMEGACD_POLL_INTERVAL=1h "$BIN" > "$T/server.log" 2>&1 &

@@ -636,6 +636,9 @@ func TestHostEnrollment(t *testing.T) {
 			{Host: domain.Host{Name: "cache", Fingerprint: "SHA256:def", Approved: true, Agent: &domain.AgentInfo{Version: "v0.2.1", Outdated: true},
 				AllowIPs: []string{"10.0.0.0/8"}, Unmanaged: []string{"handmade", "legacy"}}},
 			{Host: domain.Host{Name: "old", Fingerprint: "SHA256:jkl", Approved: true, Agent: &domain.AgentInfo{Version: "v0.0.9", Refused: "too old"}}},
+			{Host: domain.Host{Name: "twin", Refused: "this machine already runs the Agent of Host web: one Agent per machine (Q383)"}},
+			{Host: domain.Host{Name: "twin2", Fingerprint: "SHA256:mno", Approved: true, Agent: &domain.AgentInfo{Version: "v0.2.0",
+				Refused: "this machine already runs the Agent of Host cache: one Agent per machine (Q383)"}}},
 			{Host: domain.Host{Name: "copied", Fingerprint: "SHA256:ghi", Approved: true,
 				Locked: []domain.AgentConnection{{Address: "10.0.0.1"}, {Address: "10.0.0.2"}}}},
 		},
@@ -654,6 +657,8 @@ func TestHostEnrollment(t *testing.T) {
 	r = run(t, srv, nil, "", "host", "list")
 	for _, want := range []string{"to approve SHA256:abc", "age1web", "approved SHA256:def", "invited",
 		"invited, REFUSED: its Agent belongs to another OmegaCD",
+		"invited, REFUSED: this machine already runs the Agent of Host web: one Agent per machine (Q383)",
+		"REFUSED: this machine already runs the Agent of Host cache: one Agent per machine (Q383)",
 		"LOCKED: two connections (10.0.0.1, 10.0.0.2)", "agent v0.2.1 (outdated)", "REFUSED: Agent v0.0.9", "approved SHA256:def, only from 10.0.0.0/8", "NOT MANAGED", "handmade, legacy"} {
 		if !strings.Contains(r.stdout, want) {
 			t.Fatalf("list lacks %q:\n%s", want, r.stdout)

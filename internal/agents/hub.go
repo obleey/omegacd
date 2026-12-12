@@ -59,10 +59,11 @@ var ErrOffline = errors.New("the Host's Agent is not connected")
 var ErrDisconnected = errors.New("the Host's Agent disconnected during the Sync")
 
 type Hub struct {
-	store   domain.Store
-	log     *slog.Logger
-	now     func() time.Time // tests move it
-	version string           // this Control Plane's, which Agents' versions are checked against (Q41)
+	store     domain.Store
+	log       *slog.Logger
+	noMachine sync.Map         // Hosts whose Agent sent no machine, said once (Q383)
+	now       func() time.Time // tests move it
+	version   string           // this Control Plane's, which Agents' versions are checked against (Q41)
 	// Blob is a file's content by its sha256 (hex), as the Source Server rendered it: what Agents ask for
 	Blob func(ctx context.Context, hash string) ([]byte, error)
 	// Reported is told an Application's Sync Operations changed by an Agent's report (M3-06); may be nil
@@ -376,14 +377,39 @@ func connection(addr string, hello *agentv1.Hello, since time.Time) domain.Agent
 		Engine: hello.GetEngine(), EngineVersion: hello.GetEngineVersion(), Rootless: hello.GetRootless(), WorkDir: hello.GetWorkDir()}
 }
 
-// checkVersion records what the admitted Agent said about itself and refuses a version this Control Plane doesn't
-// serve (Q41). A refused one changes only the version and why on the Host's record: the machine's facts stay those of
-// the last Agent served (Q377).
+// machineTaken is why an Agent on a machine another Host's Agent runs on is refused (Q383).
+func machineTaken(host string) error {
+	return fmt.Errorf("this machine already runs the Agent of Host %s: one Agent per machine (Q383)", host)
+}
+
+// machineFree refuses an Agent on a machine where another Host's Agent runs (Q383); one without a machine (macOS, an
+// older Agent) isn't checked, said once per Host.
+func (h *Hub) machineFree(ctx context.Context, host string, hello *agentv1.Hello) error {
+	if hello.GetMachine() == "" {
+		if _, said := h.noMachine.LoadOrStore(host, true); !said {
+			h.log.InfoContext(ctx, "the Agent sent no machine ID: one Agent per machine not checked for it (Q383)")
+		}
+		return nil
+	}
+	other, err := h.store.HostByMachine(ctx, hello.Machine)
+	h.log.DebugContext(ctx, "machine", "machine", hello.Machine, "host", other, "err", err)
+	if err == nil && other != host {
+		return machineTaken(other)
+	}
+	return nil
+}
+
+// checkVersion records what the admitted Agent said about itself and its machine, and refuses a version this Control
+// Plane doesn't serve (Q41), or an Agent on another Host's machine (Q383). A refused one changes only the version and
+// why on the Host's record: the machine's facts stay those of the last Agent served (Q377).
 func (h *Hub) checkVersion(ctx context.Context, host domain.Host, addr string, hello *agentv1.Hello) error {
 	if hello == nil {
 		return errors.New("the Agent sent no Hello before its challenge response")
 	}
 	err := compatible(h.version, hello.AgentVersion)
+	if err == nil {
+		err = h.machineFree(ctx, host.Name, hello)
+	}
 	info := domain.AgentInfo{Version: hello.AgentVersion, Protocol: hello.ProtocolVersion, Hostname: hello.Hostname,
 		OS: hello.Os, Arch: hello.Arch, Engine: hello.Engine, EngineVersion: hello.EngineVersion, Rootless: hello.Rootless,
 		Address: addr, WorkDir: hello.WorkDir, WorkDirAllow: hello.WorkDirAllow, SeenAt: h.now(), Outdated: err == nil && outdated(h.version, hello.AgentVersion)}
@@ -396,6 +422,11 @@ func (h *Hub) checkVersion(ctx context.Context, host domain.Host, addr string, h
 	}
 	if rerr := h.store.RecordAgent(ctx, host.Name, info); rerr != nil {
 		h.log.ErrorContext(ctx, "record the agent", "err", rerr)
+	}
+	if err == nil && hello.Machine != "" {
+		if merr := h.store.SetHostMachine(ctx, host.Name, hello.Machine); merr != nil {
+			h.log.ErrorContext(ctx, "record the agent's machine", "err", merr)
+		}
 	}
 	h.changed(ctx, host.Name) // its version, engine, or why it was refused
 	return err
@@ -511,6 +542,16 @@ func (h *Hub) authenticate(ctx context.Context, c *wire.Conn) (domain.Host, []by
 			// its Host Key is what secrets and registry credentials get encrypted to: a wrong one would fail them all later
 			if _, err := age.ParseX25519Recipient(enroll.AgeRecipient); err != nil {
 				return domain.Host{}, nil, nil, false, fmt.Errorf("the Host Key %q isn't an age recipient: %w", enroll.AgeRecipient, err)
+			}
+			// one Agent per machine (Q383): refused before the invite is used, said on the Host it's for
+			if other, merr := h.store.HostByMachine(ctx, hello.GetMachine()); merr == nil {
+				why := machineTaken(other)
+				if invited, rerr := h.store.RefuseInvite(ctx, enroll.Invite, why.Error()); rerr == nil {
+					h.changed(ctx, invited)
+				} else { // an invite unknown or gone: no Host to show it on
+					h.log.DebugContext(ctx, "machine refusal not shown on a Host", "err", rerr)
+				}
+				return domain.Host{}, nil, nil, false, why
 			}
 			host, err = h.store.Enroll(ctx, enroll.Invite, r.PublicKey, enroll.AgeRecipient, h.now())
 			if err != nil && revoked.Host != "" { // its used invite again: why it can't be used comes after (Q378)

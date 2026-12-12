@@ -165,6 +165,9 @@ CREATE TRIGGER host_deleted_revokes_keys AFTER DELETE ON hosts BEGIN
 	INSERT OR REPLACE INTO revoked_keys SELECT k, OLD.name, unixepoch() FROM (SELECT OLD.signing_key AS k UNION ALL
 		SELECT OLD.previous_signing_key) WHERE k IS NOT NULL AND length(k) > 0;
 END;
+`, `
+-- M7-04 (Q383): the machine each Host's Agent runs on, as the sha256 of its machine ID: one Agent per machine
+ALTER TABLE hosts ADD COLUMN machine TEXT NOT NULL DEFAULT '';
 `}
 
 type Store struct {
@@ -950,6 +953,19 @@ func (s *Store) ControlPlaneID(ctx context.Context) (string, error) {
 
 // RefuseInvite records on the Host an invite is for why an Agent refused to enroll with it (Q340), leaving the invite
 // unused; ErrNotFound for an invite of no Host.
+func (s *Store) HostByMachine(ctx context.Context, machine string) (string, error) {
+	if machine == "" {
+		return "", domain.ErrNotFound
+	}
+	var host string
+	err := s.db.QueryRowContext(ctx, `SELECT name FROM hosts WHERE machine = ?`, machine).Scan(&host)
+	return host, mapErr(err)
+}
+
+func (s *Store) SetHostMachine(ctx context.Context, host, machine string) error {
+	return affected(s.db.ExecContext(ctx, `UPDATE hosts SET machine = ? WHERE name = ?`, machine, host))
+}
+
 func (s *Store) RefuseInvite(ctx context.Context, invite, why string) (string, error) {
 	var host string
 	err := s.db.QueryRowContext(ctx, `UPDATE hosts SET refused = ? WHERE name = (SELECT host FROM invites WHERE hash = ?) RETURNING name`,

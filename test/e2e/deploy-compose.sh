@@ -121,9 +121,12 @@ check "the first login changed it, and its file is gone" '! cp_ exec -T omegacd 
 # engine's view of it: OrbStack's differs from macOS's)
 INVITE=$("$BIN" host add box | grep -o 'omegacd-invite-[0-9a-f]*' | head -1)
 GID=$(docker run --rm -v /var/run/docker.sock:/s busybox:1.38 stat -c %g /s)
+# each Host's Agent a machine of its own, as on separate machines (Q383: one Agent per machine)
+for m in box boxp boxd; do echo "e2e-machine-$m-$$" > "$T/machine-$m"; chmod 0644 "$T/machine-$m"; done
 agent() { # SETTING=VALUE…: install.sh agent, the container on rootful Docker
   setup $AG "$T/agent" agent.yaml "$T/agent-cover.yaml" OMEGACD_MODE=agent OMEGACD_AGENT_INSTALL=container \
-    OMEGACD_AGENT_ENGINE=docker OMEGACD_AGENT_DIR="$T/agent" OMEGACD_DOCKER_GID="$GID" OMEGACD_AGENT_WORKDIR="$T/work" "$@"
+    OMEGACD_AGENT_ENGINE=docker OMEGACD_AGENT_DIR="$T/agent" OMEGACD_DOCKER_GID="$GID" OMEGACD_AGENT_WORKDIR="$T/work" \
+    OMEGACD_MACHINE_ID_FILE="$T/machine-box" "$@"
 }
 agent OMEGACD_AGENT_CONTROL_PLANE=http://127.0.0.1:18080 OMEGACD_AGENT_INVITE="$INVITE"
 check "install.sh agent writes the .env and prints the Agent's fingerprint" \
@@ -220,7 +223,7 @@ rootless() {
   rlog() { agr logs agent 2>&1; }
   setup e2e-agent$n "$T/agent$n" agent.yaml "$T/agent-cover.yaml${extra:+:$extra}" OMEGACD_MODE=agent OMEGACD_AGENT_INSTALL=container \
     OMEGACD_AGENT_ENGINE=$ie OMEGACD_AGENT_DIR="$T/agent$n" OMEGACD_AGENT_WORKDIR="$RT/omegacd-e2e$n" \
-    OMEGACD_AGENT_CONTROL_PLANE="$url" OMEGACD_AGENT_INVITE="$invite"
+    OMEGACD_AGENT_CONTROL_PLANE="$url" OMEGACD_AGENT_INVITE="$invite" OMEGACD_MACHINE_ID_FILE="$T/machine-box$n"
   check "$engine: install.sh writes the rootless values, container root and the user's socket (Q240, Q265)" \
     'grep -qx OMEGACD_AGENT_USER=0:0 "$T/agent$n/.env" && grep -qx "OMEGACD_DOCKER_SOCK=${sock#unix://}" "$T/agent$n/.env" || { cat "$T/install.out"; false; }'
   check "$engine: the Agent runs as container root, the user on the Host (Q240)" \

@@ -731,6 +731,8 @@ func (c *CLI) hostList(ctx context.Context, args []string) error {
 	for _, h := range hosts {
 		var agent string
 		switch {
+		case h.Fingerprint == "" && strings.Contains(h.Refused, "one Agent per machine"):
+			agent = "invited, REFUSED: " + h.Refused
 		case h.Fingerprint == "" && h.Refused != "": // the reason in full: -o json
 			agent = "invited, REFUSED: its Agent belongs to another OmegaCD"
 		case h.Fingerprint == "":
@@ -754,6 +756,9 @@ func (c *CLI) hostList(ctx context.Context, args []string) error {
 			}
 			if a.Refused != "" { // the reason in full: -o json
 				agent = "REFUSED: Agent " + a.Version
+			}
+			if strings.Contains(a.Refused, "one Agent per machine") {
+				agent = "REFUSED: " + a.Refused
 			}
 		}
 		if len(h.AllowIPs) > 0 {

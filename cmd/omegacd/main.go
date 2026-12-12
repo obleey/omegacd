@@ -352,7 +352,7 @@ func runAgent(log *slog.Logger) error {
 		go ag.Connect(ctx, agent.Connection{HTTPClient: client, URL: cfg.ControlPlane, Invite: cfg.Invite, Key: signingKey,
 			WorkDir: cfg.WorkDir, WorkDirAllow: cfg.WorkDirAllow,
 			KeyPath: filepath.Join(cfg.StateDir, "signing.key"), Engine: detected,
-			AgeRecipient: hostKey.Recipient().String(), HostKey: hostKey})
+			AgeRecipient: hostKey.Recipient().String(), HostKey: hostKey, Machine: agent.Machine(log, os.Getenv("OMEGACD_AGENT_MACHINE_ID_FILE"))})
 	}
 	return ag.Run(ctx)
 }
