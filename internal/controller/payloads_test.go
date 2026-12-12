@@ -230,3 +230,41 @@ func TestSyncThatCantStartIsLogged(t *testing.T) {
 		}
 	}
 }
+
+// Q381: when the Source Server answers again, the Applications it left Unknown are refreshed at once, not at the next
+// poll; the others aren't touched, and one deleted meanwhile is skipped, said at debug.
+func TestSourceBackRefreshesWhatItLeftUnknown(t *testing.T) {
+	r := newRig(t)
+	logs := logTo(r)
+	ctx := t.Context()
+	r.c.CreateApp(ctx, app("web"))
+	r.c.CreateApp(ctx, app("api"))
+	r.c.Refresh(ctx, "api")
+	r.g.mu.Lock()
+	r.g.err = fmt.Errorf("source server unreachable: %w", domain.ErrUnavailable)
+	r.g.mu.Unlock()
+	if v, _ := r.c.Refresh(ctx, "web"); v.SyncStatus != domain.Unknown || !strings.Contains(v.SyncMessage, "unreachable") {
+		t.Fatalf("down: %s %q", v.SyncStatus, v.SyncMessage)
+	}
+	r.g.mu.Lock()
+	r.g.err = nil
+	r.g.mu.Unlock()
+	r.c.SourceBack(ctx)
+	if !strings.Contains(logs.String(), `msg="source server back: refreshing the Applications it left Unknown" apps=[web]`) {
+		t.Fatalf("refreshed:\n%s", logs)
+	}
+	r.c.mu.Lock()
+	v, stillDown := r.c.apps["web"].view, r.c.apps["web"].sourceDown
+	r.c.apps["web"].sourceDown = true // as if left down again, then deleted
+	r.c.mu.Unlock()
+	if v.SyncStatus == domain.Unknown || stillDown || v.TargetSHA != "aaaaaaaa" {
+		t.Fatalf("after: %s %q, still down %v", v.SyncStatus, v.SyncMessage, stillDown)
+	}
+	r.st.mu.Lock()
+	delete(r.st.apps, "web")
+	r.st.mu.Unlock()
+	r.c.SourceBack(ctx)
+	if !strings.Contains(logs.String(), `msg="not refreshed after the source server came back" app=web`) {
+		t.Fatalf("a deleted one:\n%s", logs)
+	}
+}

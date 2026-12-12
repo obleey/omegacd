@@ -137,6 +137,9 @@ func run(log *slog.Logger) error {
 		ObserveSync:  api.ObserveSync,
 		Log:          log.With("component", "controller"),
 	})
+	if c, ok := src.(*source.Client); ok { // a standalone Source Server back: what it left Unknown at once (Q381)
+		c.OnBack = func() { ctl.SourceBack(ctx) }
+	}
 	hub.Blob = ctl.Blob // the files as rendered, secrets still encrypted: only the Agent decrypts (Q19)
 	hub.Reported, hub.Resynced, hub.Removed, hub.Progress, hub.Status, hub.HostChanged = ctl.AgentReported, ctl.Resynced,
 		ctl.AgentRemoved, ctl.AgentProgress, ctl.AgentStatusChanged, ctl.HostChanged

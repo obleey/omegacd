@@ -71,6 +71,7 @@ type appState struct {
 	failedTree string // tree that exhausted its retries; auto-sync waits for a new one
 	// an App of Apps' pendingChildren message, computed once per target tree
 	pendingTree, pending string
+	sourceDown           bool // its last reconcile found the Source Server unreachable: SourceBack refreshes it (Q381)
 }
 
 type Controller struct {
@@ -204,6 +205,7 @@ func (c *Controller) reconcileWith(ctx context.Context, a domain.Application, fe
 	if err == nil {
 		v.TargetSHA = sha
 	}
+	sourceDown := errors.Is(err, domain.ErrUnavailable)
 	switch {
 	case lastErr != nil:
 		v.SyncMessage = "the deployed revision can't be read: " + lastErr.Error()
@@ -254,7 +256,7 @@ func (c *Controller) reconcileWith(ctx context.Context, a domain.Application, fe
 
 	c.mu.Lock()
 	s := c.state(a.Name)
-	s.targetTree, s.drift, s.agentDrift = targetTree, drift, agentDrift
+	s.targetTree, s.drift, s.agentDrift, s.sourceDown = targetTree, drift, agentDrift, sourceDown
 	if v.SyncStatus == domain.Synced {
 		s.retries, s.nextRetry = 0, time.Time{}
 	}
@@ -278,6 +280,29 @@ func (c *Controller) reconcileWith(ctx context.Context, a domain.Application, fe
 		}
 	}
 	return v
+}
+
+// SourceBack refreshes at once the Applications an unreachable Source Server left Unknown, when it answers again
+// (Q381), instead of at the next poll.
+func (c *Controller) SourceBack(ctx context.Context) {
+	c.mu.Lock()
+	var names []string
+	for name, s := range c.apps {
+		if s.sourceDown {
+			names = append(names, name)
+		}
+	}
+	c.mu.Unlock()
+	slices.Sort(names)
+	c.cfg.Log.InfoContext(ctx, "source server back: refreshing the Applications it left Unknown", "apps", names)
+	for _, name := range names {
+		a, err := c.cfg.Store.GetApp(ctx, name)
+		if err != nil { // deleted meanwhile: nothing to refresh
+			c.cfg.Log.DebugContext(ctx, "not refreshed after the source server came back", "app", name, "err", err)
+			continue
+		}
+		c.reconcile(ctx, a)
+	}
 }
 
 // target resolves the Application's target Revision and its tree hash, from cache when !fetch.
