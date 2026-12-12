@@ -20,6 +20,7 @@ gitc() { git -C "$REPO" -c user.name=e2e -c user.email=e2e@local "$@"; }
 waitfor() { local end=$((SECONDS + ${2:-60})); while [ $SECONDS -lt $end ]; do eval "$1" && return 0; sleep 0.3; done; return 1; }
 SRC= SRV= AGENT=
 cleanup() {
+  exec 2>/dev/null # bash reports the Agent and servers killed with -9 here, after the verdict run.sh reads last
   for a in chaos-web chaos-still; do "$BIN" app delete $a --volumes --yes >/dev/null 2>&1; done
   kill -9 $SRV $SRC $AGENT 2>/dev/null; wait 2>/dev/null # first: a running Agent's Self-Heal would bring them back
   for p in chaos-web chaos-still; do
