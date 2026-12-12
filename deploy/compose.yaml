@@ -40,8 +40,8 @@ services:
 
   omegacd:
     image: *image
-    ports:
-      - "${OMEGACD_PORT:-8080}:8080"
+    ports: # this machine only (Q400): an Agent beside it (Q238); everyone else through a TLS proxy, deploy/proxy
+      - "127.0.0.1:${OMEGACD_PORT:-8080}:8080"
     group_add: ["${OMEGACD_CONFIG_GID:-10001}"]
     environment:
       OMEGACD_CONFIG: /config/omegacd.yaml # its controlPlane: section

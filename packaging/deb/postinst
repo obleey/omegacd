@@ -17,7 +17,7 @@ install -d -m 0700 -o omegacd-source -g omegacd-source /var/lib/omegacd-source
 f=/etc/omegacd/omegacd.yaml
 [ -e $f ] || install -m 0640 -g omegacd-config /dev/null $f
 conf() { (umask 077 && /usr/bin/omegacd config example --update $f "$@" >$f.new) && cat $f.new >$f && rm -f $f.new; }
-set -- --section controlPlane --default OMEGACD_DATA=/var/lib/omegacd --default OMEGACD_AGE_KEY_FILE=/etc/omegacd/keys/age.key \
+set -- --section controlPlane --default OMEGACD_ADDR=127.0.0.1:8080 --default OMEGACD_DATA=/var/lib/omegacd --default OMEGACD_AGE_KEY_FILE=/etc/omegacd/keys/age.key \
   --default OMEGACD_SOURCE_SERVER=https://127.0.0.1:9090 --default OMEGACD_SOURCE_TLS_DIR=/etc/omegacd/source-tls/client
 [ ! -f /etc/omegacd/omegacd.env ] || set -- "$@" --env-file /etc/omegacd/omegacd.env
 conf "$@"
@@ -30,6 +30,9 @@ for e in omegacd.env agent.env; do
   if [ -f /etc/omegacd/$e ]; then rm /etc/omegacd/$e; ok "moved /etc/omegacd/$e's settings into $f (Q395)"; fi
 done
 chgrp omegacd-config $f && chmod 0640 $f
+if [ -z "${2:-}" ]; then # a first install (Q400, Q402)
+  ok "its Control Plane, once enabled, listens on 127.0.0.1:8080 only: put a TLS proxy in front (README -> Reverse proxy), or reach it from your computer through an SSH tunnel: ssh -L 8080:127.0.0.1:8080 YOUR_USER@THIS_SERVER, then http://localhost:8080"
+fi
 
 # the Source Server's mTLS pair, made once (Q398): its half its user's alone, the Control Plane's half the Control Plane's
 if [ ! -s /etc/omegacd/source-tls/client/client.pem ]; then

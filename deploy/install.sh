@@ -10,7 +10,7 @@
 #
 # It asks for what it needs; for unattended installs set it instead (Q263):
 #   OMEGACD_MODE                  full | agent
-#   full:   OMEGACD_DIR (/opt/omegacd), OMEGACD_PORT (8080)
+#   full:   OMEGACD_DIR (/opt/omegacd), OMEGACD_PORT (8080), OMEGACD_DOMAIN (none), OMEGACD_CLOUDFLARE (1: behind its proxy)
 #   agent:  OMEGACD_AGENT_CONTROL_PLANE, OMEGACD_AGENT_INVITE   (Add Host fills both in)
 #           OMEGACD_AGENT_INSTALL systemd (the default with apt) | container
 #           OMEGACD_AGENT_ENGINE  docker | rootless-docker | podman (default: the first found, in that order)
@@ -82,6 +82,47 @@ settings() {
 }
 oc_image() { docker run --rm -i "$IMAGE" "$@"; }
 
+# public_ip: this machine's address towards the internet (the default route's source); "" where it can't tell (Q402)
+public_ip() { ip route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p'; }
+
+# tunnel PORT: the SSH tunnel to OmegaCD on PORT from the computer of whoever runs this (Q402): over SSH, the address
+# and port they reached and their login (before sudo); otherwise what to fill in
+tunnel() {
+	if [ -n "${SSH_CONNECTION:-}" ]; then
+		# shellcheck disable=SC2086 # client address, its port, this server's address and port
+		set -- "$1" $SSH_CONNECTION
+		u=$(logname 2>/dev/null) || u=
+		u=${u:-${SUDO_USER:-$(id -un)}}
+		p=
+		[ "$5" = 22 ] || p="-p $5 "
+		bold "  ssh ${p}-L 8080:127.0.0.1:$1 $u@$4    then open http://localhost:8080"
+	else
+		bold "  ssh -L 8080:127.0.0.1:$1 YOUR_USER@THIS_SERVER    then open http://localhost:8080"
+		ip=$(public_ip)
+		say "  YOUR_USER: your login here; THIS_SERVER: this machine's address as you reach it${ip:+ (its public one looks like $ip)}"
+	fi
+}
+
+# https DOMAIN IP: waits, bounded, for Caddy's https://DOMAIN to answer with a valid certificate (Q401), else says the
+# likely causes and leaves everything running; OMEGACD_HTTPS_WAIT (seconds, 120) is for tests
+https() {
+	have curl || { warn "no curl to check https://$1 with: open it yourself"; return 0; }
+	say "Waiting for https://$1 (its certificate)…"
+	i=0
+	until curl -fsS -o /dev/null --max-time 5 "https://$1/api/version" 2>/dev/null; do
+		i=$((i + 5))
+		if [ $i -ge "${OMEGACD_HTTPS_WAIT:-120}" ]; then
+			res=$(getent ahostsv4 "$1" 2>/dev/null | awk 'NR == 1 { print $1 }')
+			warn "https://$1 doesn't answer with a valid certificate yet; Caddy keeps trying (cd $OMEGACD_DIR && docker compose logs caddy). Likely:"
+			warn "  $1 resolves to ${res:-nothing}, this machine's public address is ${2:-unknown}: they must be the same (or Cloudflare's, proxied);"
+			warn "  ports 80 and 443 must be open to the internet; behind Cloudflare, its SSL/TLS mode must be Full (strict)."
+			return 0
+		fi
+		sleep 5
+	done
+	bold "OmegaCD is at https://$1"
+}
+
 # share FILE: FILE 0640 for the containers, which join its group (OMEGACD_CONFIG_GID, printed); as root, the image's
 # own group (uid 10001)
 share() {
@@ -126,9 +167,31 @@ install_compose() {
 	ask OMEGACD_DIR "Install folder (compose.yaml, omegacd.yaml, .env)" /opt/omegacd
 	port=$(sed -n 's/^OMEGACD_PORT=//p' "$OMEGACD_DIR/.env" 2>/dev/null | tail -1) # a rerun's default: the port it has
 	ask OMEGACD_PORT "Port for the web UI" "${port:-8080}"
+	# HTTPS through Caddy with the domain given (Q401); a rerun keeps the one it has
+	dom=$(sed -n 's/^OMEGACD_DOMAIN=//p' "$OMEGACD_DIR/.env" 2>/dev/null | tail -1)
+	ask OMEGACD_DOMAIN "Domain for HTTPS (empty: none for now)" "$dom"
+	if [ -n "$OMEGACD_DOMAIN" ]; then
+		cf=N
+		grep -qs '^OMEGACD_CADDYFILE=Caddyfile.cloudflare' "$OMEGACD_DIR/.env" && cf=y
+		ask OMEGACD_CLOUDFLARE "Behind Cloudflare's proxy? [y/N]" "$cf"
+	fi
 	own "$OMEGACD_DIR"
 	cd "$OMEGACD_DIR"
 	fetch "$RAW/compose.yaml" compose.yaml
+	proxy=
+	if [ -n "$OMEGACD_DOMAIN" ]; then
+		cur=$(sed -n 's/^COMPOSE_FILE=//p' .env 2>/dev/null | tail -1)
+		case $cur in
+		*proxy/caddy.yaml* | "") proxy=caddy ;;
+		*) warn "COMPOSE_FILE in .env names a proxy of your own ($cur): kept, Caddy not set up for $OMEGACD_DOMAIN" ;;
+		esac
+	fi
+	if [ -n "$proxy" ]; then
+		mkdir -p proxy
+		for f in caddy.yaml Caddyfile Caddyfile.cloudflare; do fetch "$RAW/proxy/$f" "proxy/$f"; done
+		caddyfile=Caddyfile
+		case $OMEGACD_CLOUDFLARE in y* | Y* | 1) caddyfile=Caddyfile.cloudflare ;; esac
+	fi
 	# OmegaCD's settings are in omegacd.yaml, mounted read-only (Q389): a rerun keeps the file and its edits, adds the
 	# keys new in this version, commented (Q396), and moves the settings an older install kept in .env into it once
 	# (Q395); a webhook secret is made once, never printed (Q371). .env keeps Compose's own variables
@@ -149,11 +212,13 @@ EOF
 		umask 077
 		{
 			[ ! -f .env ] || grep -v -e '^OMEGACD_IMAGE=' -e '^OMEGACD_PORT=' -e '^OMEGACD_CONFIG_GID=' .env |
+				if [ -n "$proxy" ]; then grep -v -e '^OMEGACD_DOMAIN=' -e '^OMEGACD_CADDYFILE=' -e '^COMPOSE_FILE='; else cat; fi |
 				grep -v -e "^OMEGACD_WEBHOOK_SECRET=" -e "^OMEGACD_POLL_INTERVAL=" -e "^OMEGACD_TRUSTED_PROXIES=" -e "^OMEGACD_HISTORY_KEEP=" \
 					-e "^OMEGACD_HISTORY_MAX_AGE=" -e "^OMEGACD_LOG_LEVEL=" -e "^OMEGACD_LOG_FORMAT=" || true
 			echo "OMEGACD_IMAGE=$IMAGE"
 			echo "OMEGACD_PORT=$OMEGACD_PORT"
 			echo "OMEGACD_CONFIG_GID=$gid"
+			[ -z "$proxy" ] || printf 'OMEGACD_DOMAIN=%s\nOMEGACD_CADDYFILE=%s\nCOMPOSE_FILE=compose.yaml:proxy/caddy.yaml\n' "$OMEGACD_DOMAIN" "$caddyfile"
 		} >.env.new
 	) && chmod 0600 .env.new && mv .env.new .env
 	[ -z "$old" ] || ok "moved $(printf '%s\n' "$old" | cut -d= -f1 | tr '\n' ' ')from .env into omegacd.yaml (Q395)"
@@ -169,12 +234,20 @@ EOF
 		sleep 2
 	done
 	# the first password, until it is changed at the first login (Q300); none on a rerun after that
-	pw=$(docker compose exec -T omegacd cat /data/initial-admin-password 2>/dev/null)
+	pw=$(docker compose exec -T omegacd cat /data/initial-admin-password 2>/dev/null) || pw= # none: changed at the first login
 
 	say ""
 	ok "OmegaCD $VERSION is running."
 	bold "On this machine it listens on http://127.0.0.1:$OMEGACD_PORT"
 	say "Everyone else reaches it through a TLS reverse proxy: put one in front before exposing it; deploy/proxy has Caddy, Traefik and nginx (README -> Reverse proxy)."
+	if [ -n "$proxy" ]; then
+		https "$OMEGACD_DOMAIN" "$(public_ip)"
+	elif [ -z "$OMEGACD_DOMAIN" ]; then
+		# Q402: no plain http over the network; an SSH tunnel from your computer until there is a domain
+		say "No domain yet, so only this machine reaches it. From your computer, through an SSH tunnel:"
+		tunnel "$OMEGACD_PORT"
+		say "For HTTPS, point a domain's DNS name at this machine and run install.sh again with it (OMEGACD_DOMAIN)."
+	fi
 	if [ -n "$pw" ]; then bold "Initial admin password: $pw   (log in as admin and change it; until then it is also in /data/initial-admin-password)"; fi
 	warn "Back up its Master Key (age.key in the omegacd-keys volume) apart from your backups."
 	say "Its settings are in $OMEGACD_DIR/omegacd.yaml (README -> Configuration), the webhook secret too (webhookSecret, README -> Webhooks); omegacd config show prints them: cd $OMEGACD_DIR && docker compose exec omegacd omegacd config show"

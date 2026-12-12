@@ -32,7 +32,8 @@ PODMAN=unix://${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/podman/podman.sock DOCKERR=
 cleanup() {
   "$BIN" app delete web --yes >/dev/null 2>&1; "$BIN" app delete webp --yes >/dev/null 2>&1
   for p in web e2e-parity; do docker rm -f $(docker ps -aq --filter label=com.docker.compose.project=$p) >/dev/null 2>&1; done
-  ag down -v >/dev/null 2>&1; cp_ down -v >/dev/null 2>&1; docker rmi omegacd-e2e:compose2 >/dev/null 2>&1
+  ag down -v >/dev/null 2>&1; docker rm -f $CP-caddy-1 >/dev/null 2>&1; cp_ down -v >/dev/null 2>&1
+  docker volume rm ${CP}_caddy-data >/dev/null 2>&1; docker network rm ${CP}_omegacd-proxy >/dev/null 2>&1; docker rmi omegacd-e2e:compose2 >/dev/null 2>&1
   "$BIN" app delete webd --yes >/dev/null 2>&1; docker rm -f e2e-tlsfront >/dev/null 2>&1
   for sock in "$PODMAN" "$DOCKERR"; do # the rootless variants: the user's Podman (p) and Docker (d)
     [ -S "${sock#unix://}" ] || continue
@@ -84,7 +85,7 @@ check "install.sh's development copy refuses, pointing at a release's (Q266)" '[
 
 # the Control Plane's folder: on Linux in one only root may write to, as /opt is (M7-04 row 1)
 if [ "$(uname)" = Linux ]; then docker run --rm -v "$T:$T" busybox:1.38 mkdir "$T/opt" && CPD=$T/opt/omegacd; fi
-setup $CP "$CPD" compose.yaml "$T/cp-cover.yaml" OMEGACD_MODE=full OMEGACD_DIR="$CPD" OMEGACD_PORT=18080
+setup $CP "$CPD" compose.yaml "$T/cp-cover.yaml" OMEGACD_MODE=full OMEGACD_DIR="$CPD" OMEGACD_PORT=18080 SSH_CONNECTION=
 [ "$(uname)" != Linux ] ||
   check "install.sh full makes its folder with sudo where the user may not, and hands it over (M7-04 row 1)" \
     '[ "$(stat -c %u "$CPD")" = "$(id -u)" ] && [ "$(stat -c %u "$T/opt")" = 0 ] || { cat "$T/install.out"; false; }'
@@ -92,6 +93,15 @@ check "install.sh full brings up deploy/compose.yaml's Control Plane and Source 
   'waitfor "curl -sf $API/version >/dev/null" && grep -q "add a Host" "$T/install.out" || { cat "$T/install.out"; false; }'
 check "it names the address on this machine and the proxy for everyone else, not a hostname (M7-04 row 1)" \
   'grep -q "listens on http://127.0.0.1:18080" "$T/install.out" && grep -q "Everyone else reaches it through a TLS reverse proxy" "$T/install.out"'
+check "its port on loopback only: no plain http from the network (Q400)" '[ "$(docker port $CP-omegacd-1 8080)" = 127.0.0.1:18080 ]'
+nohttp() { [ -z "$(grep -oE "http://[^ /]+" "$T/install.out" | grep -v -e "^http://127.0.0.1:18080$" -e "^http://localhost:8080$")" ]; }
+check "without a domain, not over SSH, it says how to reach it through an SSH tunnel, what to fill in, and no other http:// address (Q402)" \
+  'grep -q "ssh -L 8080:127.0.0.1:18080 YOUR_USER@THIS_SERVER    then open http://localhost:8080" "$T/install.out" && nohttp || { cat "$T/install.out"; false; }'
+setup $CP "$CPD" compose.yaml "$T/cp-cover.yaml" OMEGACD_MODE=full OMEGACD_DIR="$CPD" SSH_CONNECTION="198.51.100.7 51234 203.0.113.5 4022"
+ME=$(logname 2>/dev/null) || ME=
+ME=${ME:-${SUDO_USER:-$(id -un)}}
+check "run over SSH, the tunnel to the address and port reached, as the login user (Q402)" \
+  'grep -q "ssh -p 4022 -L 8080:127.0.0.1:18080 $ME@203.0.113.5    then open" "$T/install.out" && nohttp || { cat "$T/install.out"; false; }'
 check "install.sh full writes known_hosts with the common Git hosts' keys (Q368)" \
   'grep -q "^github.com ssh-ed25519 " "$CPD/known_hosts" && grep -q "^gitlab.com " "$CPD/known_hosts" && grep -q "^codeberg.org " "$CPD/known_hosts"'
 check "and compose.yaml mounts it read-only into the Source Server, where it reads it (Q368)" \
@@ -188,15 +198,27 @@ n=$(connected)
 docker tag $IMAGE omegacd-e2e:compose2 # a newer release, as far as install.sh can tell
 # settings the user added since, and a Git host's key: a rerun keeps them (M7-04 row 1, Q267, Q368); an older install's
 # settings in .env move into omegacd.yaml once (Q395), the user's edits to it kept (Q396)
-echo "OMEGACD_DOMAIN=omegacd.example.com" >> "$CPD/.env"
+echo "MY_SETTING=kept" >> "$CPD/.env"
 printf 'OMEGACD_WEBHOOK_SECRET=%s\nOMEGACD_HISTORY_KEEP=50\n' "$WHS" >> "$CPD/.env"
 sed -e 's/^  webhookSecret: .*/  # webhookSecret:/' -e 's/^  # historyMaxAge: .*/  historyMaxAge: 720h # mine/' "$T/omegacd.yaml.good" > "$CPD/omegacd.yaml"
 echo "git.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >> "$CPD/known_hosts"
-setup $CP "$CPD" compose.yaml "$T/cp-cover.yaml" OMEGACD_MODE=full OMEGACD_DIR="$CPD" OMEGACD_IMAGE=omegacd-e2e:compose2
+# with a domain now (Q401): Caddy in front, on ports of the test's own; no certificate a client trusts here (*.localhost
+# gets Caddy's own CA), so the wait ends saying the likely causes
+printf 'services:\n  caddy:\n    ports: !override ["127.0.0.1:18443:443"]\n' > "$T/caddy-ports.yaml"
+setup $CP "$CPD" compose.yaml "$CPD/proxy/caddy.yaml:$T/caddy-ports.yaml:$T/cp-cover.yaml" OMEGACD_MODE=full OMEGACD_DIR="$CPD" \
+  OMEGACD_IMAGE=omegacd-e2e:compose2 OMEGACD_DOMAIN=omegacd-e2e.localhost OMEGACD_HTTPS_WAIT=5
+check "install.sh full with a domain sets up Caddy: the domain, its Caddyfile and COMPOSE_FILE in .env (Q401)" \
+  'grep -qx OMEGACD_DOMAIN=omegacd-e2e.localhost "$CPD/.env" && grep -qx OMEGACD_CADDYFILE=Caddyfile "$CPD/.env" &&
+   grep -qx COMPOSE_FILE=compose.yaml:proxy/caddy.yaml "$CPD/.env" && [ -f "$CPD/proxy/Caddyfile.cloudflare" ] &&
+   (cd "$CPD" && env -u COMPOSE_FILE -u COMPOSE_PROJECT_NAME docker compose -p $CP ps --services 2>/dev/null) | grep -qx caddy || { cat "$T/install.out"; false; }'
+check "and, the certificate not valid in time, says the likely causes and leaves it running (Q401)" \
+  'grep -q "https://omegacd-e2e.localhost doesn.t answer with a valid certificate yet" "$T/install.out" && grep -q "ports 80 and 443 must be open" "$T/install.out" &&
+   grep -q "Full (strict)" "$T/install.out" && ! grep -q "OmegaCD is at https://" "$T/install.out" && [ -n "$(docker ps -q --filter name=$CP-caddy-1)" ] || { cat "$T/install.out"; false; }'
+check "and doesn't print the tunnel then (Q402)" '! grep -q "ssh -L" "$T/install.out"'
 check "install.sh full run again moves to the new image, keeping the Master Key (Q267)" \
   '[ "$(docker inspect -f "{{.Config.Image}}" $CP-omegacd-1)" = omegacd-e2e:compose2 ] && [ "$(docker run --rm -v ${CP}_omegacd-keys:/k busybox:1.38 cat /k/age.key | cksum)" = "$MK" ] || { cat "$T/install.out"; false; }'
 check "and keeps the rest of .env, its port too when not given, and known_hosts as it was (M7-04 row 1, Q368)" \
-  'grep -qx OMEGACD_DOMAIN=omegacd.example.com "$CPD/.env" && [ "$(grep -c "^OMEGACD_IMAGE=" "$CPD/.env")" = 1 ] &&
+  'grep -qx MY_SETTING=kept "$CPD/.env" && [ "$(grep -c "^OMEGACD_IMAGE=" "$CPD/.env")" = 1 ] &&
    grep -qx OMEGACD_IMAGE=omegacd-e2e:compose2 "$CPD/.env" && grep -qx OMEGACD_PORT=18080 "$CPD/.env" && grep -q "^git.example.com " "$CPD/known_hosts" &&
    ! grep -q WEBHOOK_SECRET "$CPD/.env" || { sed "s/=.*/=…/" "$CPD/.env"; false; }'
 check "and omegacd.yaml with the user's edit, .env's settings moved into it, once, saying so (Q395, Q396)" \

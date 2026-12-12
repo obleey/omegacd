@@ -149,7 +149,8 @@ check "the package installs: the Agent's user in the docker group, its units ena
   'id -nG omegacd-agent | grep -qw docker && id -nG omegacd-agent | grep -qw omegacd-config && id -nG omegacd-source | grep -qw omegacd-config && systemctl -q is-enabled omegacd-agent omegacd-agent-restore && ! systemctl -q is-active omegacd-agent && ! systemctl -q is-enabled omegacd || { tail -20 "$T/apt.log"; false; }'
 check "it writes omegacd.yaml, the whole commented example with its folders and Source Server set (Q396, Q398)" \
   '[ "$(sudo stat -c "%U:%G %a" /etc/omegacd/omegacd.yaml)" = "root:omegacd-config 640" ] && sudo grep -q "^  # pollInterval: 3m #" /etc/omegacd/omegacd.yaml &&
-   sudo grep -q "^  sourceServer: https://127.0.0.1:9090 #" /etc/omegacd/omegacd.yaml && sudo grep -q "^  data: /var/lib/omegacd-source #" /etc/omegacd/omegacd.yaml'
+   sudo grep -q "^  sourceServer: https://127.0.0.1:9090 #" /etc/omegacd/omegacd.yaml && sudo grep -q "^  addr: 127.0.0.1:8080 #" /etc/omegacd/omegacd.yaml &&
+   grep -q "listens on 127.0.0.1:8080 only" "$T/apt.log" && sudo grep -q "^  data: /var/lib/omegacd-source #" /etc/omegacd/omegacd.yaml'
 check "and the Source Server's certificates, each half its user's alone (Q398)" \
   '[ "$(sudo stat -c "%U %a" /etc/omegacd/source-tls/server/server.key /etc/omegacd/source-tls/client/client.key | tr "\n" " ")" = "omegacd-source 600 omegacd 600 " ]'
 INVITE=$("$BIN" host add sys | grep -o 'omegacd-invite-[0-9a-f]*' | head -1)
@@ -283,6 +284,7 @@ if [ "$REBOOT" != setup ]; then
   check "the Control Plane's unit runs as omegacd, its Master Key made in /etc/omegacd/keys" \
     'waitfor "curl -sf http://127.0.0.1:18081/api/version >/dev/null" && [ "$(sudo stat -c "%U %a" /etc/omegacd/keys/age.key)" = "omegacd 600" ] || { sudo journalctl -u omegacd -o cat | tail -10; false; }'
   srcpid() { systemctl show -p MainPID --value omegacd-source-server; }
+  check "its port on loopback only (Q400)" '[ "$(ss -Hltn "sport = :18081" | awk "{print \$4}")" = 127.0.0.1:18081 ]'
   check "with its standalone Source Server, as its own user, on 127.0.0.1 only, refusing a client without its certificate (Q398)" \
     'systemctl -q is-active omegacd-source-server && [ "$(ps -o uid= -p "$(srcpid)" | tr -d " ")" = "$(id -u omegacd-source)" ] &&
      waitfor "sudo journalctl -u omegacd -o cat | grep -q \"using the standalone source server.*url=https://127.0.0.1:9090\"" &&
