@@ -55,7 +55,7 @@ func (c *CLI) importStacks(ctx context.Context, args []string) error {
 		fmt.Fprintln(c.Stderr, "no current branch (a detached HEAD?): the Applications follow main; check targetRevision")
 	}
 	defined, err := importer.ExistingNames(filepath.Join(root, filepath.FromSlash(*defs)))
-	if err != nil {
+	if err != nil { // coverage: unreachable, importRepoURL just read the same file; only one changed in between
 		return err
 	}
 	cl, err := c.client(o)
