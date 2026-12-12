@@ -34,6 +34,11 @@ say() { printf '%s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 asroot() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; }
+# own DIR: DIR there and writable by this user, made with sudo and handed over where it can't be (a folder in /opt, Q264)
+own() {
+	{ mkdir -p "$1" 2>/dev/null && [ -w "$1" ]; } && return
+	{ asroot mkdir -p "$1" && asroot chown "$(id -u):$(id -g)" "$1"; } || die "cannot create $1"
+}
 
 # ask VAR "question" default: keeps VAR when set, else asks on the terminal (also when piped from curl)
 ask() {
@@ -60,7 +65,7 @@ install_compose() {
 
 	ask OMEGACD_DIR "Install folder (compose.yaml, .env)" /opt/omegacd
 	ask OMEGACD_PORT "Port for the web UI" 8080
-	mkdir -p "$OMEGACD_DIR"
+	own "$OMEGACD_DIR"
 	cd "$OMEGACD_DIR"
 	fetch "$RAW/compose.yaml" compose.yaml
 	# the Control Plane makes its Master Key at its first start, in the omegacd-keys volume, and keeps it (Q115)
@@ -190,7 +195,7 @@ agent_container() {
 		esac
 		ask OMEGACD_AGENT_DIR "Install folder (agent.yaml, .env)" "$HOME/omegacd-agent"
 	fi
-	mkdir -p "$OMEGACD_AGENT_DIR"
+	own "$OMEGACD_AGENT_DIR"
 	cd "$OMEGACD_AGENT_DIR"
 	fetch "$RAW/agent.yaml" agent.yaml
 	if [ -n "${OMEGACD_AGENT_CONTROL_PLANE:-}" ] || [ ! -f .env ]; then

@@ -11,14 +11,14 @@ set -u # no pipefail: grep -q closing the pipe early must not fail a check
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 BIN=${OMEGACD_BIN:-$ROOT/bin/omegacd}
 D=${TMPDIR:-/tmp} T=$(mktemp -d "${D%/}/omegacd-e2ed.XXXX") # no //: the Agent's messages have the path cleaned
-REPO=$T/repo IMAGE=omegacd-e2e:compose CP=e2e-cp AG=e2e-agent API=http://127.0.0.1:18080/api
+REPO=$T/repo CPD=$T/cp IMAGE=omegacd-e2e:compose CP=e2e-cp AG=e2e-agent API=http://127.0.0.1:18080/api
 FJ=${OMEGACD_E2E_FORGEJO:-forgejo-forgejo-1} U=omegacd-e2ed # the Git server, as webhook.sh's: the image has no git
 docker inspect "$FJ" >/dev/null 2>&1 || { echo "SKIP  no Forgejo container $FJ (set OMEGACD_E2E_FORGEJO)"; exit 0; }
 mkdir -p "$REPO/web" "$T/bc"
 fail=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fail=1; fi; }
 gitc() { git -C "$REPO" -c user.name=e2e -c user.email=e2e@local "$@"; }
-cp_() { docker compose -p $CP -f "$T/cp/compose.yaml" -f "$T/cp-cover.yaml" "$@"; }
+cp_() { docker compose -p $CP -f "$CPD/compose.yaml" -f "$T/cp-cover.yaml" "$@"; }
 ag() { docker compose -p $AG -f "$T/agent/agent.yaml" -f "$T/agent-cover.yaml" "$@"; }
 # setup PROJECT DIR FILE OVERRIDES SETTING=VALUE…: install.sh, this checkout's, its compose project and overrides given
 setup() {
@@ -44,7 +44,7 @@ cleanup() {
   done
   docker rmi $IMAGE >/dev/null 2>&1
   docker exec -u git "$FJ" forgejo admin user delete --username $U --purge >/dev/null 2>&1
-  docker run --rm -v "$T:$T" busybox:1.38 rm -rf "$T/work" >/dev/null 2>&1 # Docker made it as root
+  docker run --rm -v "$T:$T" busybox:1.38 rm -rf "$T/work" "$T/opt" >/dev/null 2>&1 # Docker made them as root
   rm -rf "$T"
 }
 trap cleanup EXIT
@@ -82,7 +82,12 @@ cover() {
 out=$(env -u OMEGACD_VERSION OMEGACD_MODE=agent sh "$ROOT/deploy/install.sh" 2>&1 </dev/null); rc=$?
 check "install.sh's development copy refuses, pointing at a release's (Q266)" '[ $rc -ne 0 ] && echo "$out" | grep -q "development copy: use the install.sh of a release"'
 
-setup $CP "$T/cp" compose.yaml "$T/cp-cover.yaml" OMEGACD_MODE=full OMEGACD_DIR="$T/cp" OMEGACD_PORT=18080
+# the Control Plane's folder: on Linux in one only root may write to, as /opt is (M7-04 row 1)
+if [ "$(uname)" = Linux ]; then docker run --rm -v "$T:$T" busybox:1.38 mkdir "$T/opt" && CPD=$T/opt/omegacd; fi
+setup $CP "$CPD" compose.yaml "$T/cp-cover.yaml" OMEGACD_MODE=full OMEGACD_DIR="$CPD" OMEGACD_PORT=18080
+[ "$(uname)" != Linux ] ||
+  check "install.sh full makes its folder with sudo where the user may not, and hands it over (M7-04 row 1)" \
+    '[ "$(stat -c %u "$CPD")" = "$(id -u)" ] && [ "$(stat -c %u "$T/opt")" = 0 ] || { cat "$T/install.out"; false; }'
 check "install.sh full brings up deploy/compose.yaml's Control Plane and Source Server, naming the next step (Q233)" \
   'waitfor "curl -sf $API/version >/dev/null" && grep -q "add a Host" "$T/install.out" || { cat "$T/install.out"; false; }'
 check "neither runs as root: the image's omegacd user (Q236)" \
@@ -136,7 +141,7 @@ check "it deploys an Application with a bind-mounted file from Git" '[ $rc -eq 0
 connected() { agentlog | grep -c "connected to the Control Plane, approved"; }
 n=$(connected)
 docker tag $IMAGE omegacd-e2e:compose2 # a newer release, as far as install.sh can tell
-setup $CP "$T/cp" compose.yaml "$T/cp-cover.yaml" OMEGACD_MODE=full OMEGACD_DIR="$T/cp" OMEGACD_PORT=18080 OMEGACD_IMAGE=omegacd-e2e:compose2
+setup $CP "$CPD" compose.yaml "$T/cp-cover.yaml" OMEGACD_MODE=full OMEGACD_DIR="$CPD" OMEGACD_PORT=18080 OMEGACD_IMAGE=omegacd-e2e:compose2
 check "install.sh full run again moves to the new image, keeping the Master Key (Q267)" \
   '[ "$(docker inspect -f "{{.Config.Image}}" $CP-omegacd-1)" = omegacd-e2e:compose2 ] && [ "$(docker run --rm -v ${CP}_omegacd-keys:/k busybox:1.38 cat /k/age.key | cksum)" = "$MK" ] || { cat "$T/install.out"; false; }'
 check "recreated, the two keep their certificates (Q231)" '[ "$(docker run --rm -v ${CP}_source-tls:/c busybox:1.38 cat /c/ca.pem | cksum)" = "$CA" ]'
