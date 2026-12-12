@@ -526,6 +526,9 @@ func userinfo(raw string) *neturl.Userinfo {
 	return nil
 }
 
+// Redact is a Repository URL without its user and password, for logs and errors.
+func Redact(raw string) string { return redact(raw) }
+
 // redact is raw without its user and password, for logs and errors.
 func redact(raw string) string {
 	if userinfo(raw) == nil {
