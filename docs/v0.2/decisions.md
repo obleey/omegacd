@@ -1271,3 +1271,17 @@ and a delete with volumes would remove the other's data.
   README → Security: the Agent's state dir (`signing.key`, `host.key`, the cache of deployed Revisions, secrets still
   encrypted but readable with `host.key`) is as sensitive as the secrets; the lock only keeps a copy from the Control
   Plane.
+- **Q378** (row 9) The Control Plane remembers the keys a Host delete revoked (its current and a rotation's previous
+  key, in `revoked_keys`). Their Agent is told first "this Agent's Host NAME was deleted and its key revoked: add the
+  Host again for a new invite"; with its used invite still set, that invite's refusal follows. A new invite enrolls it
+  again as before.
+- **Q379** (row 14) The Control Plane logs once at Warn when the standalone Source Server becomes unreachable and once
+  at Info when it answers again, naming the configured address (`OMEGACD_SOURCE_SERVER`), never per call; the
+  Application's Unknown message names that address first, gRPC's words after: "Source Server https://source-server:9090
+  unreachable (OMEGACD_SOURCE_SERVER): …".
+- **Q380** (row 14, a bug) An Agent's folder for an Application is its own also when this Control Plane's containers
+  of that Application's Compose project run from it (the owner label, M7-09, and Compose's working_dir label), so an
+  Agent reinstalled with its keys (M4-07), its database empty and its folders still in RAM, deploys into them again;
+  the App of Apps' folder with it. Never for another OmegaCD's project or one without an owner.
+- **Q381** (row 14) When the Source Server answers again, the Control Plane refreshes at once the Applications it left
+  Unknown for that reason (and their Auto-Sync runs), instead of at the next poll.
