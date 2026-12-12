@@ -12,7 +12,6 @@ Type=oneshot
 User=omegacd-agent
 Group=omegacd-agent
 ExecStart=/usr/bin/omegacd agent restore --files
-EnvironmentFile=/etc/omegacd/agent.env
 StateDirectory=omegacd-agent
 StateDirectoryMode=0700
 RuntimeDirectory=omegacd

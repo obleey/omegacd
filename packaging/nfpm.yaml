@@ -11,7 +11,7 @@ license: Apache-2.0
 description: |-
   GitOps continuous delivery for Docker Compose hosts
   The omegacd binary (Control Plane, Agent, Source Server and CLI) with systemd units: the Agent's, enabled, which
-  starts once /etc/omegacd/agent.env exists; the Control Plane's and the Agent's user units, not enabled.
+  starts once /etc/omegacd/omegacd.yaml names its Control Plane; the Control Plane's with its Source Server's; the Control Plane's and the Agent's user units, not enabled.
 contents:
   - src: bin/deb/omegacd
     dst: /usr/bin/omegacd
@@ -21,6 +21,8 @@ contents:
     file_info: {mode: 0755}
   - src: packaging/omegacd.service
     dst: /usr/lib/systemd/system/omegacd.service
+  - src: packaging/omegacd-source-server.service
+    dst: /usr/lib/systemd/system/omegacd-source-server.service
   - src: packaging/omegacd-agent.service
     dst: /usr/lib/systemd/system/omegacd-agent.service
   - src: packaging/omegacd-agent-restore.service

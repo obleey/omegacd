@@ -56,9 +56,9 @@ uninstall() {
   sudo DEBIAN_FRONTEND=noninteractive apt-get -y -q purge omegacd >/dev/null 2>&1
   # what's left: the Control Plane's data and Master Key, kept by purge; units and a user of M6-03's manual install
   sudo rm -rf $SD/omegacd-agent.service $SD/omegacd-agent-restore.service /etc/omegacd /var/lib/omegacd \
-    /var/lib/omegacd-agent /run/omegacd
+    /var/lib/omegacd-agent /var/lib/omegacd-source /run/omegacd
   sudo systemctl daemon-reload
-  for u in omegacd-agent omegacd; do ! sysuser $u || sudo userdel $u; done
+  for u in omegacd-agent omegacd-source omegacd; do ! sysuser $u || sudo userdel $u; done
   rm -f "$HOME/.config/containers/containers.conf.d/omegacd-agent.conf"
   systemctl --user disable --now podman-restart.service >/dev/null 2>&1 # install.sh enabled it (Q265)
   for s in "unix://$DSOCK" "unix://$PSOCK" ""; do
@@ -72,7 +72,7 @@ uninstall() {
 uunits() { # the user unit gone, and its state, before the next engine's
   systemctl --user disable --now omegacd-agent.service omegacd-agent-restore.service >/dev/null 2>&1
   rm -rf "$UD/omegacd-agent.service" "$UD/omegacd-agent-restore.service" "$UD/omegacd-agent.service.d" \
-    "$UD/omegacd-agent-restore.service.d" "$HOME/.config/omegacd/agent.env" "$USTATE" "$XDG_RUNTIME_DIR/omegacd"
+    "$UD/omegacd-agent-restore.service.d" "$HOME/.config/omegacd/agent.env" "$HOME/.config/omegacd/omegacd.yaml" "$USTATE" "$XDG_RUNTIME_DIR/omegacd"
   systemctl --user daemon-reload 2>/dev/null
 }
 cleanup() {
@@ -145,17 +145,22 @@ connected() { $1 | grep -c "connected to the Control Plane, approved"; }
 # --- the package, and its system unit on rootful Docker (Q242, Q255)
 START=$(date +%s)
 apt install "$T/dl/omegacd_v0.0.1-e2e.1_linux_$ARCH.deb"
-check "the package installs: the Agent's user in the docker group, its units enabled, not started without agent.env" \
-  'id -nG omegacd-agent | grep -qw docker && systemctl -q is-enabled omegacd-agent omegacd-agent-restore && ! systemctl -q is-active omegacd-agent && ! systemctl -q is-enabled omegacd || { tail -20 "$T/apt.log"; false; }'
+check "the package installs: the Agent's user in the docker group, its units enabled, not started without its settings" \
+  'id -nG omegacd-agent | grep -qw docker && id -nG omegacd-agent | grep -qw omegacd-config && id -nG omegacd-source | grep -qw omegacd-config && systemctl -q is-enabled omegacd-agent omegacd-agent-restore && ! systemctl -q is-active omegacd-agent && ! systemctl -q is-enabled omegacd || { tail -20 "$T/apt.log"; false; }'
+check "it writes omegacd.yaml, the whole commented example with its folders and Source Server set (Q396, Q398)" \
+  '[ "$(sudo stat -c "%U:%G %a" /etc/omegacd/omegacd.yaml)" = "root:omegacd-config 640" ] && sudo grep -q "^  # pollInterval: 3m #" /etc/omegacd/omegacd.yaml &&
+   sudo grep -q "^  sourceServer: https://127.0.0.1:9090 #" /etc/omegacd/omegacd.yaml && sudo grep -q "^  data: /var/lib/omegacd-source #" /etc/omegacd/omegacd.yaml'
+check "and the Source Server's certificates, each half its user's alone (Q398)" \
+  '[ "$(sudo stat -c "%U %a" /etc/omegacd/source-tls/server/server.key /etc/omegacd/source-tls/client/client.key | tr "\n" " ")" = "omegacd-source 600 omegacd 600 " ]'
 INVITE=$("$BIN" host add sys | grep -o 'omegacd-invite-[0-9a-f]*' | head -1)
 sudo mkdir -p $SD/omegacd-agent.service.d $SD/omegacd-agent-restore.service.d
 dropin | sudo tee $SD/omegacd-agent.service.d/e2e.conf $SD/omegacd-agent-restore.service.d/e2e.conf >/dev/null
 sudo systemctl daemon-reload
 inst 1 docker OMEGACD_AGENT_CONTROL_PLANE=http://127.0.0.1:18080 OMEGACD_AGENT_INVITE="$INVITE"
-check "install.sh agent writes agent.env (0640, the Agent's group) and starts the system unit; it prints the fingerprint" \
-  '[ "$(sudo stat -c "%U:%G %a" /etc/omegacd/agent.env)" = "root:omegacd-agent 640" ] && grep -q "Approve it in OmegaCD.s UI (Hosts) if its fingerprint is: SHA256:" "$T/install.out" || { cat "$T/install.out"; false; }'
-check "the system unit starts the Agent as omegacd-agent, not root, and it enrolls" \
-  'waitfor "syslog | grep -q \"waiting for an admin to approve\"" && [ "$(ps -o uid= -p "$(systemctl show -p MainPID --value omegacd-agent)" | tr -d " ")" = "$(id -u omegacd-agent)" ]'
+check "install.sh agent writes omegacd.yaml's agent: section (0640, the omegacd-config group) and starts the system unit; it prints the fingerprint (Q393)" \
+  '[ "$(sudo stat -c "%U:%G %a" /etc/omegacd/omegacd.yaml)" = "root:omegacd-config 640" ] && sudo grep -q "^  invite: $INVITE #" /etc/omegacd/omegacd.yaml && sudo test ! -e /etc/omegacd/agent.env && grep -q "approve it in OmegaCD.s UI (Hosts) if its fingerprint is: SHA256:" "$T/install.out" || { cat "$T/install.out"; false; }'
+check "the system unit starts the Agent as omegacd-agent, not root, with that file, and it enrolls" \
+  'waitfor "syslog | grep -q \"waiting for an admin to approve\"" && syslog | grep -q "msg=settings file=/etc/omegacd/omegacd.yaml section=agent" && [ "$(ps -o uid= -p "$(systemctl show -p MainPID --value omegacd-agent)" | tr -d " ")" = "$(id -u omegacd-agent)" ]'
 approve sys syslog
 check "and is approved" 'waitfor "syslog | grep -q \"connected to the Control Plane, approved\""'
 deploy e2e-sys sys
@@ -190,9 +195,12 @@ user_unit() {
   mkdir -p "$UD/omegacd-agent.service.d" "$UD/omegacd-agent-restore.service.d"
   dropin | tee "$UD/omegacd-agent.service.d/e2e.conf" "$UD/omegacd-agent-restore.service.d/e2e.conf" >/dev/null
   local INVITE; INVITE=$("$BIN" host add "$app" | grep -o 'omegacd-invite-[0-9a-f]*' | head -1)
+  mkdir -p "$HOME/.config/omegacd" && echo OMEGACD_AGENT_CACHE_REVISIONS=5 > "$HOME/.config/omegacd/agent.env" # an older install's (Q395)
   inst "$5" "$4" OMEGACD_AGENT_CONTROL_PLANE=http://127.0.0.1:18080 OMEGACD_AGENT_INVITE="$INVITE"
-  check "$engine: install.sh agent sets up the user units, lingering, with the engine's socket in agent.env" \
-    '[ "$(stat -c %a "$HOME/.config/omegacd/agent.env")" = 600 ] && grep -qx "DOCKER_HOST=unix://$sock" "$HOME/.config/omegacd/agent.env" && systemctl --user -q is-enabled omegacd-agent omegacd-agent-restore && [ -f "/var/lib/systemd/linger/$(id -un)" ] || { cat "$T/install.out"; false; }'
+  check "$engine: install.sh agent sets up the user units, lingering, with the engine's socket in ~/.config/omegacd/omegacd.yaml (Q393)" \
+    '[ "$(stat -c %a "$HOME/.config/omegacd/omegacd.yaml")" = 600 ] && grep -q "^  dockerHost: unix://$sock #" "$HOME/.config/omegacd/omegacd.yaml" && systemctl --user -q is-enabled omegacd-agent omegacd-agent-restore && [ -f "/var/lib/systemd/linger/$(id -un)" ] || { cat "$T/install.out"; false; }'
+  check "$engine: an older agent.env moved into the file once, saying so (Q395)" \
+    'grep -q "^  cacheRevisions: 5 #" "$HOME/.config/omegacd/omegacd.yaml" && [ ! -e "$HOME/.config/omegacd/agent.env" ] && grep -q "moved ~/.config/omegacd/agent.env.s settings" "$T/install.out"'
   check "$engine: the user unit starts the Agent as the user, and it enrolls" \
     'waitfor "ulog | grep -q \"waiting for an admin to approve\"" && ulog | grep -q "rootless=true"'
   approve "$app" ulog
@@ -222,9 +230,13 @@ if [ "$REBOOT" != setup ]; then
   pid() { $1 show -p MainPID --value omegacd-agent; }
   sp=$(pid systemctl) up=$(pid "systemctl --user") app=$(ctr e2e-sys "") n=$(connected syslog)
   usersd "$DSOCK" && un=$(connected ulog)
-  inst 2 docker # a rerun, with no settings: the new version, agent.env kept (Q267)
-  check "install.sh run again upgrades the package, keeping agent.env" \
-    'sudo grep -q "^OMEGACD_AGENT_INVITE=$INVITE\$" /etc/omegacd/agent.env || { cat "$T/install.out"; false; }'
+  # an older install's agent.env: the package's upgrade moves it into omegacd.yaml (Q395)
+  echo OMEGACD_AGENT_CACHE_REVISIONS=7 | sudo install -m 0640 -g omegacd-agent /dev/stdin /etc/omegacd/agent.env
+  inst 2 docker # a rerun, with no settings: the new version, the settings kept (Q267)
+  check "install.sh run again upgrades the package, keeping omegacd.yaml" \
+    'sudo grep -q "^  invite: $INVITE #" /etc/omegacd/omegacd.yaml || { cat "$T/install.out"; false; }'
+  check "and moves the older agent.env into it, saying so; the Agent takes it (Q395)" \
+    'sudo grep -q "^  cacheRevisions: \"\?7\"\? #" /etc/omegacd/omegacd.yaml && sudo test ! -e /etc/omegacd/agent.env && grep -q "moved /etc/omegacd/agent.env.s settings" "$T/install.out" "$T/apt.log" && waitfor "syslog | grep -q cacheRevisions=7" 90'
   check "an upgrade restarts the system Agent, which reconnects with its key, while the app's container runs on" \
     '[ "$(dpkg-query -W -f "\${Version}" omegacd)" = 0.0.1~e2e.2 ] && [ "$(pid systemctl)" != "$sp" ] && waitfor "[ \$(connected syslog) -gt $n ]" 90 && [ "$(ctr e2e-sys "")" = "$app" ] && shows e2e-sys ""'
   if usersd "$DSOCK"; then
@@ -256,18 +268,26 @@ if [ "$REBOOT" != setup ]; then
   # Q257: remove stops the Agent and keeps its state; installed again, it starts by itself with it
   n=$(connected syslog)
   apt remove omegacd
-  check "apt remove stops the Agents, the user's too, and takes the binary, keeping its user, state and agent.env" \
-    '! systemctl -q is-active omegacd-agent && ! systemctl --user -q is-active omegacd-agent && [ ! -e /usr/bin/omegacd ] && [ ! -e /usr/bin/omegacd-reset-admin-password ] && id omegacd-agent >/dev/null && sudo test -f /var/lib/omegacd-agent/host.key && sudo test -f /etc/omegacd/agent.env'
+  check "apt remove stops the Agents, the user's too, and takes the binary, keeping its user, state and settings" \
+    '! systemctl -q is-active omegacd-agent && ! systemctl --user -q is-active omegacd-agent && [ ! -e /usr/bin/omegacd ] && [ ! -e /usr/bin/omegacd-reset-admin-password ] && id omegacd-agent >/dev/null && sudo test -f /var/lib/omegacd-agent/host.key && sudo test -f /etc/omegacd/omegacd.yaml'
   uunits
   apt install "$T/dl/omegacd_v0.0.1-e2e.2_linux_$ARCH.deb"
   check "installed again, the Agent starts by itself and reconnects with its key" 'waitfor "[ \$(connected syslog) -gt $n ]" 90'
 
   # the Control Plane's unit (Q253, Q254): not enabled by the package; enabled, it makes its Master Key in its folder
   sudo mkdir -p $SD/omegacd.service.d && dropin | sudo tee $SD/omegacd.service.d/e2e.conf >/dev/null
-  printf 'OMEGACD_ADDR=127.0.0.1:18081\nOMEGACD_POLL_INTERVAL=1h\n' | sudo install -m 0600 /dev/stdin /etc/omegacd/omegacd.env
+  # its settings in omegacd.yaml's controlPlane: section, beside the Agent's (Q389)
+  sudo sh -c 'omegacd config example --update /etc/omegacd/omegacd.yaml --section controlPlane --set OMEGACD_ADDR=127.0.0.1:18081 \
+    --set OMEGACD_POLL_INTERVAL=1h > /tmp/o.new && cat /tmp/o.new > /etc/omegacd/omegacd.yaml && rm /tmp/o.new'
   sudo systemctl daemon-reload && sudo systemctl enable --now omegacd >/dev/null 2>&1
   check "the Control Plane's unit runs as omegacd, its Master Key made in /etc/omegacd/keys" \
     'waitfor "curl -sf http://127.0.0.1:18081/api/version >/dev/null" && [ "$(sudo stat -c "%U %a" /etc/omegacd/keys/age.key)" = "omegacd 600" ] || { sudo journalctl -u omegacd -o cat | tail -10; false; }'
+  srcpid() { systemctl show -p MainPID --value omegacd-source-server; }
+  check "with its standalone Source Server, as its own user, on 127.0.0.1 only, refusing a client without its certificate (Q398)" \
+    'systemctl -q is-active omegacd-source-server && [ "$(ps -o uid= -p "$(srcpid)" | tr -d " ")" = "$(id -u omegacd-source)" ] &&
+     waitfor "sudo journalctl -u omegacd -o cat | grep -q \"using the standalone source server.*url=https://127.0.0.1:9090\"" &&
+     [ "$(ss -Hltn "sport = :9090" | awk "{print \$4}")" = 127.0.0.1:9090 ] && ! curl -sk -o /dev/null https://127.0.0.1:9090/ &&
+     sudo test -f /var/lib/omegacd-source/source.key || { sudo journalctl -u omegacd-source-server -o cat | tail -10; false; }'
   PWF=/var/lib/omegacd/initial-admin-password
   check "its first admin password in the data dir's file, the service's own, owner-only (Q300)" '[ "$(sudo stat -c "%U %a" $PWF)" = "omegacd 600" ]'
   first=$(sudo cat $PWF)
@@ -279,11 +299,26 @@ if [ "$REBOOT" != setup ]; then
   out=$(sudo env OMEGACD_DATA=/var/lib/omegacd OMEGACD_AGE_KEY_FILE=/etc/omegacd/keys/age.key /usr/bin/omegacd reset-admin-password 2>&1); rc=$?
   check "the command itself, as root over the service's database, refuses, naming the wrapper" '[ $rc -ne 0 ] && echo "$out" | grep -q "sudo omegacd-reset-admin-password"'
 
+  # Q398: a Control Plane that ran its Source Server in-process: the package moves its Git credentials' key and cache
+  # to the standalone one's folder once, unchanged
+  K=$(sudo cksum < /var/lib/omegacd-source/source.key)
+  sudo systemctl stop omegacd omegacd-source-server
+  sudo sh -c 'mv /var/lib/omegacd-source/source.key /var/lib/omegacd-source/repos /var/lib/omegacd/ 2>/dev/null; chown -R omegacd:omegacd /var/lib/omegacd'
+  sudo systemctl start omegacd
+  apt install --reinstall "$T/dl/omegacd_v0.0.1-e2e.2_linux_$ARCH.deb"
+  check "an upgrade moves an in-process Source Server's key and cache to /var/lib/omegacd-source, saying so (Q398)" \
+    '[ "$(sudo cksum < /var/lib/omegacd-source/source.key)" = "$K" ] && sudo test ! -e /var/lib/omegacd/source.key &&
+     [ "$(sudo stat -c %U /var/lib/omegacd-source/source.key)" = omegacd-source ] && grep -q "moved the Git credentials" "$T/apt.log" &&
+     waitfor "curl -sf http://127.0.0.1:18081/api/version >/dev/null" && systemctl -q is-active omegacd-source-server || { tail -5 "$T/apt.log"; false; }'
+
   sudo rm -rf $SD/omegacd.service.d $SD/omegacd-agent.service.d $SD/omegacd-agent-restore.service.d
   OMEGACD_UID=$(id -u omegacd) # a system user, or the test servers' own login
   out=$(sudo DEBIAN_FRONTEND=noninteractive apt-get -y -q purge omegacd 2>&1)
   check "apt purge leaves no unit or folder of the Agent's, and its users (Q261)" \
     '[ -z "$(find /usr/lib/systemd /etc/systemd/system /usr/share/omegacd /usr/lib/sysusers.d -name "*omegacd*" 2>/dev/null)" ] && sysuser omegacd-agent && [ "$(id -u omegacd)" = "$OMEGACD_UID" ] && sudo test ! -e /var/lib/omegacd-agent -a ! -e /etc/omegacd/agent.env -a ! -e /run/omegacd || { echo "$out"; false; }'
+  check "and keeps omegacd.yaml and the Source Server's credentials, saying so" \
+    'sudo test -f /etc/omegacd/omegacd.yaml -a -f /var/lib/omegacd-source/source.key && echo "$out" | grep -q "kept /etc/omegacd/omegacd.yaml" &&
+     echo "$out" | grep -q "kept /var/lib/omegacd-source"'
   check "and keeps the Control Plane's data and Master Key, saying so" \
     'sudo test -d /var/lib/omegacd -a -f /etc/omegacd/keys/age.key && echo "$out" | grep -q "kept /var/lib/omegacd"'
 fi

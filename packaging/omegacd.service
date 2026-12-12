@@ -2,8 +2,9 @@
 [Unit]
 Description=OmegaCD - GitOps continuous delivery for Docker Compose
 Documentation=https://github.com/obleey/omegacd
-After=network-online.target
-Wants=network-online.target
+# with its standalone Source Server on 127.0.0.1:9090 (Q398), started with it
+After=network-online.target omegacd-source-server.service
+Wants=network-online.target omegacd-source-server.service
 
 [Service]
 Type=simple
@@ -13,12 +14,10 @@ ExecStart=/usr/bin/omegacd server
 Restart=on-failure
 RestartSec=5
 
-Environment=OMEGACD_ADDR=:8080
-Environment=OMEGACD_DATA=/var/lib/omegacd
-# the Master Key, made at the first start in a folder of its own, which ProtectSystem leaves writable (Q254)
-Environment=OMEGACD_AGE_KEY_FILE=/etc/omegacd/keys/age.key
-# Optional settings (webhook secret, trusted proxies, ...) go here, mode 0600:
-EnvironmentFile=-/etc/omegacd/omegacd.env
+# its settings: /etc/omegacd/omegacd.yaml's controlPlane: section (README -> Configuration, Q389, Q395), root's and the
+# omegacd-config group's, which the package writes with its folders: data /var/lib/omegacd, the Master Key in
+# /etc/omegacd/keys (a folder of its own, which ProtectSystem leaves writable, Q254), the Source Server's address and
+# certificates
 
 # /var/lib/omegacd, owned by the service user
 StateDirectory=omegacd
