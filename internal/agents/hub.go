@@ -168,11 +168,13 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ctx = logging.With(ctx, "host", host.Name)
 		err = allowed(host, addr)
 	}
+	at := connection(addr, hello, h.now())
+	// a lock first: a connection refused or locking the Host never records its facts as the Host's (Q377)
 	if err == nil {
-		err = h.checkVersion(ctx, host.Name, addr, hello)
+		err = h.admit(ctx, host, at)
 	}
 	if err == nil {
-		err = h.admit(ctx, host, addr)
+		err = h.checkVersion(ctx, host, addr, hello)
 	}
 	if err != nil {
 		h.log.WarnContext(ctx, "agent refused", "remote", addr, "err", err)
@@ -190,7 +192,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.log.ErrorContext(ctx, "confirm the agent's key", "err", err)
 		return
 	}
-	s := &session{conn: c, at: domain.AgentConnection{Address: addr, Since: h.now()}, approved: make(chan struct{}), key: key,
+	s := &session{conn: c, at: at, approved: make(chan struct{}), key: key,
 		deploys: map[uint64]chan *agentv1.SyncOperationReport{}, removes: map[uint64]chan *agentv1.AppRemoved{}, logs: map[uint64]chan *agentv1.LogChunk{},
 		diffs: map[uint64]chan *agentv1.DiffResult{}, imports: map[uint64]importWait{}, version: hello.AgentVersion, sent: map[uint64]*agentv1.DesiredState{}, files: map[string]bool{}}
 	if host.Approved {
@@ -368,8 +370,16 @@ func (h *Hub) SetAllowlist(ctx context.Context, host string, cidrs []string) ([]
 	return list, nil
 }
 
-// checkVersion records what the Agent said about itself and refuses a version this Control Plane doesn't serve (Q41).
-func (h *Hub) checkVersion(ctx context.Context, host, addr string, hello *agentv1.Hello) error {
+// connection is a connection from addr with what its Agent said about its machine (nothing without a Hello).
+func connection(addr string, hello *agentv1.Hello, since time.Time) domain.AgentConnection {
+	return domain.AgentConnection{Address: addr, Since: since, Hostname: hello.GetHostname(), OS: hello.GetOs(), Arch: hello.GetArch(),
+		Engine: hello.GetEngine(), EngineVersion: hello.GetEngineVersion(), Rootless: hello.GetRootless(), WorkDir: hello.GetWorkDir()}
+}
+
+// checkVersion records what the admitted Agent said about itself and refuses a version this Control Plane doesn't
+// serve (Q41). A refused one changes only the version and why on the Host's record: the machine's facts stay those of
+// the last Agent served (Q377).
+func (h *Hub) checkVersion(ctx context.Context, host domain.Host, addr string, hello *agentv1.Hello) error {
 	if hello == nil {
 		return errors.New("the Agent sent no Hello before its challenge response")
 	}
@@ -378,19 +388,24 @@ func (h *Hub) checkVersion(ctx context.Context, host, addr string, hello *agentv
 		OS: hello.Os, Arch: hello.Arch, Engine: hello.Engine, EngineVersion: hello.EngineVersion, Rootless: hello.Rootless,
 		Address: addr, WorkDir: hello.WorkDir, WorkDirAllow: hello.WorkDirAllow, SeenAt: h.now(), Outdated: err == nil && outdated(h.version, hello.AgentVersion)}
 	if err != nil {
+		if host.Agent != nil {
+			info = *host.Agent
+			info.Version, info.Protocol, info.Outdated = hello.AgentVersion, hello.ProtocolVersion, false
+		}
 		info.Refused = err.Error()
 	}
-	if rerr := h.store.RecordAgent(ctx, host, info); rerr != nil {
+	if rerr := h.store.RecordAgent(ctx, host.Name, info); rerr != nil {
 		h.log.ErrorContext(ctx, "record the agent", "err", rerr)
 	}
-	h.changed(ctx, host) // its version, engine, or why it was refused
+	h.changed(ctx, host.Name) // its version, engine, or why it was refused
 	return err
 }
 
 // admit refuses a locked Host, and locks one whose Agent is connected and still answers: two live connections with one
 // key mean a copied key (Q28, Q75). A connection that doesn't answer is a dead one the new connection replaces (a
 // network change, a restarted Agent).
-func (h *Hub) admit(ctx context.Context, host domain.Host, addr string) error {
+func (h *Hub) admit(ctx context.Context, host domain.Host, at domain.AgentConnection) error {
+	addr := at.Address
 	locked := func(conns []domain.AgentConnection) error {
 		var at []string
 		for _, c := range conns {
@@ -413,7 +428,7 @@ func (h *Hub) admit(ctx context.Context, host domain.Host, addr string) error {
 		old.conn.Close()
 		return nil
 	}
-	conns := []domain.AgentConnection{old.at, {Address: addr, Since: h.now()}}
+	conns := []domain.AgentConnection{old.at, at} // each with its own machine's facts, to tell the Host's from a copy (Q377)
 	if err := h.store.LockHost(ctx, host.Name, conns); err != nil {
 		return err
 	}

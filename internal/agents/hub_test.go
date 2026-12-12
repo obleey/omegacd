@@ -312,6 +312,37 @@ func TestDuplicateConnectionLocks(t *testing.T) {
 	}
 }
 
+// Q377: a copy of the Host's state elsewhere locks the Host but never becomes its facts; the lock holds each
+// connection's own, and a connection refused by the lock records nothing either.
+func TestCopyLocksWithoutTakingTheHostsFacts(t *testing.T) {
+	h, st, url := newHub(t)
+	ctx := t.Context()
+	key := approvedAgent(t, h, st, url, "web")
+	real := &agentv1.Hello{AgentVersion: "(devel)", ProtocolVersion: 1, Hostname: "rw-host", Os: "linux", Arch: "arm64",
+		Engine: "podman", EngineVersion: "4.9.3", Rootless: true, WorkDir: "/run/user/1000/omegacd"}
+	copied := &agentv1.Hello{AgentVersion: "(devel)", ProtocolVersion: 1, Hostname: "rw-cp", Os: "linux", Arch: "amd64",
+		Engine: "docker", EngineVersion: "29.10.2", WorkDir: "/home/obleey/copytest/work"}
+	first, _ := agentV(t, url, key, "", nil, real)
+	reading(first)
+	_, e := agentV(t, url, key, "", nil, copied)
+	refused(t, e, "Host web is locked")
+	host, _ := st.GetHost(ctx, "web")
+	if host.Agent == nil || host.Agent.Hostname != "rw-host" || host.Agent.Engine != "podman" || host.Agent.Arch != "arm64" ||
+		host.Agent.WorkDir != "/run/user/1000/omegacd" {
+		t.Fatalf("the Host's facts after the copy: %+v", host.Agent)
+	}
+	if len(host.Locked) != 2 || host.Locked[0].Hostname != "rw-host" || host.Locked[0].EngineVersion != "4.9.3" || !host.Locked[0].Rootless ||
+		host.Locked[1].Hostname != "rw-cp" || host.Locked[1].Engine != "docker" || host.Locked[1].Arch != "amd64" ||
+		host.Locked[1].WorkDir != "/home/obleey/copytest/work" {
+		t.Fatalf("the lock: %+v", host.Locked)
+	}
+	_, e = agentV(t, url, key, "", nil, copied) // locked: refused, nothing recorded
+	refused(t, e, "Host web is locked")
+	if host, _ := st.GetHost(ctx, "web"); host.Agent.Hostname != "rw-host" {
+		t.Fatalf("a refused connection's facts recorded: %+v", host.Agent)
+	}
+}
+
 // A connection that no longer answers (the Agent's network changed, it restarted) is replaced, not a reason to lock.
 func TestDeadConnectionReplaced(t *testing.T) {
 	aliveTimeout = 300 * time.Millisecond
@@ -508,8 +539,26 @@ func TestVersionHandshake(t *testing.T) {
 			t.Fatalf("%s: recorded %+v", tc.version, a)
 		}
 	}
-	_, e := agentV(t, url, key, "", nil, nil)
+	// Q377: a refused Agent's machine isn't taken for the Host's: only its version and why are recorded
+	c, e := agentV(t, url, key, "", nil, &agentv1.Hello{AgentVersion: "v0.1.9", ProtocolVersion: 1, Hostname: "elsewhere", Arch: "amd64"})
+	refused(t, e, "too old")
+	c.Close()
+	if a := mustHost(t, st, "web").Agent; a.Hostname != "web-1" || a.Arch != "arm64" || a.Version != "v0.1.9" || a.Refused == "" {
+		t.Fatalf("refused: recorded %+v", a)
+	}
+	_, e = agentV(t, url, key, "", nil, nil)
 	refused(t, e, "no Hello")
+}
+
+func mustHost(t *testing.T, st interface {
+	GetHost(context.Context, string) (domain.Host, error)
+}, name string) domain.Host {
+	t.Helper()
+	h, err := st.GetHost(t.Context(), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
 }
 
 // Q28: an Agent outside its Host's allowlist is refused even with a valid key; a narrowed list cuts a live connection.

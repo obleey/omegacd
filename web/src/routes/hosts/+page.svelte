@@ -9,7 +9,7 @@
 	import { when } from '#lib/display.svelte.ts';
 	import Empty from '#lib/Empty.svelte';
 	import { peopleFor, shortKey, sopsYaml } from '#lib/hostkeys.ts';
-	import { groupByParent, hostState, hostTone, lastSeen, parseAllowlist, renameBlocked, workDirLabel } from '#lib/hosts.ts';
+	import { groupByParent, hostState, hostTone, lastSeen, lockFacts, parseAllowlist, renameBlocked, workDirLabel } from '#lib/hosts.ts';
 	import { hostBadges } from '#lib/badges.ts';
 	import HostBadges from '#lib/HostBadges.svelte';
 	import Icon from '#lib/Icon.svelte';
@@ -78,7 +78,7 @@
 	const unlock = (h: HostView) =>
 		ask({
 			title: `Unlock ${h.name}`,
-			body: `Two connections used its key at once: ${h.locked!.map((c) => `${c.address} since ${when(c.since)}`).join(' and ')}. Unlock only for a harmless cause, such as a cloned machine now gone; for a key that may be stolen, revoke the Host and add it again.`,
+			body: `Two connections used its key at once: ${h.locked!.map((c) => `${c.address} since ${when(c.since)}${lockFacts(c) && ` (${lockFacts(c)})`}`).join(' and ')}. Unlock only for a harmless cause, such as a cloned machine now gone; for a key that may be stolen, revoke the Host and add it again.`,
 			label: 'Unlock',
 			run: () => api('POST', path(h.name, 'unlock'))
 		});
@@ -157,7 +157,7 @@
 				{#if h.locked?.length}
 					<div class="alert" role="alert">
 						<p><Icon name="lock" size={15} />Locked: two connections used its key at once.</p>
-						<ul>{#each h.locked as c (c.address + c.since)}<li><code>{c.address}</code> since {when(c.since)}</li>{/each}</ul>
+						<ul>{#each h.locked as c (c.address + c.since)}<li><code>{c.address}</code> since {when(c.since)}{#if lockFacts(c)}<div class="muted small">{lockFacts(c)}</div>{/if}</li>{/each}</ul>
 						<div class="row">
 							<button onclick={() => unlock(h)}>Unlock</button>
 							<button class="danger" onclick={() => revoke(h)}>Revoke</button>

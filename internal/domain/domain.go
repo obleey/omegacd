@@ -298,6 +298,14 @@ type AgentDiff struct {
 type AgentConnection struct {
 	Address string    `json:"address"`
 	Since   time.Time `json:"since"`
+	// what the Agent on it said about its machine, so a lock shows which connection is the Host's own (Q377)
+	Hostname      string `json:"hostname,omitempty"`
+	OS            string `json:"os,omitempty"`
+	Arch          string `json:"arch,omitempty"`
+	Engine        string `json:"engine,omitempty"`
+	EngineVersion string `json:"engineVersion,omitempty"`
+	Rootless      bool   `json:"rootless,omitempty"`
+	WorkDir       string `json:"workDir,omitempty"`
 }
 
 // Fingerprint is how an admin compares an Agent's signing key with what the Agent prints: "SHA256:" and the unpadded
