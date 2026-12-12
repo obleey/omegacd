@@ -112,7 +112,7 @@ check "with the Source Server killed, a new Revision is refused, saying why" '[ 
 check "the apps run on untouched" 'serves "web v2" && kept'
 start_source
 # found again within seconds: the Control Plane retries a restarted Source Server at most 5 s apart (Q124)
-waitfor 'out=$("$BIN" app sync chaos-web --wait --timeout 3m 2>&1); rc=$?; ! echo "$out" | grep -q "Source Server unreachable"' 30
+waitfor 'out=$("$BIN" app sync chaos-web --wait --timeout 3m 2>&1); rc=$?; ! echo "$out" | grep -q "unreachable (OMEGACD_SOURCE_SERVER)"' 30
 check "back, the next Sync works" '[ $rc -eq 0 ] && waitfor "serves \"web v3\"" && kept || { echo "$out" >&2; false; }'
 
 # --- the Agent killed mid-deploy (Q347)
