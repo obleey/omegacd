@@ -87,12 +87,17 @@ install_compose() {
 	cd "$OMEGACD_DIR"
 	fetch "$RAW/compose.yaml" compose.yaml
 	# the Control Plane makes its Master Key at its first start, in the omegacd-keys volume, and keeps it (Q115); a rerun
-	# sets the image and the port and keeps the rest of .env, such as OMEGACD_DOMAIN and COMPOSE_FILE (Q267)
-	{
-		[ ! -f .env ] || sed -e '/^OMEGACD_IMAGE=/d' -e '/^OMEGACD_PORT=/d' .env
-		echo "OMEGACD_IMAGE=$IMAGE"
-		echo "OMEGACD_PORT=$OMEGACD_PORT"
-	} >.env.new && mv .env.new .env
+	# sets the image and the port and keeps the rest of .env, such as OMEGACD_DOMAIN and COMPOSE_FILE (Q267); a webhook
+	# secret is made once, never printed (Q371), so .env is the owner's alone
+	(
+		umask 077
+		{
+			[ ! -f .env ] || sed -e '/^OMEGACD_IMAGE=/d' -e '/^OMEGACD_PORT=/d' -e '/^OMEGACD_WEBHOOK_SECRET=$/d' .env
+			echo "OMEGACD_IMAGE=$IMAGE"
+			echo "OMEGACD_PORT=$OMEGACD_PORT"
+			grep -qs '^OMEGACD_WEBHOOK_SECRET=.' .env || echo "OMEGACD_WEBHOOK_SECRET=$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')"
+		} >.env.new
+	) && chmod 0600 .env.new && mv .env.new .env
 	# Git over SSH checks the Git host's key here, mounted into the Source Server (Q368); one already there is kept
 	if [ ! -e known_hosts ]; then known_hosts >known_hosts.new && mv known_hosts.new known_hosts; fi
 	docker compose up -d --pull missing
@@ -112,6 +117,7 @@ install_compose() {
 	say "Everyone else reaches it through a TLS reverse proxy: put one in front before exposing it; deploy/proxy has Caddy, Traefik and nginx (README -> Reverse proxy)."
 	if [ -n "$pw" ]; then say "Initial admin password: $pw   (log in as admin and change it; until then it is also in /data/initial-admin-password)"; fi
 	say "Back up its Master Key (age.key in the omegacd-keys volume) apart from your backups."
+	say "Its settings are in $OMEGACD_DIR/.env (README -> Configuration), the webhook secret too (OMEGACD_WEBHOOK_SECRET, README -> Webhooks)."
 	say "Git over SSH: $OMEGACD_DIR/known_hosts holds the Git hosts' keys (GitHub, GitLab, Codeberg); add yours there (README -> Git access)."
 	say "Next: open the UI and add a Host (Hosts -> Add Host), this machine too if Applications should run on it."
 }

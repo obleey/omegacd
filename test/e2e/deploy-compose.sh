@@ -97,6 +97,13 @@ check "install.sh full writes known_hosts with the common Git hosts' keys (Q368)
 check "and compose.yaml mounts it read-only into the Source Server, where it reads it (Q368)" \
   '[ "$(docker inspect -f "{{range .Mounts}}{{if eq .Destination \"/etc/omegacd/known_hosts\"}}{{.RW}}{{end}}{{end}}" $CP-source-server-1)" = false ] &&
    docker exec $CP-source-server-1 grep -q "^github.com " /etc/omegacd/known_hosts'
+WHS=$(sed -n 's/^OMEGACD_WEBHOOK_SECRET=//p' "$CPD/.env")
+check "install.sh full makes a webhook secret in .env (owner-only), never printed, and the Control Plane has it (Q371)" \
+  '[ ${#WHS} = 64 ] && [ "$(ls -l "$CPD/.env" | cut -c1-10)" = "-rw-------" ] && ! grep -qF "$WHS" "$T/install.out" &&
+   [ "$(docker exec $CP-omegacd-1 printenv OMEGACD_WEBHOOK_SECRET)" = "$WHS" ] && grep -q "webhook secret too" "$T/install.out"'
+check "so it doesn't warn that none is set" '! cp_ logs omegacd 2>&1 | grep -q "OMEGACD_WEBHOOK_SECRET is unset"'
+hook() { curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $1" -d '{"repoURL":"https://example.com/none.git"}' $API/webhooks/generic; }
+check "a generic webhook with it is accepted, with another refused (Q371)" '[ "$(hook "$WHS")" = 202 ] && [ "$(hook "wrong-$WHS")" = 401 ]'
 check "neither runs as root: the image's omegacd user (Q236)" \
   '[ "$(docker exec $CP-omegacd-1 id -u)" = 10001 ] && [ "$(docker exec $CP-source-server-1 id -u)" = 10001 ]'
 check "the Control Plane uses the standalone Source Server (Q231)" 'cp_ logs omegacd 2>&1 | grep -q "using the standalone source server.*url=https://source-server:9090"'
@@ -156,7 +163,8 @@ check "install.sh full run again moves to the new image, keeping the Master Key 
   '[ "$(docker inspect -f "{{.Config.Image}}" $CP-omegacd-1)" = omegacd-e2e:compose2 ] && [ "$(docker run --rm -v ${CP}_omegacd-keys:/k busybox:1.38 cat /k/age.key | cksum)" = "$MK" ] || { cat "$T/install.out"; false; }'
 check "and keeps the rest of .env, its port too when not given, and known_hosts as it was (M7-04 row 1, Q368)" \
   'grep -qx OMEGACD_DOMAIN=omegacd.example.com "$CPD/.env" && [ "$(grep -c "^OMEGACD_IMAGE=" "$CPD/.env")" = 1 ] &&
-   grep -qx OMEGACD_IMAGE=omegacd-e2e:compose2 "$CPD/.env" && grep -qx OMEGACD_PORT=18080 "$CPD/.env" && grep -q "^git.example.com " "$CPD/known_hosts" || { cat "$CPD/.env"; false; }'
+   grep -qx OMEGACD_IMAGE=omegacd-e2e:compose2 "$CPD/.env" && grep -qx OMEGACD_PORT=18080 "$CPD/.env" && grep -q "^git.example.com " "$CPD/known_hosts" &&
+   grep -qx "OMEGACD_WEBHOOK_SECRET=$WHS" "$CPD/.env" && [ "$(grep -c ^OMEGACD_WEBHOOK_SECRET= "$CPD/.env")" = 1 ] || { sed "s/=.*/=…/" "$CPD/.env"; false; }'
 check "recreated, the two keep their certificates (Q231)" '[ "$(docker run --rm -v ${CP}_source-tls:/c busybox:1.38 cat /c/ca.pem | cksum)" = "$CA" ]'
 # a Sync while the Agent is still reconnecting is queued, and --wait doesn't wait for that; its backoff, not reset by a
 # connection shorter than a minute, can be some 40 s by now
@@ -247,7 +255,7 @@ if [ "$(uname)" = Linux ] && { [ -S "${DOCKERR#unix://}" ] || [ -n "${OMEGACD_TE
   rootless "rootless Docker" d "$DOCKERR" "https://$IP:18443" rootless-docker "$T/agentd-ca.yaml"
 fi
 
-check "no password in the logs (Q62)" '! { cp_ logs 2>&1; agentlog; } | grep -qF -e "$ADMIN_FIRST_PW" -e "$ADMIN_PW"'
+check "no password or webhook secret in the logs (Q62)" '! { cp_ logs 2>&1; agentlog; } | grep -qF -e "$ADMIN_FIRST_PW" -e "$ADMIN_PW" -e "$WHS"'
 
 [ $fail -eq 0 ] && echo "ALL PASSED" || {
   echo "--- agent log"; agentlog | tail -15; echo "--- control plane log"; cp_ logs omegacd 2>&1 | tail -10
