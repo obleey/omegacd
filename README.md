@@ -738,7 +738,7 @@ omegacd secrets rekey                      # in your checkout: rules and secret 
 | `secrets init --host NAME [--path DIR]... [--repo-url URL] [--host-only]` | in your checkout: a `.sops.yaml` rule per Application of the Host, for its Host Key and the people's keys covering it |
 | `secrets rekey [--host-only]` | in your checkout: the rules OmegaCD wrote refreshed from the current keys, every secret file re-encrypted with your key; exit 1 lists the ones it couldn't open |
 
-Every command talking to a server takes `--server`, `--token` and `-o table|json`; `OMEGACD_SERVER` and `OMEGACD_TOKEN` override the saved login. Colors are used only on a terminal and honour `NO_COLOR`.
+Every command talking to a server takes `--server`, `--token` and `-o table|json`; `OMEGACD_SERVER` and `OMEGACD_TOKEN` override the saved login. `omegacd version` prints the server it talks to and that one's version, and a table ends with that server on stderr (JSON output stays as it is); a v0.1 OmegaCD is named as one instead of answering "not found". Colors are used only on a terminal and honour `NO_COLOR`.
 
 ![History and Rollback](assets/screenshots/history.png)
 

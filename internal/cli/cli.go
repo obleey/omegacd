@@ -38,6 +38,7 @@ type CLI struct {
 	StdoutTTY      bool          // colors, colorized diffs
 	StdinTTY       bool          // confirmation prompts
 	Poll           time.Duration // --wait polling interval
+	cl             *client       // the server the command talks to, named under its tables (Q387)
 }
 
 // Main runs the CLI with the real process environment and returns the exit code.
@@ -77,7 +78,7 @@ func init() { // init breaks the cycle commands → run funcs → flags → comm
 	commands = map[string]command{
 		"login":              {"login --server URL --token TOKEN", (*CLI).login},
 		"logout":             {"logout", (*CLI).logout},
-		"version":            {"version", (*CLI).version},
+		"version":            {"version   (this CLI's, and the server's it talks to)", (*CLI).version},
 		"backup":             {"backup FILE", (*CLI).backup},
 		"keygen":             {"keygen [--out FILE]   (a new age key like age-keygen; the public key also goes to stderr)", (*CLI).keygen},
 		"source-certs":       {"source-certs [--out DIR] [--host NAME]...   (mTLS certificates for a standalone Source Server; --host: the names the Control Plane dials it by)", (*CLI).sourceCerts},
@@ -255,7 +256,8 @@ func (c *CLI) client(o opts) (*client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &client{server: strings.TrimRight(server, "/"), token: token, log: log.With("component", "cli")}, nil
+	c.cl = &client{server: strings.TrimRight(server, "/"), token: token, log: log.With("component", "cli")}
+	return c.cl, nil
 }
 
 func first(vs ...string) string {
@@ -320,8 +322,27 @@ func (c *CLI) logout(ctx context.Context, args []string) error {
 	return nil
 }
 
+// version prints this CLI's version and, when one is configured, the server it talks to and that one's (Q387).
 func (c *CLI) version(ctx context.Context, args []string) error {
+	var o opts
+	if _, err := parse(c.flags("version", &o), args, 0, 0); err != nil {
+		return err
+	}
 	fmt.Fprintln(c.Stdout, "omegacd "+version.String())
+	cl, err := c.client(o)
+	if errors.Is(err, errUnauthorized) {
+		fmt.Fprintln(c.Stdout, "server: none configured (omegacd login, or OMEGACD_SERVER and OMEGACD_TOKEN)")
+		return nil
+	}
+	if err != nil { // a saved login it can't read
+		return err
+	}
+	v, err := cl.serverVersion(ctx)
+	if err != nil {
+		fmt.Fprintf(c.Stdout, "server %s: %v\n", cl.server, err)
+		return nil
+	}
+	fmt.Fprintf(c.Stdout, "server %s: omegacd %s\n", cl.server, v)
 	return nil
 }
 
@@ -449,6 +470,13 @@ func (cl *client) request(ctx context.Context, method, path string, body any) (*
 	if resp.StatusCode == http.StatusUnauthorized {
 		return nil, errUnauthorized
 	}
+	if resp.StatusCode == http.StatusNotFound && path != versionPath {
+		// a v0.1 server answers a v0.2 call with a bare "not found": say what it is instead (Q387)
+		if v, err := cl.serverVersion(ctx); err == nil && strings.HasPrefix(v, "v0.1") {
+			return nil, fmt.Errorf("%s runs OmegaCD %s: this CLI is %s; log in to a v0.2 OmegaCD (omegacd login), or use a v0.1 CLI with it",
+				cl.server, v, version.String())
+		}
+	}
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	var e struct {
 		Error string `json:"error"`
@@ -457,6 +485,19 @@ func (cl *client) request(ctx context.Context, method, path string, body any) (*
 		return nil, errors.New(e.Error)
 	}
 	return nil, fmt.Errorf("%s %s: %s", method, path, resp.Status)
+}
+
+const versionPath = "/api/version"
+
+// serverVersion is the version the server reports (public, like on its login page).
+func (cl *client) serverVersion(ctx context.Context) (string, error) {
+	var v struct {
+		Version string `json:"version"`
+	}
+	if err := cl.do(ctx, "GET", versionPath, nil, &v); err != nil {
+		return "", err
+	}
+	return v.Version, nil
 }
 
 // do sends body as JSON and decodes the response into out (if not nil).
@@ -559,6 +600,15 @@ func (c *CLI) table(header []string, rows [][]string, colorCols ...int) {
 			b.WriteString(cell + pad)
 		}
 		fmt.Fprintln(c.Stdout, strings.TrimRight(b.String(), " "))
+	}
+	if c.cl != nil { // which server this was, on stderr: the table stays the output (Q387)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		v, err := c.cl.serverVersion(ctx)
+		if err != nil {
+			v = "version unknown: " + err.Error()
+		}
+		fmt.Fprintf(c.Stderr, "server %s (%s)\n", c.cl.server, v)
 	}
 }
 
