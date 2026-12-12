@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"io/fs"
@@ -29,6 +30,7 @@ import (
 	"github.com/obleey/omegacd/internal/api"
 	"github.com/obleey/omegacd/internal/blob"
 	"github.com/obleey/omegacd/internal/cli"
+	"github.com/obleey/omegacd/internal/config"
 	"github.com/obleey/omegacd/internal/controller"
 	"github.com/obleey/omegacd/internal/crypto"
 	"github.com/obleey/omegacd/internal/domain"
@@ -41,31 +43,68 @@ import (
 
 func main() {
 	// no args or "server" runs the server, "source-server" the standalone Source Server, "agent" the Agent,
-	// "reset-admin-password" resets the server's admin password from its machine; anything else is a CLI command
-	run := run
+	// "reset-admin-password" resets the server's admin password from its machine, "config show" prints the settings
+	// in effect; anything else is a CLI command
+	run, section := run, "controlPlane" // the process's section of omegacd.yaml (Q389)
+	var cfg *config.File
 	switch {
 	case len(os.Args) > 1 && os.Args[1] == "reset-admin-password":
 		run = func(*slog.Logger) error { return resetAdminPassword(context.Background(), os.Stdout) }
 	case len(os.Args) > 1 && os.Args[1] == "source-server":
-		run = runSourceServer
+		run, section = runSourceServer, "sourceServer"
 	case len(os.Args) > 1 && os.Args[1] == "agent":
 		if len(os.Args) > 2 && slices.Contains([]string{"-h", "--help", "help"}, os.Args[2]) {
 			agent.Usage(os.Stdout)
 			return
 		}
-		run = runAgent
+		run, section = runAgent, "agent"
+	case len(os.Args) > 1 && os.Args[1] == "config":
+		run, section = func(*slog.Logger) error { return showConfig(os.Stdout, cfg, os.Getenv, os.Args[2:]) }, ""
 	case len(os.Args) > 1 && os.Args[1] != "server":
 		os.Exit(cli.Main(os.Args[1:]))
+	}
+	cfg, cerr := config.Load(os.Getenv)
+	var set []string
+	if cerr == nil && section != "" {
+		set, cerr = cfg.Apply(section, os.Getenv, os.Setenv) // before anything reads the environment
 	}
 	log, err := logging.New(os.Stderr, os.Getenv("OMEGACD_LOG_LEVEL"), os.Getenv("OMEGACD_LOG_FORMAT"))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	if err := run(log); err != nil {
-		log.Error("fatal", "err", err)
+	if cerr == nil {
+		cerr = run(logSettings(log, cfg, section, set))
+	}
+	if cerr != nil {
+		log.Error("fatal", "err", cerr)
 		os.Exit(1)
 	}
+}
+
+// logSettings says which settings file the process read, and the keys it took from it (never a value), and returns log.
+func logSettings(log *slog.Logger, cfg *config.File, section string, set []string) *slog.Logger {
+	switch {
+	case section == "": // config show prints it
+	case cfg.Path != "":
+		log.Info("settings", "file", cfg.Path, "section", section, "fromFile", set)
+	default:
+		path, _ := config.Path(os.Getenv)
+		log.Debug("no settings file: defaults and environment", "looked", path)
+	}
+	return log
+}
+
+// showConfig is omegacd config show [--section NAME]: the settings in effect, secrets as ••••, each with where it
+// comes from (Q392).
+func showConfig(w io.Writer, cfg *config.File, getenv func(string) string, args []string) error {
+	fs := flag.NewFlagSet("config show", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	section := fs.String("section", "", "")
+	if len(args) == 0 || args[0] != "show" || fs.Parse(args[1:]) != nil || fs.NArg() > 0 {
+		return errors.New("usage: omegacd config show [--section controlPlane|sourceServer|agent]")
+	}
+	return cfg.Show(w, getenv, *section)
 }
 
 func run(log *slog.Logger) error {

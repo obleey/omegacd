@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/obleey/omegacd/internal/config"
 )
 
 type Config struct {
@@ -60,9 +62,11 @@ func Usage(w io.Writer) {
 		"  rollback APP                 lists APP's cached Revisions\n"+
 		"  rollback APP REVISION        deploys a cached Revision of APP again (a unique prefix will do), without the\n"+
 		"                               Control Plane; it shows APP as rolled back on the Host, its Auto-Sync off\n"+
-		"\nSettings are environment variables:")
+		"\nSettings go in omegacd.yaml's agent: section, or in environment variables, which win (Q390): the file is\n"+
+		"OMEGACD_CONFIG, else ~/.config/omegacd/omegacd.yaml where there is one, else "+config.System+",\n"+
+		"its owner's and group's alone (mode 0600 or 0640). omegacd config show --section agent: the settings in effect.")
 	for _, s := range settings {
-		fmt.Fprintf(w, "\n  %s\n      %s\n      default: %s\n", s.name, s.help, cmp.Or(s.def, "(none)"))
+		fmt.Fprintf(w, "\n  %s (%s)\n      %s\n      default: %s\n", config.Key("agent", s.name), s.name, s.help, cmp.Or(s.def, "(none)"))
 	}
 	fmt.Fprintln(w, "\nSecrets: SOPS with age, decrypted with the Host Key the Agent creates in its state dir (host.key).")
 }

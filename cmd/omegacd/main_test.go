@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/obleey/omegacd/internal/agent"
+	"github.com/obleey/omegacd/internal/config"
 )
 
 func TestPollInterval(t *testing.T) {
@@ -111,5 +112,32 @@ func TestListCached(t *testing.T) {
 	db.Close()
 	if err := listCached(ctx, &out, ag, db, nil); err == nil {
 		t.Error("listed from a closed database")
+	}
+}
+
+func TestShowConfig(t *testing.T) {
+	cfg := &config.File{Path: "/etc/omegacd/omegacd.yaml", Values: map[string]map[string]string{"agent": {"logLevel": "debug"}}}
+	var b strings.Builder
+	if err := showConfig(&b, cfg, func(string) string { return "" }, []string{"show", "--section", "agent"}); err != nil ||
+		!strings.Contains(b.String(), "logLevel:") || strings.Contains(b.String(), "controlPlane:\n") {
+		t.Errorf("%v\n%s", err, b.String())
+	}
+	for _, args := range [][]string{nil, {"list"}, {"show", "--x"}, {"show", "extra"}} {
+		if err := showConfig(&b, cfg, os.Getenv, args); err == nil || !strings.HasPrefix(err.Error(), "usage: omegacd config show") {
+			t.Errorf("%q: %v", args, err)
+		}
+	}
+}
+
+func TestLogSettings(t *testing.T) {
+	var b bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&b, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	logSettings(log, &config.File{Path: "/x/omegacd.yaml"}, "agent", []string{"invite"})
+	logSettings(log, &config.File{}, "agent", nil)
+	logSettings(log, &config.File{}, "", nil)
+	s := b.String()
+	if !strings.Contains(s, "msg=settings file=/x/omegacd.yaml section=agent fromFile=[invite]") ||
+		!strings.Contains(s, `msg="no settings file: defaults and environment" looked=`) || strings.Count(s, "\n") != 2 {
+		t.Error(s)
 	}
 }
