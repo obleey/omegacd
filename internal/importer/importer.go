@@ -298,6 +298,23 @@ func (r Report) print(w io.Writer, dryRun bool) {
 	}
 }
 
+// splitMount splits a short-syntax volume at the colon after its source, a variable's ${NAME:-default} kept whole (Q386).
+func splitMount(s string) (source, rest string) {
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch {
+		case strings.HasPrefix(s[i:], "${"):
+			depth++
+			i++
+		case s[i] == '}' && depth > 0:
+			depth--
+		case s[i] == ':' && depth == 0:
+			return s[:i], s[i+1:]
+		}
+	}
+	return s, ""
+}
+
 // mount is a reference from the compose files to a path in the stack's folder.
 type mount struct {
 	rel      string // relative to the stack dir, cleaned
@@ -672,7 +689,7 @@ func rewrite(src []byte, absolute, relocated map[string]string, known map[string
 				if src == nil || src.Kind != yaml.ScalarNode {
 					continue
 				}
-				head, tail, _ := strings.Cut(src.Value, ":")
+				head, tail := splitMount(src.Value)
 				if v.Kind == yaml.MappingNode {
 					head, tail = src.Value, ""
 				}
