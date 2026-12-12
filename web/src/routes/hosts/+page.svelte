@@ -9,7 +9,7 @@
 	import { when } from '#lib/display.svelte.ts';
 	import Empty from '#lib/Empty.svelte';
 	import { peopleFor, shortKey, sopsYaml } from '#lib/hostkeys.ts';
-	import { groupByParent, hostState, hostTone, lastSeen, parseAllowlist, renameBlocked, workDirLabel } from '#lib/hosts.ts';
+	import { groupByParent, hostState, hostTone, inviteRefusal, lastSeen, lockFacts, parseAllowlist, renameBlocked, workDirLabel } from '#lib/hosts.ts';
 	import { hostBadges } from '#lib/badges.ts';
 	import HostBadges from '#lib/HostBadges.svelte';
 	import Icon from '#lib/Icon.svelte';
@@ -25,7 +25,10 @@
 		get<EncryptionKey[]>('/settings/encryption-keys').then((k) => (keys = k ?? [])).catch((e) => (error = errMsg(e)));
 	});
 	let hosts = $derived(Object.values(live.hosts).sort((a, b) => a.name.localeCompare(b.name)));
-	let allSops = $derived(sopsYaml(hosts.map((h) => ({ name: h.name, recipient: h.ageRecipient ?? '' })), keys));
+	// a Host's rule covers its Applications' folders (Q367); an App of Apps has no files of its own
+	const sopsHost = (h: HostView) => ({ name: h.name, recipient: h.ageRecipient ?? '',
+		paths: h.apps.map((n) => live.apps[n]).filter((a) => a && a.kind !== 'apps').map((a) => a.path) });
+	let allSops = $derived(sopsYaml(hosts.map(sopsHost), keys));
 	const path = (h: string, action = '') => `/settings/hosts/${enc(h)}${action && '/' + action}`;
 
 	async function copyText(text: string, what: string) {
@@ -75,7 +78,7 @@
 	const unlock = (h: HostView) =>
 		ask({
 			title: `Unlock ${h.name}`,
-			body: `Two connections used its key at once: ${h.locked!.map((c) => `${c.address} since ${when(c.since)}`).join(' and ')}. Unlock only for a harmless cause, such as a cloned machine now gone; for a key that may be stolen, revoke the Host and add it again.`,
+			body: `Two connections used its key at once: ${h.locked!.map((c) => `${c.address} since ${when(c.since)}${lockFacts(c) && ` (${lockFacts(c)})`}`).join(' and ')}. Unlock only for a harmless cause, such as a cloned machine now gone; for a key that may be stolen, revoke the Host and add it again.`,
 			label: 'Unlock',
 			run: () => api('POST', path(h.name, 'unlock'))
 		});
@@ -154,7 +157,7 @@
 				{#if h.locked?.length}
 					<div class="alert" role="alert">
 						<p><Icon name="lock" size={15} />Locked: two connections used its key at once.</p>
-						<ul>{#each h.locked as c (c.address + c.since)}<li><code>{c.address}</code> since {when(c.since)}</li>{/each}</ul>
+						<ul>{#each h.locked as c (c.address + c.since)}<li><code>{c.address}</code> since {when(c.since)}{#if lockFacts(c)}<div class="muted small">{lockFacts(c)}</div>{/if}</li>{/each}</ul>
 						<div class="row">
 							<button onclick={() => unlock(h)}>Unlock</button>
 							<button class="danger" onclick={() => revoke(h)}>Revoke</button>
@@ -163,7 +166,7 @@
 				{:else if h.agent?.refused}
 					<p class="alert" role="alert"><Icon name="x-circle" size={15} />{h.agent.refused}</p>
 				{:else if h.refused && !h.fingerprint}
-					<p class="alert" role="alert"><Icon name="x-circle" size={15} />The Agent given this invite refused it: {h.refused}</p>
+					<p class="alert" role="alert"><Icon name="x-circle" size={15} />{inviteRefusal(h.refused)}</p>
 				{/if}
 
 				<dl>
@@ -204,7 +207,7 @@
 							<code title={h.ageRecipient}>{shortKey(h.ageRecipient)}</code>
 							<div class="row copies">
 								<button class="sm" onclick={() => copyText(h.ageRecipient!, `Public key of ${h.name}`)} aria-label="Copy the public key of {h.name}">Copy key</button>
-								<button class="sm" onclick={() => copyText(sopsYaml([{ name: h.name, recipient: h.ageRecipient! }], keys), `.sops.yaml rule for ${h.name}`)}
+								<button class="sm" onclick={() => copyText(sopsYaml([sopsHost(h)], keys), `.sops.yaml rule for ${h.name}`)}
 									aria-label="Copy the .sops.yaml rule for {h.name}">Copy .sops.yaml rule</button>
 							</div>
 							{#if !peopleFor(h.name, keys).length}

@@ -152,28 +152,31 @@ func (ag *Agent) refuseSelf(ctx context.Context, app string) error {
 // Self-Heal touches it (Q336, Q337): one OmegaCD didn't start (a stack started by hand), one another OmegaCD's
 // containers are in, and one an OmegaCD started without saying which that this Agent didn't deploy. With a.Adopt it
 // takes any of them over; recreate is then true where containers carry no owner or another one, so all get this one.
-func (ag *Agent) claim(ctx context.Context, a App, owner string) (recreate bool, err error) {
+// dirs are the folders owner's containers of it run from: its folder there is its own (Q380).
+func (ag *Agent) claim(ctx context.Context, a App, owner string) (recreate bool, dirs []string, err error) {
 	st, err := ag.engine.Project(ctx, a.Name)
 	if err != nil || !st.Exists {
-		return false, err
+		return false, nil, err
 	}
 	others := slices.DeleteFunc(slices.Clone(st.Owners), func(o string) bool { return o == owner })
 	_, known := ag.db.GetApp(ctx, a.Name)
 	if known != nil && !errors.Is(known, domain.ErrNotFound) {
-		return false, known
+		return false, nil, known
 	}
 	switch {
 	case !st.Managed && !a.Adopt:
-		return false, fmt.Errorf("%w: a Compose project %s runs on this Host that OmegaCD didn't start: set adopt: true to take it over",
+		return false, nil, fmt.Errorf("%w: a Compose project %s runs on this Host that OmegaCD didn't start: set adopt: true to take it over",
 			domain.ErrUnmanaged, a.Name)
 	case len(others) > 0 && !a.Adopt:
-		return false, fmt.Errorf("%w: a Compose project %s on this Host belongs to another OmegaCD (%s): rename the Application, "+
+		return false, nil, fmt.Errorf("%w: a Compose project %s on this Host belongs to another OmegaCD (%s): rename the Application, "+
 			"or set adopt: true to take it over", domain.ErrOwned, a.Name, strings.Join(others, ", "))
 	case st.Managed && len(st.Owners) == 0 && known != nil && !a.Adopt:
-		return false, fmt.Errorf("%w: a Compose project %s on this Host was started by an OmegaCD that doesn't say which, not by this "+
+		return false, nil, fmt.Errorf("%w: a Compose project %s on this Host was started by an OmegaCD that doesn't say which, not by this "+
 			"Agent: rename the Application, or set adopt: true to take it over", domain.ErrOwned, a.Name)
 	}
-	return a.Adopt && st.Managed && (len(others) > 0 || len(st.Owners) == 0), nil
+	// a takeover recreates, once, every container that doesn't carry this owner, a hand-started stack's too (Q384): one
+	// left as it was could never be labelled, and an owner-aware delete would leave it behind
+	return a.Adopt && (len(others) > 0 || st.Unowned || len(st.Owners) == 0), st.Dirs[owner], nil
 }
 
 // requests are the Agent's requests waiting for the Control Plane's answer (reply_to), on one connection.

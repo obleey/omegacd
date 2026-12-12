@@ -60,6 +60,7 @@ type Engine struct {
 
 	mu      sync.Mutex
 	desired map[string][]string // app name -> service names of the last loaded project
+	syncing map[string]bool     // apps whose Sync runs: their containers only created are being started
 }
 
 // New connects to the engine the way the docker CLI does (DOCKER_HOST, contexts).
@@ -76,7 +77,7 @@ func New(cfg Config) (*Engine, error) {
 	if err != nil { // coverage: unreachable, newCompose's options (prompt, event processor) never fail
 		return nil, err
 	}
-	return &Engine{cfg: cfg, hc: &hostConn{cli: dcli, compose: svc}, desired: map[string][]string{}}, nil
+	return &Engine{cfg: cfg, hc: &hostConn{cli: dcli, compose: svc}, desired: map[string][]string{}, syncing: map[string]bool{}}, nil
 }
 
 func (e *Engine) Close() error { return e.hc.cli.Client().Close() }
@@ -427,6 +428,14 @@ func (e *Engine) Sync(ctx context.Context, app domain.Application, dir string, o
 		return err
 	}
 	e.remember(app, p)
+	e.mu.Lock()
+	e.syncing[app.Name] = true
+	e.mu.Unlock()
+	defer func() {
+		e.mu.Lock()
+		delete(e.syncing, app.Name)
+		e.mu.Unlock()
+	}()
 	if opts.Auth != nil {
 		creds, err := opts.Auth(ctx, registries(p))
 		if err != nil {
@@ -468,7 +477,7 @@ func (e *Engine) Sync(ctx context.Context, app domain.Application, dir string, o
 	// the app's new container created but never started, and its old one gone (M2-11)
 	up := p
 	if inits := initServices(p); len(inits) > 0 {
-		if err := e.runInits(ctx, svc, hc.cli.Client(), p, inits, create); err != nil {
+		if err := e.runInits(ctx, svc, hc.cli.Client(), p, inits, create, opts.Registries); err != nil {
 			return err
 		}
 		// they completed: the rest comes up without them, or Compose would run each once more. Its config hash leaves
@@ -485,7 +494,7 @@ func (e *Engine) Sync(ctx context.Context, app domain.Application, dir string, o
 		"services", create.Services, "dependencies", create.RecreateDependencies, "removeOrphans", create.RemoveOrphans)
 	err = svc.Up(ctx, up, api.UpOptions{Create: create})
 	if err != nil {
-		return fmt.Errorf("compose up: %w", err)
+		return fmt.Errorf("compose up: %w", pullRefused(ctx, hc.cli.Client(), up, opts.Registries, err))
 	}
 	if err := settleUndeclared(ctx, e.cfg.Log, hc.cli.Client(), p, opts.Prune); err != nil {
 		return err
@@ -656,6 +665,9 @@ func (e *Engine) Status(ctx context.Context, app domain.Application) (domain.Liv
 		return domain.LiveState{}, err
 	}
 	ls := domain.LiveState{Containers: []domain.Container{}, Resources: []domain.Resource{}, Health: domain.Healthy}
+	e.mu.Lock()
+	syncing := e.syncing[app.Name]
+	e.mu.Unlock()
 	seen := map[string]bool{}
 	usedBy := map[string][]string{} // "volume/x" or "network/x" -> services
 	use := func(key, svc string) {
@@ -696,7 +708,7 @@ func (e *Engine) Status(ctx context.Context, app domain.Application) (domain.Liv
 			State:      string(st.Status),
 			Status:     ct.Status,
 			ExitCode:   st.ExitCode,
-			Health:     containerHealth(string(st.Status), health, st.ExitCode, insp.Container.RestartCount, keepsRunning(string(insp.Container.HostConfig.RestartPolicy.Name))),
+			Health:     containerHealth(string(st.Status), health, st.ExitCode, insp.Container.RestartCount, keepsRunning(string(insp.Container.HostConfig.RestartPolicy.Name)), syncing),
 			StartedAt:  dockerTime(st.StartedAt),
 			FinishedAt: dockerTime(st.FinishedAt),
 		}
@@ -748,8 +760,10 @@ func keepsRunning(restartPolicy string) bool {
 
 // containerHealth maps docker container state to a Health Status. An exited 0 one-shot is Healthy,
 // but a long-running service (one with a restart policy) that is not running is Degraded. Podman says "stopped" for a
-// container that exited until it cleaned up after it: the same as "exited".
-func containerHealth(state, health string, exitCode, restartCount int, longRunning bool) domain.HealthStatus {
+// container that exited until it cleaned up after it: the same as "exited". A container only created is Progressing
+// while a Sync of its Application runs (syncing), else Degraded: Podman leaves the ones that ran so after a reboot,
+// and nothing is starting them (Q369).
+func containerHealth(state, health string, exitCode, restartCount int, longRunning, syncing bool) domain.HealthStatus {
 	switch state {
 	case "running":
 		switch health {
@@ -759,7 +773,11 @@ func containerHealth(state, health string, exitCode, restartCount int, longRunni
 			return domain.Degraded
 		}
 		return domain.Healthy
-	case "created", "removing":
+	case "created":
+		if syncing {
+			return domain.Progressing
+		}
+	case "removing":
 		return domain.Progressing
 	case "restarting":
 		if restartCount == 0 {
@@ -771,7 +789,7 @@ func containerHealth(state, health string, exitCode, restartCount int, longRunni
 			return domain.Healthy
 		}
 	}
-	return domain.Degraded // exited != 0, dead, paused
+	return domain.Degraded // exited != 0, dead, paused, created outside a Sync
 }
 
 var healthRank = map[domain.HealthStatus]int{domain.Healthy: 0, domain.Progressing: 1, domain.Missing: 2, domain.Degraded: 3}
@@ -793,8 +811,16 @@ func (e *Engine) Project(ctx context.Context, name string) (domain.ProjectState,
 		if _, ok := c.Labels[domain.ManagedLabel]; ok {
 			st.Managed = true
 		}
-		if o := c.Labels[domain.OwnerLabel]; o != "" && !slices.Contains(st.Owners, o) {
+		o := c.Labels[domain.OwnerLabel]
+		st.Unowned = st.Unowned || o == ""
+		if o != "" && !slices.Contains(st.Owners, o) {
 			st.Owners = append(st.Owners, o)
+		}
+		if d := c.Labels[api.WorkingDirLabel]; o != "" && d != "" && !slices.Contains(st.Dirs[o], d) {
+			if st.Dirs == nil {
+				st.Dirs = map[string][]string{}
+			}
+			st.Dirs[o] = append(st.Dirs[o], d)
 		}
 	}
 	slices.Sort(st.Owners)
@@ -942,7 +968,7 @@ func initServices(p *types.Project) []string {
 
 // runInits brings up the init services and what they depend on, leaving every other container as it is, and waits
 // for each to exit: one that fails stops the Sync with its last log lines, before anything else changed.
-func (e *Engine) runInits(ctx context.Context, svc api.Compose, c client.APIClient, p *types.Project, inits []string, create api.CreateOptions) error {
+func (e *Engine) runInits(ctx context.Context, svc api.Compose, c client.APIClient, p *types.Project, inits []string, create api.CreateOptions, regs []domain.RegistryCredential) error {
 	pre, err := p.WithSelectedServices(inits)
 	if err != nil { // coverage: unreachable, initServices names only services of the project
 		return err
@@ -953,7 +979,7 @@ func (e *Engine) runInits(ctx context.Context, svc api.Compose, c client.APIClie
 	}
 	e.cfg.Log.DebugContext(ctx, "compose up: init services first", "inits", inits, "services", slices.Sorted(maps.Keys(pre.Services)))
 	if err := svc.Up(ctx, pre, api.UpOptions{Create: create}); err != nil {
-		return fmt.Errorf("compose up (init services %s): %w", strings.Join(inits, ", "), err)
+		return fmt.Errorf("compose up (init services %s): %w", strings.Join(inits, ", "), pullRefused(ctx, c, pre, regs, err))
 	}
 	for _, name := range inits {
 		res, err := c.ContainerList(ctx, client.ContainerListOptions{All: true,

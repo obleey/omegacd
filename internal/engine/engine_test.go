@@ -26,7 +26,8 @@ func TestContainerHealth(t *testing.T) {
 		{"running", "healthy", 0, 0, false, domain.Healthy},
 		{"running", "starting", 0, 0, false, domain.Progressing},
 		{"running", "unhealthy", 0, 0, false, domain.Degraded},
-		{"created", "", 0, 0, false, domain.Progressing},
+		{"created", "", 0, 0, false, domain.Degraded}, // outside a Sync: as Podman leaves it after a reboot (Q369)
+		{"removing", "", 0, 0, false, domain.Progressing},
 		{"restarting", "", 1, 0, false, domain.Progressing},
 		{"restarting", "", 1, 3, false, domain.Degraded},
 		{"exited", "", 0, 0, false, domain.Healthy},
@@ -38,9 +39,12 @@ func TestContainerHealth(t *testing.T) {
 		{"paused", "", 0, 0, false, domain.Degraded},
 	}
 	for _, tt := range tests {
-		if got := containerHealth(tt.state, tt.health, tt.exitCode, tt.restarts, tt.longRunning); got != tt.want {
+		if got := containerHealth(tt.state, tt.health, tt.exitCode, tt.restarts, tt.longRunning, false); got != tt.want {
 			t.Errorf("containerHealth(%q, %q, %d, %d, %v) = %s, want %s", tt.state, tt.health, tt.exitCode, tt.restarts, tt.longRunning, got, tt.want)
 		}
+	}
+	if got := containerHealth("created", "", 0, 0, true, true); got != domain.Progressing {
+		t.Errorf("a container created while its Sync runs: %s, want Progressing", got)
 	}
 }
 

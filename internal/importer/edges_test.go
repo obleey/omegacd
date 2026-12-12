@@ -137,6 +137,7 @@ func TestComposeVariety(t *testing.T) {
       - ./settings.txt:/settings.txt:ro
       - ${DATA_DIR}:/data
       - ./${SUB}/x:/x
+      - ${OMEGACD_DATA:-/srv/omegacd}:/var/omegacd
       - type: tmpfs
         target: /tmp
     environment:
@@ -162,6 +163,7 @@ configs:
 	for _, want := range []string{
 		"DB_PASSWORD is in plain text in the compose file and set differently in .env",
 		"mounts ${DATA_DIR}, which uses a variable", "mounts ./${SUB}/x, which uses a variable",
+		"mounts ${OMEGACD_DATA:-/srv/omegacd}, which uses a variable", // whole, not cut at its default (Q386)
 		"settings.txt → settings.sops.txt", "gone.env is referenced but not on the host", "web: API_TOKEN",
 	} {
 		if !strings.Contains(report, want) {

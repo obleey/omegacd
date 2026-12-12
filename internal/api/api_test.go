@@ -519,6 +519,26 @@ func TestLoginLogoutMe(t *testing.T) {
 	e.expect("POST", "/api/auth/login", loginBody(), 429)
 }
 
+// Q372: a failed login is logged with the client and the name tried, never the password; the throttle's refusals once
+// per backoff.
+func TestLoginLogs(t *testing.T) {
+	e := newEnv(t, false)
+	wrong := rand.Text()
+	e.expect("POST", "/api/auth/login", `{"username":"root","password":"`+wrong+`"}`, 401)
+	e.expect("POST", "/api/auth/login", loginBody(), 429)
+	e.expect("POST", "/api/auth/login", loginBody(), 429)
+	log := e.log.String()
+	if !strings.Contains(log, `level=WARN msg="login failed" client=127.0.0.1 username=root`) {
+		t.Error(log)
+	}
+	if n := strings.Count(log, `level=WARN msg="login refused: too many failed attempts" client=127.0.0.1 failures=1 until=`); n != 1 {
+		t.Errorf("%d throttle lines, want 1:\n%s", n, log)
+	}
+	if strings.Contains(log, wrong) || strings.Contains(log, adminPassword) {
+		t.Error("a password is in the log")
+	}
+}
+
 func TestMustChangePassword(t *testing.T) {
 	e := newEnv(t, true)
 	if b := e.expect("POST", "/api/auth/login", loginBody(), 200); !strings.Contains(b, `"mustChangePassword":true`) {
@@ -678,6 +698,37 @@ func TestWebhook(t *testing.T) {
 	e.expect("POST", "/api/webhooks/bitbucket", "{}", 404)
 	e.expect("POST", "/api/webhooks/generic", "not its format", 400, "X-Sig", "s3")
 	e.expect("POST", "/api/webhooks/generic", "{}", 202, "X-Sig", "s3")
+}
+
+// Q373: a refused webhook is logged with its provider and sender, never the signature; an accepted one with the
+// Applications it refreshes.
+func TestWebhookLogs(t *testing.T) {
+	e := newEnv(t, false)
+	e.ctrl.apps["web"] = domain.AppView{Application: domain.Application{Name: "web", RepoURL: "https://example.com/r"}}
+	e.expect("POST", "/api/webhooks/github", "{}", 401, "X-Sig", "forged-sig-7f3a")
+	e.expect("POST", "/api/webhooks/bitbucket", "{}", 404)
+	e.expect("POST", "/api/webhooks/github", "{}", 202, "X-Sig", "s3")
+	<-e.ctrl.changed
+	log := e.log.String()
+	for _, want := range []string{
+		`level=WARN msg="webhook refused" provider=github client=127.0.0.1 err="bad signature"`,
+		`level=WARN msg="webhook refused" provider=bitbucket client=127.0.0.1`,
+		`level=INFO msg="webhook accepted" provider=github repo=https://example.com/r.git apps=[web]`,
+	} {
+		if !strings.Contains(log, want) {
+			t.Errorf("no %s in\n%s", want, log)
+		}
+	}
+	if strings.Contains(log, "forged-sig-7f3a") {
+		t.Error("the signature is in the log")
+	}
+	e.ctrl.listErr = errors.New("store down")
+	e.expect("POST", "/api/webhooks/github", "{}", 202, "X-Sig", "s3")
+	<-e.ctrl.changed
+	if log := e.log.String(); !strings.Contains(log, `msg="webhook: list applications" err="store down"`) ||
+		!strings.Contains(log, `msg="webhook accepted: no Application uses it" provider=github repo=https://example.com/r.git`) {
+		t.Error(log)
+	}
 }
 
 func TestSPAFallback(t *testing.T) {

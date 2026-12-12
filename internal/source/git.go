@@ -207,8 +207,15 @@ func (g *Git) authFor(best *domain.RepoCredential, url string) (transport.AuthMe
 		if g.KnownHostsFile == "" {
 			return nil, fmt.Errorf("ssh to %s: no known_hosts file configured (OMEGACD_SSH_KNOWN_HOSTS)", redact(url))
 		}
+		// go-git's own error for a missing file names SSH_KNOWN_HOSTS, a variable OmegaCD doesn't read (Q368)
+		if _, err := os.ReadFile(g.KnownHostsFile); errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("ssh to %s: no known_hosts file at %s (OMEGACD_SSH_KNOWN_HOSTS): add the Git host's key, see README → Git access",
+				redact(url), g.KnownHostsFile)
+		} else if err != nil {
+			return nil, fmt.Errorf("ssh to %s: can't read the known_hosts file (OMEGACD_SSH_KNOWN_HOSTS): %w", redact(url), err)
+		}
 		if keys.HostKeyCallback, err = gitssh.NewKnownHostsCallback(g.KnownHostsFile); err != nil {
-			return nil, fmt.Errorf("load known_hosts: %w", err)
+			return nil, fmt.Errorf("ssh to %s: known_hosts file %s: %w", redact(url), g.KnownHostsFile, err)
 		}
 		return keys, nil
 	}
@@ -518,6 +525,9 @@ func userinfo(raw string) *neturl.Userinfo {
 	}
 	return nil
 }
+
+// Redact is a Repository URL without its user and password, for logs and errors.
+func Redact(raw string) string { return redact(raw) }
 
 // redact is raw without its user and password, for logs and errors.
 func redact(raw string) string {

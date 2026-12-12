@@ -157,6 +157,110 @@ func TestEnrollAndApprove(t *testing.T) {
 	}
 }
 
+// Q383: one Agent per machine. A second Host's Agent on a machine another Host's Agent runs on is refused, enrolling
+// (the invite kept, the refusal shown on its Host) or connecting (shown on its Host's Agent); the same Host's Agent
+// reconnecting is fine; a deleted Host frees its machine; an Agent without a machine isn't checked, said once.
+func TestOneAgentPerMachine(t *testing.T) {
+	h, st, url := newHub(t)
+	logs := logTo(h)
+	ctx := t.Context()
+	hello := func(machine string) *agentv1.Hello {
+		return &agentv1.Hello{AgentVersion: "(devel)", ProtocolVersion: 1, Hostname: "rw-cp", Machine: machine}
+	}
+	const m = "5e6b0c2f8a"
+	web, _ := st.CreateInvite(ctx, "web", time.Now().Add(time.Hour))
+	webKey := newKey()
+	c, e := agentV(t, url, webKey, web, nil, hello(m))
+	if e.GetEnrollmentStatus() == nil {
+		t.Fatalf("web: %v", e)
+	}
+	c.Close()
+	const why = "this machine already runs the Agent of Host web: one Agent per machine (Q383)"
+	db, _ := st.CreateInvite(ctx, "db", time.Now().Add(time.Hour))
+	_, e = agentV(t, url, newKey(), db, nil, hello(m))
+	refused(t, e, why)
+	if host, _ := st.GetHost(ctx, "db"); host.Refused != why || host.Fingerprint != "" {
+		t.Fatalf("db after a refused enrollment: %+v", host)
+	}
+	_, e = agentV(t, url, newKey(), "omegacd-invite-gone", nil, hello(m)) // no Host to show it on: refused all the same
+	refused(t, e, why)
+	waitLog(t, logs, `msg="machine refusal not shown on a Host"`)
+	dbKey := newKey() // enrolled on another machine, then started on web's
+	c, e = agentV(t, url, dbKey, db, nil, hello("other"))
+	if e.GetEnrollmentStatus() == nil {
+		t.Fatalf("db elsewhere: %v", e)
+	}
+	c.Close()
+	h.Disconnect("db")
+	waitGone(t, h, "db")
+	_, e = agentV(t, url, dbKey, "", nil, hello(m))
+	refused(t, e, why)
+	if host, _ := st.GetHost(ctx, "db"); host.Agent == nil || host.Agent.Refused != why {
+		t.Fatalf("db's Agent on web's machine: %+v", host.Agent)
+	}
+	waitGone(t, h, "web")
+	c, e = agentV(t, url, webKey, "", nil, hello(m)) // the same Host again: fine
+	if e.GetEnrollmentStatus() == nil {
+		t.Fatalf("web again: %v", e)
+	}
+	c.Close()
+	waitGone(t, h, "web")
+	if err := st.DeleteHost(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	c, e = agentV(t, url, dbKey, "", nil, hello(m)) // web deleted: its machine is free
+	if e.GetEnrollmentStatus() == nil {
+		t.Fatalf("db after web's delete: %v", e)
+	}
+	c.Close()
+	waitGone(t, h, "db")
+	for range 2 {
+		c, _ = agentV(t, url, dbKey, "", nil, hello(""))
+		c.Close()
+		waitGone(t, h, "db")
+	}
+	if n := strings.Count(logs.String(), `msg="the Agent sent no machine ID: one Agent per machine not checked for it (Q383)" host=db`); n != 1 {
+		t.Fatalf("%d lines for an Agent without a machine, want one:\n%s", n, logs)
+	}
+	for line := range strings.Lines(logs.String()) {
+		if strings.Contains(line, m) && !strings.Contains(line, "level=DEBUG") {
+			t.Fatalf("the machine above debug: %s", line)
+		}
+	}
+}
+
+// waitGone waits until the hub has no session for host.
+func waitGone(t *testing.T, h *Hub, host string) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); h.session(host) != nil; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s still connected", host)
+		}
+	}
+}
+
+// Q378: the Agent of a deleted Host hears that first, with its used invite too, why that can't be used after.
+func TestDeletedHostsAgentTold(t *testing.T) {
+	_, st, url := newHub(t)
+	ctx := t.Context()
+	invite, _ := st.CreateInvite(ctx, "web", time.Now().Add(time.Hour))
+	key := newKey()
+	c, _ := agent(t, url, key, invite, nil)
+	c.Close()
+	if err := st.DeleteHost(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	const why = "this Agent's Host web was deleted and its key revoked: add the Host again for a new invite"
+	_, e := agent(t, url, key, "", nil)
+	refused(t, e, why)
+	_, e = agent(t, url, key, invite, nil) // install.sh leaves the used invite in agent.env
+	refused(t, e, why+"; invalid: the invite is unknown, used or expired")
+	again, _ := st.CreateInvite(ctx, "web", time.Now().Add(time.Hour)) // added again: it enrolls anew
+	if _, e = agent(t, url, key, again, nil); e.GetEnrollmentStatus() == nil {
+		t.Fatalf("with a new invite: %v", e)
+	}
+}
+
 func TestRefused(t *testing.T) {
 	h, st, url := newHub(t)
 	ctx := t.Context()
@@ -312,6 +416,37 @@ func TestDuplicateConnectionLocks(t *testing.T) {
 	}
 }
 
+// Q377: a copy of the Host's state elsewhere locks the Host but never becomes its facts; the lock holds each
+// connection's own, and a connection refused by the lock records nothing either.
+func TestCopyLocksWithoutTakingTheHostsFacts(t *testing.T) {
+	h, st, url := newHub(t)
+	ctx := t.Context()
+	key := approvedAgent(t, h, st, url, "web")
+	real := &agentv1.Hello{AgentVersion: "(devel)", ProtocolVersion: 1, Hostname: "rw-host", Os: "linux", Arch: "arm64",
+		Engine: "podman", EngineVersion: "4.9.3", Rootless: true, WorkDir: "/run/user/1000/omegacd"}
+	copied := &agentv1.Hello{AgentVersion: "(devel)", ProtocolVersion: 1, Hostname: "rw-cp", Os: "linux", Arch: "amd64",
+		Engine: "docker", EngineVersion: "29.10.2", WorkDir: "/home/obleey/copytest/work"}
+	first, _ := agentV(t, url, key, "", nil, real)
+	reading(first)
+	_, e := agentV(t, url, key, "", nil, copied)
+	refused(t, e, "Host web is locked")
+	host, _ := st.GetHost(ctx, "web")
+	if host.Agent == nil || host.Agent.Hostname != "rw-host" || host.Agent.Engine != "podman" || host.Agent.Arch != "arm64" ||
+		host.Agent.WorkDir != "/run/user/1000/omegacd" {
+		t.Fatalf("the Host's facts after the copy: %+v", host.Agent)
+	}
+	if len(host.Locked) != 2 || host.Locked[0].Hostname != "rw-host" || host.Locked[0].EngineVersion != "4.9.3" || !host.Locked[0].Rootless ||
+		host.Locked[1].Hostname != "rw-cp" || host.Locked[1].Engine != "docker" || host.Locked[1].Arch != "amd64" ||
+		host.Locked[1].WorkDir != "/home/obleey/copytest/work" {
+		t.Fatalf("the lock: %+v", host.Locked)
+	}
+	_, e = agentV(t, url, key, "", nil, copied) // locked: refused, nothing recorded
+	refused(t, e, "Host web is locked")
+	if host, _ := st.GetHost(ctx, "web"); host.Agent.Hostname != "rw-host" {
+		t.Fatalf("a refused connection's facts recorded: %+v", host.Agent)
+	}
+}
+
 // A connection that no longer answers (the Agent's network changed, it restarted) is replaced, not a reason to lock.
 func TestDeadConnectionReplaced(t *testing.T) {
 	aliveTimeout = 300 * time.Millisecond
@@ -443,7 +578,7 @@ func TestRevocation(t *testing.T) {
 		t.Fatal("the revoked Agent is still connected")
 	}
 	_, e := agent(t, url, key, "", nil)
-	refused(t, e, "no Host has the key")
+	refused(t, e, "this Agent's Host web was deleted and its key revoked") // Q378
 }
 
 // Q162: a renamed Host's connection is closed; its Agent, found by its key, reconnects under the new name.
@@ -508,8 +643,26 @@ func TestVersionHandshake(t *testing.T) {
 			t.Fatalf("%s: recorded %+v", tc.version, a)
 		}
 	}
-	_, e := agentV(t, url, key, "", nil, nil)
+	// Q377: a refused Agent's machine isn't taken for the Host's: only its version and why are recorded
+	c, e := agentV(t, url, key, "", nil, &agentv1.Hello{AgentVersion: "v0.1.9", ProtocolVersion: 1, Hostname: "elsewhere", Arch: "amd64"})
+	refused(t, e, "too old")
+	c.Close()
+	if a := mustHost(t, st, "web").Agent; a.Hostname != "web-1" || a.Arch != "arm64" || a.Version != "v0.1.9" || a.Refused == "" {
+		t.Fatalf("refused: recorded %+v", a)
+	}
+	_, e = agentV(t, url, key, "", nil, nil)
 	refused(t, e, "no Hello")
+}
+
+func mustHost(t *testing.T, st interface {
+	GetHost(context.Context, string) (domain.Host, error)
+}, name string) domain.Host {
+	t.Helper()
+	h, err := st.GetHost(t.Context(), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
 }
 
 // Q28: an Agent outside its Host's allowlist is refused even with a valid key; a narrowed list cuts a live connection.

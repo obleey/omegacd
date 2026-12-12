@@ -582,6 +582,34 @@ func TestImport(t *testing.T) {
 	}
 }
 
+// Q385: the new definitions take the repoURL the definitions file's entries use (the one OmegaCD has a credential
+// for), saying so where the origin remote differs; with several in the file, the origin, said too.
+func TestImportRepoURLFromDefinitions(t *testing.T) {
+	id := newIdentity(t)
+	_, srv := newAPI(t, map[string]any{"GET /api/settings/hosts": []domain.HostView{{Host: domain.Host{Name: "vps", AgeRecipient: id.Recipient().String()}}},
+		"GET /api/settings/encryption-keys": []domain.EncryptionKey{}, "POST /api/settings/hosts/vps/import": fakeAgent(importHost{})})
+	repo := gitRepo(t) // origin git@github.com:acme/server.git
+	exec.Command("git", "-C", repo, "remote", "set-url", "origin", "https://github.com/acme/server").Run()
+	os.MkdirAll(filepath.Join(repo, "platform"), 0o755)
+	os.WriteFile(filepath.Join(repo, "platform/apps.yaml"), []byte("name: web\nrepoURL: git@github.com:acme/server.git\npath: apps/web\nhost: vps\n"), 0o644)
+	r := run(t, srv, nil, "", "import", "--host", "vps", "--host-only")
+	defs, _ := os.ReadFile(filepath.Join(repo, "platform/apps.yaml"))
+	if r.code != 0 || strings.Count(string(defs), "repoURL: git@github.com:acme/server.git") != 2 ||
+		!strings.Contains(r.stderr, "the origin remote is https://github.com/acme/server, but apps.yaml's definitions use git@github.com:acme/server.git: took git@github.com:acme/server.git") {
+		t.Fatalf("%+v\n%s", r, defs)
+	}
+
+	os.RemoveAll(filepath.Join(repo, "apps"))
+	os.WriteFile(filepath.Join(repo, "platform/apps.yaml"), []byte("name: web\nrepoURL: git@github.com:acme/server.git\npath: apps/web\nhost: vps\n"+
+		"---\nname: api\nrepoURL: https://example.com/other.git\npath: apps/api\nhost: vps\n"), 0o644)
+	r = run(t, srv, nil, "", "import", "--host", "vps", "--host-only")
+	defs, _ = os.ReadFile(filepath.Join(repo, "platform/apps.yaml"))
+	if r.code != 0 || !strings.Contains(string(defs), "name: blog\nrepoURL: https://github.com/acme/server\n") ||
+		!strings.Contains(r.stderr, "apps.yaml's definitions use several repoURLs (git@github.com:acme/server.git, https://example.com/other.git): took the origin remote") {
+		t.Fatalf("several: %+v\n%s", r, defs)
+	}
+}
+
 func TestImportRecipientFlagAndErrors(t *testing.T) {
 	id, _ := age.GenerateX25519Identity()
 	repo := gitRepo(t)
@@ -636,6 +664,9 @@ func TestHostEnrollment(t *testing.T) {
 			{Host: domain.Host{Name: "cache", Fingerprint: "SHA256:def", Approved: true, Agent: &domain.AgentInfo{Version: "v0.2.1", Outdated: true},
 				AllowIPs: []string{"10.0.0.0/8"}, Unmanaged: []string{"handmade", "legacy"}}},
 			{Host: domain.Host{Name: "old", Fingerprint: "SHA256:jkl", Approved: true, Agent: &domain.AgentInfo{Version: "v0.0.9", Refused: "too old"}}},
+			{Host: domain.Host{Name: "twin", Refused: "this machine already runs the Agent of Host web: one Agent per machine (Q383)"}},
+			{Host: domain.Host{Name: "twin2", Fingerprint: "SHA256:mno", Approved: true, Agent: &domain.AgentInfo{Version: "v0.2.0",
+				Refused: "this machine already runs the Agent of Host cache: one Agent per machine (Q383)"}}},
 			{Host: domain.Host{Name: "copied", Fingerprint: "SHA256:ghi", Approved: true,
 				Locked: []domain.AgentConnection{{Address: "10.0.0.1"}, {Address: "10.0.0.2"}}}},
 		},
@@ -654,6 +685,8 @@ func TestHostEnrollment(t *testing.T) {
 	r = run(t, srv, nil, "", "host", "list")
 	for _, want := range []string{"to approve SHA256:abc", "age1web", "approved SHA256:def", "invited",
 		"invited, REFUSED: its Agent belongs to another OmegaCD",
+		"invited, REFUSED: this machine already runs the Agent of Host web: one Agent per machine (Q383)",
+		"REFUSED: this machine already runs the Agent of Host cache: one Agent per machine (Q383)",
 		"LOCKED: two connections (10.0.0.1, 10.0.0.2)", "agent v0.2.1 (outdated)", "REFUSED: Agent v0.0.9", "approved SHA256:def, only from 10.0.0.0/8", "NOT MANAGED", "handmade, legacy"} {
 		if !strings.Contains(r.stdout, want) {
 			t.Fatalf("list lacks %q:\n%s", want, r.stdout)

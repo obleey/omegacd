@@ -214,6 +214,26 @@ func ExistingNames(file string) ([]string, error) {
 	return slices.Sorted(maps.Keys(m)), err
 }
 
+// RepoURLs are the repoURLs the definitions in file use already, each once, sorted: the one a new definition takes
+// when they agree (Q385).
+func RepoURLs(file string) ([]string, error) {
+	if _, err := os.Stat(file); errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	apps, err := appdef.Parse(filepath.Dir(file))
+	if err != nil {
+		return nil, err
+	}
+	var urls []string
+	for _, a := range apps {
+		if a.RepoURL != "" && !slices.Contains(urls, a.RepoURL) {
+			urls = append(urls, a.RepoURL)
+		}
+	}
+	slices.Sort(urls)
+	return urls, nil
+}
+
 func existingNames(file string) (map[string]bool, error) {
 	names := map[string]bool{}
 	if _, err := os.Stat(file); errors.Is(err, os.ErrNotExist) {
@@ -237,7 +257,7 @@ type Report struct {
 	Encrypted       []string `json:",omitempty"` // "file → file.sops.ext"
 	Moved           []string `json:",omitempty"` // "service: KEY"
 	Warnings        []string `json:",omitempty"`
-	Recreate        bool     // the takeover recreates containers (they mount files that now come from Git)
+	Recreate        bool     // its containers mount files that now come from Git (every takeover recreates them, Q384)
 	RecipientsShort string   `json:",omitempty"`
 }
 
@@ -270,11 +290,29 @@ func (r Report) print(w io.Writer, dryRun bool) {
 	for _, x := range r.Warnings {
 		fmt.Fprintf(w, "    ! %s\n", x)
 	}
+	// every takeover recreates the containers once, so each carries this OmegaCD's label (Q384)
 	if r.Recreate {
-		fmt.Fprintln(w, "    takeover recreates its containers once (they mount files that now come from Git)")
+		fmt.Fprintln(w, "    takeover recreates its containers once: they mount files that now come from Git, and get this OmegaCD's label")
 	} else {
-		fmt.Fprintln(w, "    takeover keeps its containers running")
+		fmt.Fprintln(w, "    takeover recreates its containers once, to give them this OmegaCD's label; volumes and data stay")
 	}
+}
+
+// splitMount splits a short-syntax volume at the colon after its source, a variable's ${NAME:-default} kept whole (Q386).
+func splitMount(s string) (source, rest string) {
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch {
+		case strings.HasPrefix(s[i:], "${"):
+			depth++
+			i++
+		case s[i] == '}' && depth > 0:
+			depth--
+		case s[i] == ':' && depth == 0:
+			return s[:i], s[i+1:]
+		}
+	}
+	return s, ""
 }
 
 // mount is a reference from the compose files to a path in the stack's folder.
@@ -651,7 +689,7 @@ func rewrite(src []byte, absolute, relocated map[string]string, known map[string
 				if src == nil || src.Kind != yaml.ScalarNode {
 					continue
 				}
-				head, tail, _ := strings.Cut(src.Value, ":")
+				head, tail := splitMount(src.Value)
 				if v.Kind == yaml.MappingNode {
 					head, tail = src.Value, ""
 				}

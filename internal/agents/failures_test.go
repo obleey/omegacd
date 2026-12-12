@@ -59,6 +59,13 @@ func (f *faultyStore) RecordAgent(ctx context.Context, host string, info domain.
 	return f.Store.RecordAgent(ctx, host, info)
 }
 
+func (f *faultyStore) SetHostMachine(ctx context.Context, host, machine string) error {
+	if w := f.get(); w.record != nil {
+		return w.record
+	}
+	return f.Store.SetHostMachine(ctx, host, machine)
+}
+
 func (f *faultyStore) AgentLeft(ctx context.Context, host string, at time.Time) error {
 	if w := f.get(); w.left != nil {
 		return w.left
@@ -125,10 +132,11 @@ func TestHubStoreFailures(t *testing.T) {
 	logs := logTo(h)
 	key := approvedAgent(t, h, st, url, "web")
 	fs.set(faults{record: errors.New("disk full")})
-	if _, e := agent(t, url, key, "", nil); !e.GetEnrollmentStatus().GetApproved() {
+	if _, e := agentV(t, url, key, "", nil, &agentv1.Hello{AgentVersion: "(devel)", ProtocolVersion: 1, Machine: "m1"}); !e.GetEnrollmentStatus().GetApproved() {
 		t.Fatalf("not served when the Hello can't be recorded: %v", e)
 	}
 	waitLog(t, logs, `msg="record the agent" err="disk full" host=web`)
+	waitLog(t, logs, `msg="record the agent's machine" err="disk full" host=web`)
 
 	fs.set(faults{left: errors.New("disk full")})
 	gone, _ := agent(t, url, key, "", nil)

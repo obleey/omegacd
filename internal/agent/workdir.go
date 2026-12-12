@@ -10,6 +10,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -71,9 +72,10 @@ func (w *WorkDir) allowed(a App) error {
 }
 
 // Write makes a's folder hold exactly r's files, from the cache, in place (single-file bind mounts keep their
-// inode). The folder must be a's (workdir.Claim): one the Agent wrote for it before, or one holding no one's files.
-// Once written, it is recorded as a's, and the folder a used before (another App of Apps) is removed.
-func (w *WorkDir) Write(ctx context.Context, a App, r Revision) error {
+// inode). The folder must be a's (workdir.Claim): one the Agent wrote for it before, one this Control Plane's
+// containers of a run from (runsFrom: an Agent reinstalled with its keys has an empty database, Q380), or one holding
+// no one's files. Once written, it is recorded as a's, and the folder a used before (another App of Apps) is removed.
+func (w *WorkDir) Write(ctx context.Context, a App, r Revision, runsFrom []string) error {
 	if err := w.allowed(a); err != nil {
 		return err // before anything is written
 	}
@@ -82,8 +84,8 @@ func (w *WorkDir) Write(ctx context.Context, a App, r Revision) error {
 	if err != nil && !errors.Is(err, domain.ErrNotFound) {
 		return err
 	}
-	owned := prev.Dir == dir
-	w.log.DebugContext(ctx, "claim folder", "dir", dir, "owned", owned, "previous", prev.Dir)
+	owned := prev.Dir == dir || slices.Contains(runsFrom, dir)
+	w.log.DebugContext(ctx, "claim folder", "dir", dir, "owned", owned, "previous", prev.Dir, "runsFrom", runsFrom)
 	if a.Parent != "" {
 		var kids []string
 		apps, err := w.db.ListApps(ctx)

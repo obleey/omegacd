@@ -133,6 +133,8 @@ check "offline, a rollback on the Host itself (Q25)" '[ $rc -eq 0 ] && sleep 2 &
 agent
 for _ in $(seq 60); do [ "$(rollbacks)" = $((BEFORE + 1)) ] && break; sleep 1; done
 check "back online, the Agent reports it from its outbox" '[ "$(rollbacks)" = $((BEFORE + 1)) ]'
+check "History says what it was (Q374)" \
+  '[ "$(hist "print([o for o in ops if o[\"trigger\"]==\"host-rollback\"][0][\"message\"])")" = "rolled back on edge with omegacd agent rollback" ]'
 check "the Control Plane shows it rolled back on the Host, Auto-Sync off" '"$BIN" app get $APP -o json | python3 -c "
 import json,sys; v=json.load(sys.stdin); assert v[\"rolledBack\"] and not v[\"autoSync\"], v"'
 kill $AGENT; wait $AGENT 2>/dev/null; : > "$T/agent.log"; agent

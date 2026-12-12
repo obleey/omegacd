@@ -287,7 +287,7 @@ func TestImportKeepsContainersWithoutFileMounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(report, "takeover keeps its containers running") {
+	if !strings.Contains(report, "takeover recreates its containers once, to give them this OmegaCD's label; volumes and data stay") {
 		t.Fatalf("report:\n%s", report)
 	}
 	apps, _ := appdef.Parse(filepath.Join(repo, "platform"))

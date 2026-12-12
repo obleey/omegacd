@@ -154,6 +154,20 @@ CREATE TRIGGER control_plane_kept BEFORE DELETE ON control_plane BEGIN
 	SELECT RAISE(ABORT, 'the Control Plane ID never changes');
 END;
 ALTER TABLE hosts ADD COLUMN refused TEXT NOT NULL DEFAULT '';
+`, `
+-- M7-04 (Q378): the keys a Host delete revoked, so their Agent hears why it's refused
+CREATE TABLE revoked_keys (
+	signing_key BLOB PRIMARY KEY,
+	host TEXT NOT NULL,
+	revoked_at INTEGER NOT NULL
+);
+CREATE TRIGGER host_deleted_revokes_keys AFTER DELETE ON hosts BEGIN
+	INSERT OR REPLACE INTO revoked_keys SELECT k, OLD.name, unixepoch() FROM (SELECT OLD.signing_key AS k UNION ALL
+		SELECT OLD.previous_signing_key) WHERE k IS NOT NULL AND length(k) > 0;
+END;
+`, `
+-- M7-04 (Q383): the machine each Host's Agent runs on, as the sha256 of its machine ID: one Agent per machine
+ALTER TABLE hosts ADD COLUMN machine TEXT NOT NULL DEFAULT '';
 `}
 
 type Store struct {
@@ -676,7 +690,15 @@ func (s *Store) HostBySigningKey(ctx context.Context, key []byte) (domain.Host, 
 	if len(key) == 0 {
 		return domain.Host{}, domain.ErrNotFound
 	}
-	return s.scanHost(s.db.QueryRowContext(ctx, hostSelect+` WHERE signing_key = ?1 OR previous_signing_key = ?1`, key))
+	h, err := s.scanHost(s.db.QueryRowContext(ctx, hostSelect+` WHERE signing_key = ?1 OR previous_signing_key = ?1`, key))
+	if !errors.Is(err, domain.ErrNotFound) {
+		return h, err
+	}
+	var host string // a key a Host delete revoked says so (Q378)
+	if s.db.QueryRowContext(ctx, `SELECT host FROM revoked_keys WHERE signing_key = ?`, key).Scan(&host) == nil {
+		return domain.Host{}, domain.RevokedError{Host: host}
+	}
+	return h, err
 }
 
 func (s *Store) RotateSigningKey(ctx context.Context, host string, old, next []byte) error {
@@ -742,12 +764,16 @@ func (s *Store) ApplyAgentReport(ctx context.Context, host string, seq uint64, r
 			r.Phase, r.Message, at, r.Checksum, r.Op, r.App, host)
 	} else {
 		trigger := r.Trigger // one the Agent started: its rollback is the Host's own (Q174)
+		msg := r.Message
 		if trigger == "rollback" {
 			trigger = domain.TriggerHostRollback
+			if msg == "" { // History says what happened, as for the other Syncs (Q374)
+				msg = "rolled back on " + host + " with omegacd agent rollback"
+			}
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO ops (app, revision, tree_hash, phase, message, trigger, started_at, finished_at)
 			SELECT name, ?, ?, ?, ?, ?, ?, ? FROM apps WHERE name=? AND host=?`,
-			r.Revision, r.Checksum, r.Phase, r.Message, trigger, at, at, r.App, host)
+			r.Revision, r.Checksum, r.Phase, msg, trigger, at, at, r.App, host)
 		if err == nil && r.Trigger == "rollback" && r.Phase == domain.OpSucceeded {
 			_, err = tx.ExecContext(ctx, `UPDATE apps SET rolled_back=1, auto_sync=0 WHERE name=? AND host=?`, r.App, host)
 		}
@@ -927,6 +953,19 @@ func (s *Store) ControlPlaneID(ctx context.Context) (string, error) {
 
 // RefuseInvite records on the Host an invite is for why an Agent refused to enroll with it (Q340), leaving the invite
 // unused; ErrNotFound for an invite of no Host.
+func (s *Store) HostByMachine(ctx context.Context, machine string) (string, error) {
+	if machine == "" {
+		return "", domain.ErrNotFound
+	}
+	var host string
+	err := s.db.QueryRowContext(ctx, `SELECT name FROM hosts WHERE machine = ?`, machine).Scan(&host)
+	return host, mapErr(err)
+}
+
+func (s *Store) SetHostMachine(ctx context.Context, host, machine string) error {
+	return affected(s.db.ExecContext(ctx, `UPDATE hosts SET machine = ? WHERE name = ?`, machine, host))
+}
+
 func (s *Store) RefuseInvite(ctx context.Context, invite, why string) (string, error) {
 	var host string
 	err := s.db.QueryRowContext(ctx, `UPDATE hosts SET refused = ? WHERE name = (SELECT host FROM invites WHERE hash = ?) RETURNING name`,

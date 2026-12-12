@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { HostView } from './api.ts';
-import { engineLabel, groupByParent, workDirLabel, workDirProblem, hostState, hostTone, lastSeen, parseAllowlist, renameBlocked } from './hosts.ts';
+import { engineLabel, inviteRefusal, lockFacts, groupByParent, workDirLabel, workDirProblem, hostState, hostTone, lastSeen, parseAllowlist, renameBlocked } from './hosts.ts';
 
 const host = (h: Partial<HostView>): HostView =>
 	({ name: 'web', createdAt: '', approved: false, status: { name: 'web', connected: false }, apps: [], ...h }) as HostView;
@@ -80,4 +80,21 @@ test("a Host's work dir and its allowed roots", () => {
 	assert.equal(workDirLabel({ ...agent, workDir: '/run/omegacd' }), '/run/omegacd');
 	assert.equal(workDirLabel(agent), '—');
 	assert.equal(workDirLabel(undefined), '—');
+});
+
+test("a lock's connections each say their machine, to tell the Host's own Agent from a copy (Q377)", () => {
+	assert.equal(
+		lockFacts({ address: '2.31.224.44', since: '', hostname: 'rw-host', os: 'linux', arch: 'arm64', engine: 'podman', engineVersion: '4.9.3', rootless: true, workDir: '/run/user/1000/omegacd' }),
+		'rw-host · Podman 4.9.3 · rootless · linux/arm64 · /run/user/1000/omegacd'
+	);
+	assert.equal(lockFacts({ address: '10.0.0.2', since: '', hostname: 'rw-cp', os: 'linux', arch: 'amd64', engine: 'docker', engineVersion: '29.10.2' }), 'rw-cp · Docker 29.10.2 · linux/amd64');
+	assert.equal(lockFacts({ address: '10.0.0.3', since: '' }), '', 'a lock recorded before Agents said it');
+});
+
+test('an unused invite says why: another OmegaCD (Q340) or another Host on the machine (Q383)', () => {
+	assert.equal(inviteRefusal('its Agent belongs to another OmegaCD (abc)'), 'The Agent given this invite refused it: its Agent belongs to another OmegaCD (abc)');
+	assert.equal(
+		inviteRefusal('this machine already runs the Agent of Host web: one Agent per machine (Q383)'),
+		'Its Agent was refused: this machine already runs the Agent of Host web: one Agent per machine (Q383)'
+	);
 });

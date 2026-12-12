@@ -173,9 +173,12 @@ func TestGRPCUnavailable(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
+	back := make(chan struct{}, 1)
+	c.OnBack = func() { back <- struct{}{} }
 	_, err = c.Resolve(t.Context(), "https://example.com/r.git", "main")
-	if !errors.Is(err, domain.ErrUnavailable) || !strings.Contains(err.Error(), "Source Server unreachable (OMEGACD_SOURCE_SERVER)") {
-		t.Fatalf("%v, want ErrUnavailable (the server is at %s)", err, url)
+	want := "Source Server https://" + l.Addr().String() + " unreachable (OMEGACD_SOURCE_SERVER): " // Q379: its address first
+	if !errors.Is(err, domain.ErrUnavailable) || !strings.HasPrefix(err.Error(), want) {
+		t.Fatalf("%v, want ErrUnavailable starting %q (the server is at %s)", err, want, url)
 	}
 	for name, err := range map[string]error{
 		"Blob":            func() error { _, err := c.Blob(t.Context(), "x"); return err }(),
@@ -185,6 +188,9 @@ func TestGRPCUnavailable(t *testing.T) {
 		if !errors.Is(err, domain.ErrUnavailable) {
 			t.Errorf("%s: %v, want ErrUnavailable", name, err)
 		}
+	}
+	if n := strings.Count(logs.String(), `level=WARN msg="source server unreachable: Applications show Unknown, what is deployed keeps running" url=https://`); n != 1 {
+		t.Errorf("%d warnings for 4 calls, want one:\n%s", n, logs)
 	}
 	c.Invalidate("https://me:s3cret-pw@example.com/r.git") // Q137
 	if !strings.Contains(logs.String(), `msg="not invalidated on the Source Server: the next Resolve may use a fetch up to its cooldown old" repo=https://***@example.com/r.git`) ||
@@ -198,11 +204,11 @@ func TestGRPCUnavailable(t *testing.T) {
 	}
 	g := grpc.NewServer(grpc.Creds(credentials.NewTLS(cfg)))
 	Serve(g, server(t), logging.Discard)
-	back, err := net.Listen("tcp", l.Addr().String())
+	listener, err := net.Listen("tcp", l.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	go g.Serve(back)
+	go g.Serve(listener)
 	defer g.Stop()
 	f, _, _, _ := setup(t)
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(200 * time.Millisecond) {
@@ -213,6 +219,15 @@ func TestGRPCUnavailable(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatalf("after the Source Server came back: %v", err)
 		}
+	}
+	select { // Q381: the Control Plane hears it, once
+	case <-back:
+	case <-time.After(5 * time.Second):
+		t.Fatal("OnBack not called")
+	}
+	c.Resolve(t.Context(), f.dir, "main")
+	if n := strings.Count(logs.String(), `level=INFO msg="source server answers again" url=https://`); n != 1 {
+		t.Errorf("%d back lines, want one:\n%s", n, logs)
 	}
 }
 

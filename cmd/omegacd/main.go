@@ -137,6 +137,9 @@ func run(log *slog.Logger) error {
 		ObserveSync:  api.ObserveSync,
 		Log:          log.With("component", "controller"),
 	})
+	if c, ok := src.(*source.Client); ok { // a standalone Source Server back: what it left Unknown at once (Q381)
+		c.OnBack = func() { ctl.SourceBack(ctx) }
+	}
 	hub.Blob = ctl.Blob // the files as rendered, secrets still encrypted: only the Agent decrypts (Q19)
 	hub.Reported, hub.Resynced, hub.Removed, hub.Progress, hub.Status, hub.HostChanged = ctl.AgentReported, ctl.Resynced,
 		ctl.AgentRemoved, ctl.AgentProgress, ctl.AgentStatusChanged, ctl.HostChanged
@@ -349,7 +352,7 @@ func runAgent(log *slog.Logger) error {
 		go ag.Connect(ctx, agent.Connection{HTTPClient: client, URL: cfg.ControlPlane, Invite: cfg.Invite, Key: signingKey,
 			WorkDir: cfg.WorkDir, WorkDirAllow: cfg.WorkDirAllow,
 			KeyPath: filepath.Join(cfg.StateDir, "signing.key"), Engine: detected,
-			AgeRecipient: hostKey.Recipient().String(), HostKey: hostKey})
+			AgeRecipient: hostKey.Recipient().String(), HostKey: hostKey, Machine: agent.Machine(log, os.Getenv("OMEGACD_AGENT_MACHINE_ID_FILE"))})
 	}
 	return ag.Run(ctx)
 }

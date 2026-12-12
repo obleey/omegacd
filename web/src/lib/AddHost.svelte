@@ -2,7 +2,7 @@
 	// Add Host (M5-01, Q37, Q43): a name, the command that enrolls its Agent with a single-use invite, a live wait for
 	// the Agent, its fingerprint compared, Approve.
 	import { api, enc, errMsg, get } from './api.ts';
-	import { agentCommand, composeAgent, httpWarning, installAgent } from './addhost.ts';
+	import { agentCommand, composeAgent, httpWarning, installAgent, installAsks } from './addhost.ts';
 	import Dialog from './Dialog.svelte';
 	import { when } from './display.svelte.ts';
 	import Icon from './Icon.svelte';
@@ -122,7 +122,7 @@
 					<div class="row">
 						<button type="button" class="primary" onclick={copy}><Icon name="file-text" size={15} />Copy</button>
 						<span class="muted small">
-							{#if tab === 'install'}On {name}, as the user whose Docker or Podman the Agent uses (it asks for <code>sudo</code> where needed): it installs the Agent as a systemd service, or in a container without apt. The invite is single-use and valid until {when(expiresAt, 'time')}.{:else if tab === 'cli'}With <code>omegacd</code> installed on {name}; as a user in the <code>docker</code> group, or with rootless Docker or Podman.{:else}On {name}, as a user in the <code>docker</code> group; rootless Docker or Podman: the lines in <code>agent.yaml</code>'s comment. The invite is single-use and valid until {when(expiresAt, 'time')}.{/if}
+							{#if tab === 'install'}On {name}, as the user whose Docker or Podman the Agent uses. {installAsks} The invite is single-use and valid until {when(expiresAt, 'time')}.{:else if tab === 'cli'}With <code>omegacd</code> installed on {name}; as a user in the <code>docker</code> group, or with rootless Docker or Podman.{:else}On {name}, as a user in the <code>docker</code> group; rootless Docker or Podman: the lines in <code>agent.yaml</code>'s comment. The invite is single-use and valid until {when(expiresAt, 'time')}.{/if}
 						</span>
 					</div>
 				{:else}

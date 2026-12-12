@@ -79,8 +79,9 @@ func newAdminPassword(ctx context.Context, store domain.Store, file string) erro
 }
 
 type loginState struct {
-	fails int
-	until time.Time
+	fails  int
+	until  time.Time
+	logged bool // the refusals of this backoff are logged (once, Q372)
 }
 
 // ParseTrustedProxies parses a comma-separated list of CIDRs or bare IPs.
@@ -205,6 +206,7 @@ func (s *server) recordFailure(ip string) {
 	}
 	st.fails++
 	st.until = now.Add(min(time.Second<<min(st.fails, 9), maxBackoff))
+	st.logged = false
 	s.logins[ip] = st
 }
 
@@ -217,8 +219,18 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	ip := s.clientIP(r)
 	s.mu.Lock()
 	st := s.logins[ip]
+	throttled := time.Now().Before(st.until)
+	first := throttled && !st.logged
+	if first {
+		st.logged = true
+		s.logins[ip] = st
+	}
 	s.mu.Unlock()
-	if time.Now().Before(st.until) {
+	if throttled {
+		if first { // once per backoff, not per request: a flood doesn't flood the log
+			s.Log.WarnContext(r.Context(), "login refused: too many failed attempts", "client", ip, "failures", st.fails,
+				"until", st.until.Format(time.RFC3339))
+		}
 		writeStatus(w, http.StatusTooManyRequests, "too many login attempts, retry later")
 		return
 	}
@@ -230,6 +242,8 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	userOK := subtle.ConstantTimeCompare([]byte(req.Username), []byte(adminUser)) == 1
 	passOK := bcrypt.CompareHashAndPassword([]byte(hash), []byte(req.Password)) == nil
 	if !userOK || !passOK {
+		// the client as clientIP resolves it behind trusted proxies, and the name tried; never the password (Q62, Q372)
+		s.Log.WarnContext(r.Context(), "login failed", "client", ip, "username", req.Username[:min(len(req.Username), 64)])
 		s.recordFailure(ip)
 		writeStatus(w, http.StatusUnauthorized, "invalid username or password")
 		return

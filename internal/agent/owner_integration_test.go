@@ -5,6 +5,9 @@ package agent
 import (
 	"context"
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -98,5 +101,68 @@ func TestTwoOmegaCDsOneEngine(t *testing.T) {
 	}
 	if err := first.Remove(ctx, name, true); !errors.Is(err, domain.ErrOwned) || volumes() != 1 {
 		t.Fatalf("the first OmegaCD's removal after the takeover: %v, %d volumes", err, volumes())
+	}
+}
+
+// Q384: adopting a stack started by hand (plain docker compose up, a named volume) recreates its containers once, so
+// every one carries this OmegaCD's owner label, its volume's data kept; the next Sync recreates nothing.
+func TestAdoptHandStartedStackLabelsEveryContainer(t *testing.T) {
+	ctx := t.Context()
+	ag, src, _ := testAgent(t)
+	if err := ag.db.BindControlPlane(ctx, "omegacd-q384"); err != nil {
+		t.Fatal(err)
+	}
+	c, err := client.New(client.FromEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	name := appName(t)
+	const stack = "services:\n  db:\n    image: docker.io/library/busybox:1.36\n    command: [\"sleep\", \"3600\"]\n    volumes: [\"data:/data\"]\nvolumes:\n  data: {}\n"
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte(stack), 0o644)
+	if out, err := exec.Command("docker", "compose", "-p", name, "--project-directory", dir, "-f", filepath.Join(dir, "compose.yaml"),
+		"up", "-d", "--quiet-pull").CombinedOutput(); err != nil {
+		t.Fatalf("compose up by hand: %v: %s", err, out)
+	}
+	t.Cleanup(func() {
+		ag.Remove(context.Background(), name, true)
+		exec.Command("docker", "compose", "-p", name, "down", "-v").Run()
+	})
+	ids := func() []string {
+		res, err := c.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: make(client.Filters).Add("label", "com.docker.compose.project="+name)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, ct := range res.Items {
+			if ct.Labels[domain.OwnerLabel] != "omegacd-q384" {
+				t.Logf("%s carries no owner label", ct.Names)
+				out = append(out, "unowned")
+			}
+			out = append(out, ct.ID)
+		}
+		slices.Sort(out)
+		return out
+	}
+	before := ids()
+	if out, err := exec.Command("docker", "exec", before[0], "sh", "-c", "echo by-hand > /data/marker").CombinedOutput(); err != nil {
+		t.Fatalf("write the data: %v: %s", err, out)
+	}
+	if err := ag.Deploy(ctx, App{Name: name, Adopt: true}, src.revision(name, "r1", map[string]string{"compose.yaml": stack}), src.fetch, nil); err != nil {
+		t.Fatal(err)
+	}
+	after := ids()
+	if slices.Contains(after, "unowned") || slices.Equal(before, after) {
+		t.Fatalf("after the takeover %v (before %v): want every container recreated with the owner label", after, before)
+	}
+	if out, err := exec.Command("docker", "exec", after[0], "cat", "/data/marker").CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "by-hand" {
+		t.Fatalf("the volume's data: %q, %v", out, err)
+	}
+	if err := ag.Deploy(ctx, App{Name: name}, src.revision(name, "r1", map[string]string{"compose.yaml": stack}), src.fetch, nil); err != nil {
+		t.Fatal(err)
+	}
+	if again := ids(); !slices.Equal(again, after) {
+		t.Fatalf("the next Sync recreated %v → %v", after, again)
 	}
 }

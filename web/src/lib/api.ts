@@ -46,7 +46,7 @@ export interface AppView extends Application {
 	deployedSHA?: string;
 	lastOperation?: SyncOperation;
 	rolledBack: boolean;
-	deleting?: 'containers' | 'volumes' | 'keep'; // being deleted, waiting for its Host's Agent (Q83)
+	deleting?: 'containers' | 'volumes' | 'keep'; // being deleted: from the delete's start (Q382), waiting for its Host's Agent while offline (Q83)
 	reconciledAt?: string;
 	/** services no longer declared whose containers were stopped because Prune is off,
 	 * and undeclared networks/volumes as "network <name>" / "volume <name>" (Docker names) */
@@ -173,13 +173,26 @@ export interface AgentInfo {
 }
 
 /** A Host and its Agent (Q9): every Host is reached through one. */
+/** One of the two connections that locked a Host, with what its Agent said about its machine (Q377). */
+export interface AgentConnection {
+	address: string;
+	since: string;
+	hostname?: string;
+	os?: string;
+	arch?: string;
+	engine?: string;
+	engineVersion?: string;
+	rootless?: boolean;
+	workDir?: string;
+}
+
 export interface HostView {
 	name: string;
 	createdAt: string;
 	fingerprint?: string; // the Agent's signing key; none while the Host is only invited
 	ageRecipient?: string; // the public half of its Host Key, born on its Agent (Q108)
 	approved: boolean;
-	locked?: { address: string; since: string }[];
+	locked?: AgentConnection[];
 	allowIPs?: string[];
 	agent?: AgentInfo;
 	unmanaged?: string[]; // Applications its Agent runs that OmegaCD doesn't know (Q118)

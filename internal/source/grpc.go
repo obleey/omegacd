@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/url"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/grpc"
@@ -160,6 +161,10 @@ type Client struct {
 	conn *grpc.ClientConn
 	c    sourcev1.SourceServiceClient
 	log  *slog.Logger
+	url  string      // OMEGACD_SOURCE_SERVER, as configured
+	down atomic.Bool // the last call found it unreachable
+	// OnBack is called (in a goroutine) when the Source Server answers again after it was unreachable (Q381)
+	OnBack func()
 }
 
 var _ domain.Source = (*Client)(nil)
@@ -182,7 +187,7 @@ func Dial(rawURL, tlsDir string, log *slog.Logger) (*Client, error) {
 	if err != nil { // coverage: unreachable, grpc.NewClient fails only on bad options, and these are fixed
 		return nil, err
 	}
-	return &Client{conn: conn, c: sourcev1.NewSourceServiceClient(conn), log: log}, nil
+	return &Client{conn: conn, c: sourcev1.NewSourceServiceClient(conn), log: log, url: rawURL}, nil
 }
 
 func (c *Client) Close() error { return c.conn.Close() }
@@ -209,22 +214,40 @@ func fromStatus(err error) error {
 		return remoteErr{st.Message(), domain.ErrInvalid}
 	case st.Code() == codes.AlreadyExists:
 		return remoteErr{st.Message(), domain.ErrAlreadyExists}
-	case st.Code() == codes.Unavailable:
-		return remoteErr{"Source Server unreachable (OMEGACD_SOURCE_SERVER): " + st.Message(), domain.ErrUnavailable}
 	}
 	return fmt.Errorf("source server: %s", st.Message())
 }
 
+// fromStatus is err as fromStatus says it, an unreachable Source Server named by its configured address first, with
+// gRPC's words after (Q379). It logs once when the Source Server becomes unreachable, and once when it answers again.
+func (c *Client) fromStatus(err error) error {
+	code := status.Code(err)
+	if code == codes.Unavailable {
+		if c.down.CompareAndSwap(false, true) {
+			c.log.Warn("source server unreachable: Applications show Unknown, what is deployed keeps running", "url", c.url, "err", err)
+		}
+		return remoteErr{fmt.Sprintf("Source Server %s unreachable (OMEGACD_SOURCE_SERVER): %s", c.url, status.Convert(err).Message()),
+			domain.ErrUnavailable}
+	}
+	if code != codes.Canceled && code != codes.DeadlineExceeded && c.down.CompareAndSwap(true, false) { // it answered
+		c.log.Info("source server answers again", "url", c.url)
+		if c.OnBack != nil {
+			go c.OnBack()
+		}
+	}
+	return fromStatus(err)
+}
+
 func (c *Client) Resolve(ctx context.Context, repoURL, rev string) (string, error) {
 	r, err := c.c.Resolve(ctx, &sourcev1.ResolveRequest{RepoUrl: repoURL, Ref: rev})
-	return r.GetRevision(), fromStatus(err)
+	return r.GetRevision(), c.fromStatus(err)
 }
 
 // Invalidate is fire and forget, like the in-process one: the next Resolve fetches, or fails and says why (Q137).
 func (c *Client) Invalidate(repoURL string) {
 	if _, err := c.c.Invalidate(context.Background(), &sourcev1.InvalidateRequest{RepoUrl: repoURL}); err != nil {
 		c.log.Debug("not invalidated on the Source Server: the next Resolve may use a fetch up to its cooldown old",
-			"repo", redact(repoURL), "err", fromStatus(err))
+			"repo", redact(repoURL), "err", c.fromStatus(err))
 	}
 }
 
@@ -232,7 +255,7 @@ func (c *Client) Render(ctx context.Context, spec domain.RenderSpec) (domain.Ren
 	r, err := c.c.Render(ctx, &sourcev1.RenderRequest{RepoUrl: spec.RepoURL, Revision: spec.Revision, Path: spec.Path,
 		ComposeFiles: spec.ComposeFiles, Profiles: spec.Profiles, Apps: spec.Apps, Recipients: spec.Recipients})
 	if err != nil {
-		return domain.Rendered{}, fromStatus(err)
+		return domain.Rendered{}, c.fromStatus(err)
 	}
 	out := domain.Rendered{Checksum: r.Checksum, Warnings: r.Warnings}
 	if r.Invalid != "" {
@@ -252,7 +275,7 @@ func (c *Client) Render(ctx context.Context, spec domain.RenderSpec) (domain.Ren
 func (c *Client) Blob(ctx context.Context, hash string) ([]byte, error) {
 	stream, err := c.c.Blob(ctx, &sourcev1.BlobRequest{Sha256: hash})
 	if err != nil {
-		return nil, fromStatus(err)
+		return nil, c.fromStatus(err)
 	}
 	var b bytes.Buffer
 	for {
@@ -261,7 +284,7 @@ func (c *Client) Blob(ctx context.Context, hash string) ([]byte, error) {
 			break
 		}
 		if err != nil {
-			return nil, fromStatus(err)
+			return nil, c.fromStatus(err)
 		}
 		b.Write(r.Data)
 	}
@@ -273,13 +296,13 @@ func (c *Client) Blob(ctx context.Context, hash string) ([]byte, error) {
 
 func (c *Client) Diff(ctx context.Context, repoURL, fromSHA, toSHA, path string) (string, error) {
 	r, err := c.c.Diff(ctx, &sourcev1.DiffRequest{RepoUrl: repoURL, FromRevision: fromSHA, ToRevision: toSHA, Path: path})
-	return r.GetDiff(), fromStatus(err)
+	return r.GetDiff(), c.fromStatus(err)
 }
 
 func (c *Client) CheckAccess(ctx context.Context, repoURL string) (domain.RepoAccess, error) {
 	r, err := c.c.CheckAccess(ctx, &sourcev1.CheckAccessRequest{RepoUrl: repoURL})
 	if err != nil {
-		return domain.RepoAccess{}, fromStatus(err)
+		return domain.RepoAccess{}, c.fromStatus(err)
 	}
 	return domain.RepoAccess{Access: r.Access, CredentialPrefix: r.CredentialPrefix, DefaultBranch: r.DefaultBranch, Message: r.Message}, nil
 }
@@ -293,7 +316,7 @@ func (c *Client) Status(ctx context.Context) (domain.SourceStatus, error) {
 		return domain.SourceStatus{}, nil
 	}
 	if err != nil {
-		return domain.SourceStatus{}, fromStatus(err)
+		return domain.SourceStatus{}, c.fromStatus(err)
 	}
 	return domain.SourceStatus{Version: r.Version, Repositories: r.Repositories, RepoCacheBytes: r.RepoCacheBytes,
 		BlobCacheBytes: r.BlobCacheBytes}, nil
@@ -302,7 +325,7 @@ func (c *Client) Status(ctx context.Context) (domain.SourceStatus, error) {
 func (c *Client) ListCredentials(ctx context.Context) ([]domain.RepoCredential, error) {
 	r, err := c.c.ListCredentials(ctx, &sourcev1.ListCredentialsRequest{})
 	if err != nil {
-		return nil, fromStatus(err)
+		return nil, c.fromStatus(err)
 	}
 	out := []domain.RepoCredential{}
 	for _, cr := range r.Credentials {
@@ -315,12 +338,12 @@ func (c *Client) SaveCredential(ctx context.Context, cred domain.RepoCredential)
 	r, err := c.c.PutCredential(ctx, &sourcev1.PutCredentialRequest{Credential: &sourcev1.Credential{Id: cred.ID,
 		UrlPrefix: cred.URLPrefix, Username: cred.Username, Password: cred.Password, SshPrivateKey: cred.SSHPrivateKey}})
 	if err != nil {
-		return domain.RepoCredential{}, fromStatus(err)
+		return domain.RepoCredential{}, c.fromStatus(err)
 	}
 	return fromCredential(r.Credential), nil
 }
 
 func (c *Client) DeleteCredential(ctx context.Context, id int64) error {
 	_, err := c.c.DeleteCredential(ctx, &sourcev1.DeleteCredentialRequest{Id: id})
-	return fromStatus(err)
+	return c.fromStatus(err)
 }

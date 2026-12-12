@@ -37,6 +37,10 @@ type ProjectState struct {
 	Exists  bool     // it has containers
 	Managed bool     // one of them carries ManagedLabel: an OmegaCD started it
 	Owners  []string // the OwnerLabel values on them, sorted, without repeats; none on containers from before M7-09
+	Unowned bool     // one of them carries no OwnerLabel: started by hand, or before M7-09 (Q384)
+	// Dirs are the working dirs (Compose's working_dir label) its containers run from, by their OwnerLabel; containers
+	// without an owner aren't in it (Q380)
+	Dirs map[string][]string
 }
 
 // ManagedByLabel=ManagedByValue marks every container OmegaCD creates, for people and other tools filtering on it.
@@ -85,7 +89,8 @@ type Application struct {
 	Adopt          bool     `json:"adopt"`        // only honoured on create
 	// Owner is the Control Plane ID the Agent labels what it creates with (Q335); never stored or sent
 	Owner string `json:"-"`
-	// Deleting says how it's being deleted while its Agent hasn't confirmed (Q83): "containers", "volumes" or "keep"
+	// Deleting says how it's being deleted while its Agent hasn't confirmed (Q83), from the delete's start (Q382):
+	// "containers", "volumes" or "keep"
 	Deleting   string    `json:"deleting,omitempty"`
 	RolledBack bool      `json:"rolledBack"`        // Auto-Sync was turned off by a Rollback; cleared when Auto-Sync is re-enabled
 	Kind       string    `json:"kind"`              // KindCompose (default) or KindApps (an App of Apps)
@@ -294,10 +299,27 @@ type AgentDiff struct {
 	At       time.Time
 }
 
+// RevokedError is a key whose Host was deleted (Q378): ErrNotFound, saying why and what to do.
+type RevokedError struct{ Host string }
+
+func (e RevokedError) Error() string {
+	return "this Agent's Host " + e.Host + " was deleted and its key revoked: add the Host again for a new invite"
+}
+
+func (e RevokedError) Is(target error) bool { return target == ErrNotFound }
+
 // AgentConnection is where and since when an Agent was connected.
 type AgentConnection struct {
 	Address string    `json:"address"`
 	Since   time.Time `json:"since"`
+	// what the Agent on it said about its machine, so a lock shows which connection is the Host's own (Q377)
+	Hostname      string `json:"hostname,omitempty"`
+	OS            string `json:"os,omitempty"`
+	Arch          string `json:"arch,omitempty"`
+	Engine        string `json:"engine,omitempty"`
+	EngineVersion string `json:"engineVersion,omitempty"`
+	Rootless      bool   `json:"rootless,omitempty"`
+	WorkDir       string `json:"workDir,omitempty"`
 }
 
 // Fingerprint is how an admin compares an Agent's signing key with what the Agent prints: "SHA256:" and the unpadded
@@ -554,7 +576,7 @@ type Store interface {
 	// for approval.
 	Enroll(ctx context.Context, invite string, signingKey []byte, ageRecipient string, now time.Time) (Host, error)
 	// HostBySigningKey finds the Host by its Agent's key, or by its previous key while a rotation isn't confirmed;
-	// ErrNotFound for a key no Host has.
+	// ErrNotFound for a key no Host has, a RevokedError (also ErrNotFound) for one a Host delete revoked.
 	HostBySigningKey(ctx context.Context, key []byte) (Host, error)
 	// RotateSigningKey makes next the Host's key if old is its key now; old stays valid until ConfirmSigningKey.
 	RotateSigningKey(ctx context.Context, host string, old, next []byte) error
@@ -593,6 +615,10 @@ type Store interface {
 	// RefuseInvite records why an Agent of another OmegaCD refused the invite on its Host (Q340), and returns the Host;
 	// the invite stays unused. Enroll clears it.
 	RefuseInvite(ctx context.Context, invite, why string) (string, error)
+	// HostByMachine is the Host whose Agent runs on machine (the sha256 of its machine ID, Q383); ErrNotFound for none
+	// or "". SetHostMachine records it for host.
+	HostByMachine(ctx context.Context, machine string) (string, error)
+	SetHostMachine(ctx context.Context, host, machine string) error
 	// ApproveHost approves the Host's key if fingerprint is the key's (ErrInvalid otherwise, or without a key).
 	ApproveHost(ctx context.Context, host, fingerprint string) error
 	// SetAgentApps records a Host's Agent's resync: its Applications' checksums (Q119), the unknown ones (Q118).

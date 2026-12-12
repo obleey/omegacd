@@ -73,7 +73,7 @@ echo "web v3" > "$REPO/web/conf.txt"; gitc commit -qam v3
 
 stop $SRC # --- the Source Server down
 out=$("$BIN" app sync pay-web 2>&1); rc=$?
-check "a new Revision is refused, saying why (Q124)" '[ $rc -ne 0 ] && echo "$out" | grep -q "Source Server unreachable (OMEGACD_SOURCE_SERVER)"'
+check "a new Revision is refused, saying why (Q124)" '[ $rc -ne 0 ] && echo "$out" | grep -q "Source Server https:.* unreachable (OMEGACD_SOURCE_SERVER)"'
 check "with no Sync Operation" '[ "$(ops)" = 2 ]'
 check "logged as a 503" 'grep -q "status=503" "$T/server.log"'
 "$BIN" app refresh pay-web >/dev/null 2>&1

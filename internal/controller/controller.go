@@ -60,17 +60,19 @@ type Agents interface {
 }
 
 type appState struct {
-	view       domain.AppView
-	syncing    bool
-	deleting   bool // set before a delete touches containers, so nothing re-syncs the app meanwhile
-	targetTree string
-	drift      bool
-	agentDrift bool // drifted on an Agent's Host: its Agent heals it (Self-Heal) or it stays; never re-synced from here (Q82)
-	retries    int
-	nextRetry  time.Time
-	failedTree string // tree that exhausted its retries; auto-sync waits for a new one
+	view        domain.AppView
+	syncing     bool
+	deleting    bool   // set before a delete touches containers, so nothing re-syncs the app meanwhile
+	deletingHow string // how, shown in its view from the delete's start (Q382)
+	targetTree  string
+	drift       bool
+	agentDrift  bool // drifted on an Agent's Host: its Agent heals it (Self-Heal) or it stays; never re-synced from here (Q82)
+	retries     int
+	nextRetry   time.Time
+	failedTree  string // tree that exhausted its retries; auto-sync waits for a new one
 	// an App of Apps' pendingChildren message, computed once per target tree
 	pendingTree, pending string
+	sourceDown           bool // its last reconcile found the Source Server unreachable: SourceBack refreshes it (Q381)
 }
 
 type Controller struct {
@@ -204,6 +206,7 @@ func (c *Controller) reconcileWith(ctx context.Context, a domain.Application, fe
 	if err == nil {
 		v.TargetSHA = sha
 	}
+	sourceDown := errors.Is(err, domain.ErrUnavailable)
 	switch {
 	case lastErr != nil:
 		v.SyncMessage = "the deployed revision can't be read: " + lastErr.Error()
@@ -254,13 +257,16 @@ func (c *Controller) reconcileWith(ctx context.Context, a domain.Application, fe
 
 	c.mu.Lock()
 	s := c.state(a.Name)
-	s.targetTree, s.drift, s.agentDrift = targetTree, drift, agentDrift
+	s.targetTree, s.drift, s.agentDrift, s.sourceDown = targetTree, drift, agentDrift, sourceDown
 	if v.SyncStatus == domain.Synced {
 		s.retries, s.nextRetry = 0, time.Time{}
 	}
 	if s.syncing {
 		// keep showing the running op instead of a half-applied status
 		v.LastOperation = s.view.LastOperation
+	}
+	if s.deleting && v.Deleting == "" {
+		v.Deleting = s.deletingHow
 	}
 	s.view = v
 	trigger, why := c.autoTrigger(a, s, v)
@@ -278,6 +284,29 @@ func (c *Controller) reconcileWith(ctx context.Context, a domain.Application, fe
 		}
 	}
 	return v
+}
+
+// SourceBack refreshes at once the Applications an unreachable Source Server left Unknown, when it answers again
+// (Q381), instead of at the next poll.
+func (c *Controller) SourceBack(ctx context.Context) {
+	c.mu.Lock()
+	var names []string
+	for name, s := range c.apps {
+		if s.sourceDown {
+			names = append(names, name)
+		}
+	}
+	c.mu.Unlock()
+	slices.Sort(names)
+	c.cfg.Log.InfoContext(ctx, "source server back: refreshing the Applications it left Unknown", "apps", names)
+	for _, name := range names {
+		a, err := c.cfg.Store.GetApp(ctx, name)
+		if err != nil { // deleted meanwhile: nothing to refresh
+			c.cfg.Log.DebugContext(ctx, "not refreshed after the source server came back", "app", name, "err", err)
+			continue
+		}
+		c.reconcile(ctx, a)
+	}
 }
 
 // target resolves the Application's target Revision and its tree hash, from cache when !fetch.
@@ -440,13 +469,16 @@ func (c *Controller) runSync(a domain.Application, op domain.SyncOperation) {
 	defer cancel()
 	ctx = logging.With(ctx, "app", a.Name, "op", op.ID, "revision", short(op.Revision), "host", a.Host)
 	c.cfg.Log.InfoContext(ctx, "sync started", "trigger", op.Trigger)
-	err := c.apply(ctx, a, op)
+	did, err := c.apply(ctx, a, op)
 	if waiting := errors.Is(err, agents.ErrOffline) || errors.Is(err, agents.ErrNotApproved); waiting || errors.Is(err, agents.ErrDisconnected) {
 		c.unfinished(ctx, a, op, waiting, err)
 		return
 	}
 
 	phase, msg := domain.OpSucceeded, "synced to "+short(op.Revision)
+	if did != "" { // an App of Apps: what it did to its children (Q376)
+		msg += "; " + did
+	}
 	if op.Trigger == triggerRestore {
 		msg = "deployed " + short(op.Revision) + " again: its Agent didn't run it (reinstalled?)"
 	}
@@ -573,23 +605,24 @@ func (c *Controller) heldBack(ctx context.Context, ch domain.Application) string
 	return ""
 }
 
-// apply renders the Revision and sends it to the Application's Agent, or, for an App of Apps, syncs its children.
-func (c *Controller) apply(ctx context.Context, a domain.Application, op domain.SyncOperation) error {
+// apply renders the Revision and sends it to the Application's Agent, or, for an App of Apps, syncs its children,
+// saying what it did to them.
+func (c *Controller) apply(ctx context.Context, a domain.Application, op domain.SyncOperation) (string, error) {
 	r, err := c.renderAt(ctx, a, op.Revision, op.TreeHash)
 	if err != nil {
-		return fmt.Errorf("render: %w", err)
+		return "", fmt.Errorf("render: %w", err)
 	}
 	c.cfg.Log.DebugContext(ctx, "rendered", "tree", r.Checksum, "warnings", len(r.Warnings), "invalid", r.Invalid != nil)
 	if r.Invalid != nil {
-		return r.Invalid
+		return "", r.Invalid
 	}
 	if a.Kind == domain.KindApps {
 		return c.syncChildren(ctx, a, r.Apps) // an App of Apps has no files: its definitions are only read
 	}
 	if c.takenOver(ctx, a, r) {
-		return errTakenOver
+		return "", errTakenOver
 	}
-	return c.deploy(ctx, a, op, r)
+	return "", c.deploy(ctx, a, op, r)
 }
 
 func backoff(attempt int) time.Duration {
@@ -641,6 +674,9 @@ func (c *Controller) cachedView(ctx context.Context, a domain.Application) domai
 	var v domain.AppView
 	if ok {
 		v = s.view
+		if s.deleting && a.Deleting == "" {
+			a.Deleting = s.deletingHow
+		}
 	}
 	c.mu.Unlock()
 	if !ok || v.ReconciledAt.IsZero() {
@@ -756,12 +792,17 @@ func (c *Controller) deleteApp(ctx context.Context, a domain.Application, cascad
 		c.mu.Unlock()
 		return domain.ErrBusy
 	}
-	s.deleting = true
+	s.deleting, s.deletingHow = true, deleteHow(cascade, volumes)
 	c.mu.Unlock()
+	// "Deleting…" from the start, also while an online Agent takes its time stopping the containers (Q382)
+	c.emit(domain.Event{Type: "app", App: a.Name, Data: c.cachedView(ctx, a)})
 	if err := c.deleteAppLocked(ctx, a, cascade, volumes); err != nil {
 		c.mu.Lock()
-		s.deleting = false
+		s.deleting, s.deletingHow = false, ""
 		c.mu.Unlock()
+		if fresh, gerr := c.cfg.Store.GetApp(ctx, a.Name); gerr == nil { // as stored: waiting for its Host, or not deleting
+			c.emit(domain.Event{Type: "app", App: a.Name, Data: c.cachedView(ctx, fresh)})
+		}
 		return err
 	}
 	return nil
@@ -1172,12 +1213,12 @@ func (c *Controller) refreshParent(ctx context.Context, name string) {
 	c.emit(domain.Event{Type: "app", App: name, Data: v})
 }
 
-// syncChildren makes parent's Child Applications match defs.
-// Every definition is validated before anything is changed.
-func (c *Controller) syncChildren(ctx context.Context, parent domain.Application, defs []domain.Application) error {
+// syncChildren makes parent's Child Applications match defs, and says what it did ("" for nothing): "created probe;
+// counter not in Git (Prune off)" (Q376). Every definition is validated before anything is changed.
+func (c *Controller) syncChildren(ctx context.Context, parent domain.Application, defs []domain.Application) (string, error) {
 	apps, err := c.cfg.Store.ListApps(ctx)
 	if err != nil {
-		return err
+		return "", err
 	}
 	existing := map[string]domain.Application{}
 	for _, a := range apps {
@@ -1189,7 +1230,7 @@ func (c *Controller) syncChildren(ctx context.Context, parent domain.Application
 		d.Parent = parent.Name
 		old, ok := existing[d.Name]
 		if ok && old.Parent != parent.Name {
-			return fmt.Errorf("%w: application %q already exists and is not managed by %q", domain.ErrInvalid, d.Name, parent.Name)
+			return "", fmt.Errorf("%w: application %q already exists and is not managed by %q", domain.ErrInvalid, d.Name, parent.Name)
 		}
 		if !ok {
 			err = c.checkNew(ctx, &d)
@@ -1204,7 +1245,7 @@ func (c *Controller) syncChildren(ctx context.Context, parent domain.Application
 			}
 		}
 		if err != nil {
-			return fmt.Errorf("application %q: %w", d.Name, err)
+			return "", fmt.Errorf("application %q: %w", d.Name, err)
 		}
 		declared[d.Name] = true
 		switch {
@@ -1217,34 +1258,58 @@ func (c *Controller) syncChildren(ctx context.Context, parent domain.Application
 
 	for _, d := range creates {
 		if err := c.cfg.Store.CreateApp(ctx, d); err != nil {
-			return fmt.Errorf("application %q: %w", d.Name, err)
+			return "", fmt.Errorf("application %q: %w", d.Name, err)
 		}
 	}
 	for _, d := range updates {
 		if err := c.saveUpdate(ctx, d); err != nil {
-			return fmt.Errorf("application %q: %w", d.Name, err)
+			return "", fmt.Errorf("application %q: %w", d.Name, err)
 		}
 	}
+	var pruned, notInGit []string
 	for _, a := range apps {
 		if a.Parent != parent.Name || declared[a.Name] {
 			continue
 		}
 		if parent.Prune {
 			err = c.deleteApp(ctx, a, true, false) // pruning a child never deletes its data
+			pruned = append(pruned, a.Name)
 		} else if !a.NotInGit {
 			a.NotInGit = true
 			if err = c.cfg.Store.UpdateApp(ctx, a); err == nil {
 				c.reconcileWith(ctx, a, false)
 			}
+			notInGit = append(notInGit, a.Name)
 		}
 		if err != nil {
-			return fmt.Errorf("application %q: %w", a.Name, err)
+			return "", fmt.Errorf("application %q: %w", a.Name, err)
 		}
 	}
 	for _, d := range slices.Concat(creates, updates) {
 		c.reconcile(ctx, d)
 	}
-	return nil
+	var did []string
+	names := func(as []domain.Application) string {
+		var n []string
+		for _, a := range as {
+			n = append(n, a.Name)
+		}
+		slices.Sort(n)
+		return strings.Join(n, ", ")
+	}
+	if len(creates) > 0 {
+		did = append(did, "created "+names(creates))
+	}
+	if len(updates) > 0 {
+		did = append(did, "updated "+names(updates))
+	}
+	if len(notInGit) > 0 {
+		did = append(did, strings.Join(notInGit, ", ")+" not in Git (Prune off)")
+	}
+	if len(pruned) > 0 {
+		did = append(did, "pruned "+strings.Join(pruned, ", ")+" (volumes kept)")
+	}
+	return strings.Join(did, "; "), nil
 }
 
 // childDiff compares defs with parent's stored Child Applications.

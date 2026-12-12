@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -75,7 +76,7 @@ func (ag *Agent) RestoreFiles(ctx context.Context) error {
 }
 
 func (ag *Agent) writeFiles(ctx context.Context, a App, r Revision) error {
-	if err := ag.work.Write(ctx, a, r); err != nil {
+	if err := ag.work.Write(ctx, a, r, nil); err != nil { // the Agent's own: its database knows its folder
 		return placeholders(ag.work.Dir(a), err)
 	}
 	_, err := ag.secrets.Decrypt(ag.work.Dir(a))
@@ -279,9 +280,11 @@ func (ag *Agent) selfHeal(ctx context.Context, name string) error {
 }
 
 // running reports whether an Application's containers are up: Healthy, or still starting (Progressing). Anything
-// else after a reboot or a stop is for the Agent to bring back.
+// else after a reboot or a stop is for the Agent to bring back, a container only created too: Podman leaves the ones
+// that ran so after a reboot, and nothing starts them (Q369).
 func running(live domain.LiveState) bool {
-	return len(live.Containers) > 0 && (live.Health == domain.Healthy || live.Health == domain.Progressing)
+	created := slices.ContainsFunc(live.Containers, func(c domain.Container) bool { return c.State == "created" })
+	return len(live.Containers) > 0 && !created && (live.Health == domain.Healthy || live.Health == domain.Progressing)
 }
 
 // selfHealDelay lets a burst of engine events (a restart is several) settle before the Agent looks.

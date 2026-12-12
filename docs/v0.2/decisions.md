@@ -1184,3 +1184,129 @@ and a delete with volumes would remove the other's data.
 - **Q349** Done when `chaos.sh` passes on macOS and the four Linux servers (the kills and the damaged cache, every app
   running with its data, nothing recreated that didn't change); the ticket names `systemd.sh` and `recovery.sh` for the
   reboot, the restore and the rebuild.
+
+## Real-world run (M7-04, 2026-11-27 – 2026-12-12)
+
+- **Q350** M7-05's README rewrite first; M7-04's row 1 (a fresh install from the README) is also M7-05's done-when.
+  (Superseded in practice: `v0.2.0-rc.1` was cut from `main` first, 2026-12-12.)
+- **Q351** The run installs from a published `v0.2.0-rc.1`; fixes ship as new release candidates; row 11 upgrades from
+  one rc to the next.
+- **Q352** (superseded by Q357–Q363) The maintainer's own VPS runs the Control Plane with an Agent on it (Q104), a
+  Linux machine at home behind NAT rootless Podman; the paid test servers are not used.
+- **Q353** (superseded by Q364) Forgejo for the private Git repository over SSH and the private registry.
+- **Q354** The stacks really running on the VPS; the v0.1 reference stack if that's thin.
+- **Q355** Who does what: the exact commands per row in TESTING.md first (one PR); the maintainer runs the rows; each
+  finding is a fix PR "M7-04 row N"; a last PR records the results and closes the ticket. The helion VPS (managed today
+  by v0.1) is converted to v0.2 as rows 1, 2, 3 and 10, after a restic backup: v0.1 stops managing it first, a v0.2
+  Agent there with its Host Key added to `.sops.yaml`, the App of Apps created again, its stacks taken over by name.
+- **Q356** The Control Plane on a Cloudflare subdomain, proxied for row 1's Cloudflare run. (Then, 2026-12-12: it stays
+  proxied, SSL mode Full (strict), the machine's own name DNS-only; Caddy trusts `CF-Connecting-IP` from Cloudflare's
+  ranges alone, Q284.)
+- **Q357** The real-world machines are their own stack in omegacd-testinfra (`realworld/`, own state, key and label);
+  the gate machines' `make down` never touches them.
+- **Q358** Bare but for the one engine the README asks for before `install.sh`; OmegaCD installed by hand (rows 1, 2).
+- **Q359** `omegacd-rw-cp`: Debian 13 amd64 (cx23), Docker Engine and Compose, the Control Plane and its own Agent.
+  `omegacd-rw-host`: Ubuntu 24.04 arm64 (cax11), rootless Podman. One engine per machine.
+- **Q360** The Host's firewall lets in only the maintainer's SSH: its Agent connects out, as behind NAT. A real home
+  machine later, perhaps a VM on TrueNAS.
+- **Q361** `omegacd-rw.obleey.com`, DNS-only, proxied for row 1's Cloudflare run.
+- **Q362** helion is converted from v0.1 once this proof of concept holds.
+- **Q363** The machines replace Q352's own VPS for the Control Plane; created on 2026-12-12 in nbg1.
+- **Q364** Git and the registry come from GitHub for M7-04, replacing Q353's Forgejo: the private repository
+  `obleey/omegacd-realworld` over SSH with a read-only deploy key, and ghcr.io as the private registry, the path helion
+  takes today. The maintainer's Forgejo (home-only, SSH off) comes with M7-07.
+- **Q365** Scenario 1b: the Control Plane from the `.deb` (README Option 2: systemd, `/var/lib/omegacd`,
+  `/etc/omegacd/keys`) on a gate server (`make up`), not on the long-lived machines, which keep the Compose install
+  (Option 1, row 1). Its Agent through the `.deb` is already row 1's step 5.
+- **Q366** Add Host doesn't guess the Host's OS: its note says `install.sh` asks how to install the Agent, systemd (the
+  default where apt is, Debian and Ubuntu: the `.deb`'s service) or container (anywhere else), and for `sudo` where it
+  needs root. The command stays without `OMEGACD_AGENT_INSTALL`.
+- **Q367** A Host's copied `.sops.yaml` rule matches its Applications' files: one `path_regex` for their folders
+  (`^(apps/a|apps/b)/.*\.sops\.`), as `omegacd secrets init` writes one per Application; with none, or one at the
+  repository's root, every `.sops.` file (`\.sops\.`), with a comment to narrow it once several Hosts share the
+  repository. No longer a placeholder that matches nothing.
+- **Q368** Git over SSH in the Compose install: the Source Server says a missing or unreadable `known_hosts` in
+  OmegaCD's words, with its path and `OMEGACD_SSH_KNOWN_HOSTS` (go-git's own error names `SSH_KNOWN_HOSTS`, which
+  OmegaCD doesn't read); `deploy/compose.yaml` mounts `./known_hosts` read-only into the Source Server; `install.sh`
+  full writes it if missing, never over one there, with GitHub's, GitLab's and Codeberg's published keys embedded and
+  dated; README → Git access says where it is per install and how to add a host (ssh-keyscan, fingerprint checked).
+  This replaces Q233's "no `known_hosts` file" for the Compose install.
+- **Q369** (row 6) After a reboot rootless Podman leaves the containers that ran (no restart policy) in state `created`,
+  and nothing starts them; the Agent took them for Progressing and its Restore did nothing. A container only created is
+  Progressing only while a Sync of its Application runs on the Agent (the engine knows), else Degraded; Restore and
+  Self-Heal treat a created container as not running, whatever its Health, so Compose brings it up, logged at Info
+  ("restoring"). An App of Apps Sync still syncs only OutOfSync children (by design): a Synced child that is down
+  shows Degraded, and Self-Heal or the next restore starts it.
+- **Q370** (row 5) A pull a registry refused (Docker's "unauthorized", "no basic auth credentials", "pull access
+  denied"; Podman's "invalid username/password", "requested access to the resource is denied") is said in OmegaCD's
+  words before the engine's: "pulling IMAGE: HOST refused it (unauthorized): add a credential for HOST in Settings →
+  Registry credentials", or, when a credential for HOST was sent, "HOST refused the credential for it: check it in
+  Settings → Registry credentials". The images named are the project's still missing after the failure; with none
+  missing the error stays as it was. Never the credential (Q62).
+- **Q371** (row 4) In the Compose install the Control Plane's settings come from `.env`: `deploy/compose.yaml`'s
+  `omegacd` service passes `OMEGACD_WEBHOOK_SECRET`, `OMEGACD_POLL_INTERVAL`, `OMEGACD_TRUSTED_PROXIES`,
+  `OMEGACD_HISTORY_KEEP`, `OMEGACD_HISTORY_MAX_AGE`, `OMEGACD_LOG_LEVEL` and `OMEGACD_LOG_FORMAT` with empty defaults
+  (each reads empty as unset), the Source Server the two log settings; the rest compose.yaml sets itself. A proxy
+  override's `OMEGACD_TRUSTED_PROXIES` wins. `install.sh` full makes a webhook secret into `.env` when it has none
+  (32 random bytes, hex, `.env` mode 0600), never prints it, says where it is, and keeps it on a rerun.
+- **Q372** (row 1, first planned for M7-08) A failed login logs at Warn with the client address, as `clientIP`
+  resolves it behind trusted proxies, and the username tried (its first 64 bytes), never the password (Q62); a login the
+  throttle refuses (429) logs once per backoff, not per request.
+- **Q373** (row 4, first planned for M7-08) A webhook refused (an unknown provider, a bad signature or Bearer, a body
+  not in its format) logs at Warn with the provider, the client address and why, never the secret or the signature;
+  an accepted one at Info with the provider, the repository URL (its user and password taken out, as the Source
+  Server does) and the Applications it refreshes, or that no Application uses it.
+- **Q374** (row 7) A rollback run on the Host (`omegacd agent rollback`) shows in History as "rolled back on HOST with
+  omegacd agent rollback", not an empty message; a failed one keeps its error.
+- **Q375** (row 7, docs) README → the Agent with systemd gives `omegacd agent rollback` for the rootless user unit
+  too: `set -a; . ~/.config/omegacd/agent.env; set +a; omegacd agent rollback [APP [REVISION]]`.
+- **Q376** (row 4) An App of Apps' Sync says what it did to its children, in History and the Control Plane's log:
+  "synced to SHA; created a; updated b; c not in Git (Prune off)", or "…; pruned c (volumes kept)", names sorted;
+  just "synced to SHA" when nothing changed. The Agent removes the App of Apps' folder in its work dir with its last
+  child, only when empty.
+- **Q377** (row 9) A connection refused or locking the Host never overwrites the Host's recorded facts (hostname,
+  engine and version, OS/arch, work dir): the lock is decided before they are recorded, and an Agent refused for its
+  version records only its version and why. The lock records each connection's own facts beside its address and
+  since when, and the Hosts page shows them side by side, so whoever unlocks can tell the Host's Agent from a copy.
+  README → Security: the Agent's state dir (`signing.key`, `host.key`, the cache of deployed Revisions, secrets still
+  encrypted but readable with `host.key`) is as sensitive as the secrets; the lock only keeps a copy from the Control
+  Plane.
+- **Q378** (row 9) The Control Plane remembers the keys a Host delete revoked (its current and a rotation's previous
+  key, in `revoked_keys`). Their Agent is told first "this Agent's Host NAME was deleted and its key revoked: add the
+  Host again for a new invite"; with its used invite still set, that invite's refusal follows. A new invite enrolls it
+  again as before.
+- **Q379** (row 14) The Control Plane logs once at Warn when the standalone Source Server becomes unreachable and once
+  at Info when it answers again, naming the configured address (`OMEGACD_SOURCE_SERVER`), never per call; the
+  Application's Unknown message names that address first, gRPC's words after: "Source Server https://source-server:9090
+  unreachable (OMEGACD_SOURCE_SERVER): …".
+- **Q380** (row 14, a bug) An Agent's folder for an Application is its own also when this Control Plane's containers
+  of that Application's Compose project run from it (the owner label, M7-09, and Compose's working_dir label), so an
+  Agent reinstalled with its keys (M4-07), its database empty and its folders still in RAM, deploys into them again;
+  the App of Apps' folder with it. Never for another OmegaCD's project or one without an owner.
+- **Q381** (row 14) When the Source Server answers again, the Control Plane refreshes at once the Applications it left
+  Unknown for that reason (and their Auto-Sync runs), instead of at the next poll.
+- **Q382** (row 12) Every delete shows "Deleting" live from its start: the Application's view carries how it is
+  deleted while the delete runs (as well as while it waits for an offline Host, Q83), and an event goes out as it
+  starts, so a stack slow to stop shows it; a removal that fails clears it, its error shown as before.
+- **Q383** (row 9) One Agent per machine. The Agent reads the machine's ID (`/etc/machine-id`, else
+  `/var/lib/dbus/machine-id`; `OMEGACD_AGENT_MACHINE_ID_FILE` instead, for tests) and sends its sha256 in its Hello
+  (field 11, `machine`; the ID itself never leaves the machine). `deploy/agent.yaml` mounts the Host's
+  `/etc/machine-id` read-only (`OMEGACD_MACHINE_ID_FILE` picks another). The Control Plane records each Host's machine
+  (that hash) and refuses an enrollment (before the invite is used, said on the invited Host) or a connection (said
+  on the Host's Agent) whose machine is another Host's: "this machine already runs the Agent of Host NAME: one Agent
+  per machine (Q383)". The same Host's Agent (reinstalled with its keys, a rotated key) is fine; a Host deleted frees
+  its machine. An Agent without a machine (macOS, an older Agent) isn't checked, said at Info once per Host; the hash
+  is logged at Debug only.
+- **Q384** (row 10, the maintainer's decision A; replaces Q119's "a hand-started project is adopted as it is" for the
+  Agent) A takeover (`adopt: true`) recreates once every container of the project that doesn't carry this Control
+  Plane's owner label, a hand-started stack's too: Docker can't add a label to a running container, and one left
+  unlabelled would be left behind by an owner-aware delete or Prune (M7-09). Named volumes and data paths stay; the
+  next Sync recreates nothing for it. `omegacd import` says so for every stack.
+- **Q385** (row 10) `omegacd import` without `--repo-url` gives the new definitions the repoURL the definitions file's
+  entries already use when they all agree (the URL OmegaCD has a credential for), else the origin remote; where the
+  origin differs from the file's, or the file has several, it says which it took.
+- **Q386** (row 10) The import's warnings print a mount's source whole: `${OMEGACD_DATA:-omegacd-data}` is read up to
+  the colon after its closing brace, not cut at its `:-`.
+- **Q387** (row 10) The CLI says which server it talks to: `omegacd version` prints the server and its version; a
+  table's output ends with "server URL (vX.Y.Z)" on stderr (JSON stays as it is); a v0.1 server answering a v0.2 call
+  with 404 is named for what it is: "URL runs OmegaCD v0.1.x: this CLI is v0.2…".

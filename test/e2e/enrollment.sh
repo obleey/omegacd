@@ -21,12 +21,15 @@ PIDS+=($!)
 for _ in $(seq 50); do curl -sf $API/version >/dev/null && break; sleep 0.2; done
 admin_login "$API" "$T/data"
 
-# agent NAME [VAR=value]...: starts an Agent with its own state dir, connected to the Control Plane; log in $T/NAME.log
+# agent NAME [VAR=value]...: starts an Agent with its own state dir and machine (Q383, unless VAR sets another),
+# connected to the Control Plane; log in $T/NAME.log
 agent() {
   local name=$1
   shift
+  mkdir -p "$T/$name" && { [ -f "$T/$name/machine-id" ] || echo "e2e-machine-$name-$$" > "$T/$name/machine-id"; }
   env -i PATH="$PATH" ${GOCOVERDIR:+GOCOVERDIR=$GOCOVERDIR} HOME="$T/$name" XDG_RUNTIME_DIR="$T/$name/run" ${DOCKER_HOST:+DOCKER_HOST=$DOCKER_HOST} \
-    OMEGACD_LOG_LEVEL=debug OMEGACD_AGENT_CONTROL_PLANE=$OMEGACD_SERVER "$@" "$BIN" agent >> "$T/$name.log" 2>&1 &
+    OMEGACD_LOG_LEVEL=debug OMEGACD_AGENT_CONTROL_PLANE=$OMEGACD_SERVER OMEGACD_AGENT_MACHINE_ID_FILE="$T/$name/machine-id" \
+    "$@" "$BIN" agent >> "$T/$name.log" 2>&1 &
   PIDS+=($!)
   eval "PID_$name=$!"
 }
@@ -86,6 +89,14 @@ check "a used invite is refused" 'waitfor "$T/thief.log" "the invite is unknown,
 agent stranger
 check "an Agent with no invite and an unknown key is refused" 'waitfor "$T/stranger.log" "no Host has the key"'
 check "the refused Agents enrolled nowhere" '[ "$("$BIN" host list | grep -c "SHA256:")" = 1 ]'
+# Q383: one Agent per machine: a second Host's Agent on web's machine is refused, said on that Host
+TWIN=$("$BIN" host add twin | grep -o 'omegacd-invite-[0-9a-f]*' | head -1)
+agent twin OMEGACD_AGENT_INVITE="$TWIN" OMEGACD_AGENT_MACHINE_ID_FILE="$T/web/machine-id"
+check "a second Host's Agent on the same machine is refused: one Agent per machine (Q383)" \
+  'waitfor "$T/twin.log" "this machine already runs the Agent of Host web: one Agent per machine (Q383)" &&
+   "$BIN" host list | grep -q "invited, REFUSED: this machine already runs the Agent of Host web"'
+kill $PID_twin; wait $PID_twin 2>/dev/null
+"$BIN" host delete twin >/dev/null
 
 out=$("$BIN" host add web 2>&1); rc=$?
 check "an enrolled Host gets no new invite" '[ $rc -ne 0 ] && echo "$out" | grep -q "enrolled for Host web already"'
@@ -140,7 +151,7 @@ check "host rename renames it back" '"$BIN" host rename web-1 web | grep -q "Hos
 out=$("$BIN" host rename web Bad 2>&1); rc=$?
 check "an invalid name is refused" '[ $rc -ne 0 ] && "$BIN" host list | grep -q "^web "'
 
-check "host delete revokes the key: the live connection closes" '"$BIN" host delete web | grep -q "key is revoked" && waitfor "$T/web.log" "no Host has the key" 70'
+check "host delete revokes the key: the live connection closes" '"$BIN" host delete web | grep -q "key is revoked" && waitfor "$T/web.log" "Host web was deleted and its key revoked" 70'
 
 check "no invite in any log (Q62)" '! grep -qF "$INVITE" "$T/server.log" "$T/web.log" "$T/thief.log" "$T/stranger.log" "$T/clone.log"'
 check "no signing key in any log (Q62)" '! grep -qF "$(tail -1 "$KEY")" "$T/server.log" "$T/web.log" "$T/clone.log"'

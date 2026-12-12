@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/cgi"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -150,8 +151,24 @@ func TestCheckAccessAnswers(t *testing.T) {
 		t.Errorf("a fetch without its credentials: %v", err)
 	}
 	g := New(t.TempDir(), credsOf(domain.RepoCredential{URLPrefix: "git@example.com:", SSHPrivateKey: key}))
+	// in OmegaCD's words, not go-git's (which names SSH_KNOWN_HOSTS, Q368)
 	g.KnownHostsFile = filepath.Join(t.TempDir(), "missing")
-	if _, err := g.auth(t.Context(), "git@example.com:org/repo.git"); err == nil || !strings.Contains(err.Error(), "load known_hosts") {
+	want := "ssh to git@example.com:org/repo.git: no known_hosts file at " + g.KnownHostsFile +
+		" (OMEGACD_SSH_KNOWN_HOSTS): add the Git host's key, see README → Git access"
+	if _, err := g.auth(t.Context(), "git@example.com:org/repo.git"); err == nil || err.Error() != want {
 		t.Errorf("a known_hosts file that isn't there: %v", err)
+	}
+	g.KnownHostsFile = t.TempDir() // what Docker makes of a bind mount whose file is missing
+	if _, err := g.auth(t.Context(), "git@example.com:org/repo.git"); err == nil ||
+		!strings.Contains(err.Error(), "can't read the known_hosts file (OMEGACD_SSH_KNOWN_HOSTS): read "+g.KnownHostsFile+": is a directory") {
+		t.Errorf("a known_hosts file that can't be read: %v", err)
+	}
+	g.KnownHostsFile = filepath.Join(t.TempDir(), "known_hosts")
+	if err := os.WriteFile(g.KnownHostsFile, []byte("example.com not-a-key\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.auth(t.Context(), "git@example.com:org/repo.git"); err == nil || strings.Contains(err.Error(), "SSH_KNOWN_HOSTS env") ||
+		!strings.Contains(err.Error(), "known_hosts file "+g.KnownHostsFile+": ") {
+		t.Errorf("a known_hosts file that doesn't parse: %v", err)
 	}
 }

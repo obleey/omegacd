@@ -223,6 +223,9 @@ func TestConfigFailures(t *testing.T) {
 	if r := run(t, nil, map[string]string{"XDG_CONFIG_HOME": cfg}, "", "app", "list"); r.code != 1 || !strings.Contains(r.stderr, "config.json") {
 		t.Errorf("a config that isn't JSON: %+v", r)
 	}
+	if r := run(t, nil, map[string]string{"XDG_CONFIG_HOME": cfg}, "", "version"); r.code != 1 || !strings.Contains(r.stderr, "config.json") {
+		t.Errorf("version with a config that isn't JSON: %+v", r)
+	}
 	if r := run(t, srv, map[string]string{"OMEGACD_LOG_LEVEL": "loud"}, "", "app", "list"); r.code != 1 {
 		t.Errorf("a log level that isn't one: %+v", r)
 	}
@@ -355,5 +358,39 @@ func TestFollowInterruptedAndKeygenUnwritten(t *testing.T) {
 	r := runWith(t, nil, nil, func(c *CLI) { c.Stdout = failingWriter{} }, "keygen", "--out", "-")
 	if r.code != 1 || !strings.Contains(r.stderr, "stdout closed") {
 		t.Errorf("keygen: %+v", r)
+	}
+}
+
+// Q387: the CLI says which server it talks to: version names it and its version, a table names it on stderr (JSON
+// stays clean), and a v0.1 server answering a v0.2 call is named for what it is, not "not found".
+func TestWhichServer(t *testing.T) {
+	_, srv := newAPI(t, map[string]any{"GET /api/version": map[string]string{"version": "v0.2.0"}, "GET /api/settings/hosts": []domain.HostView{}})
+	if r := run(t, srv, nil, "", "version"); r.code != 0 || !strings.Contains(r.stdout, "server "+srv.URL+": omegacd v0.2.0") {
+		t.Errorf("version: %+v", r)
+	}
+	if r := run(t, nil, nil, "", "version"); r.code != 0 || !strings.Contains(r.stdout, "server: none configured") {
+		t.Errorf("version without a server: %+v", r)
+	}
+	if r := run(t, srv, nil, "", "host", "list"); r.code != 0 || r.stderr != "server "+srv.URL+" (v0.2.0)\n" {
+		t.Errorf("a table: %+v", r)
+	}
+	if r := run(t, srv, nil, "", "host", "list", "-o", "json"); r.code != 0 || r.stderr != "" {
+		t.Errorf("json: %+v", r)
+	}
+
+	_, old := newAPI(t, map[string]any{"GET /api/version": map[string]string{"version": "v0.1.0-rc.10"}})
+	if r := run(t, old, nil, "", "host", "list"); r.code == 0 ||
+		!strings.Contains(r.stderr, old.URL+" runs OmegaCD v0.1.0-rc.10: this CLI is") {
+		t.Errorf("a v0.1 server: %+v", r)
+	}
+	_, none := newAPI(t, map[string]any{}) // no version either: its own answer
+	if r := run(t, none, nil, "", "version"); !strings.Contains(r.stdout, "server "+none.URL+": GET /api/version: not found") {
+		t.Errorf("a server that doesn't say: %+v", r)
+	}
+	if r := run(t, none, nil, "", "host", "list"); r.code == 0 || !strings.Contains(r.stderr, "GET /api/settings/hosts: not found") {
+		t.Errorf("a 404 from a server that doesn't say its version: %+v", r)
+	}
+	if r := run(t, none, nil, "", "version", "extra"); r.code == 0 {
+		t.Errorf("version with an argument: %+v", r)
 	}
 }

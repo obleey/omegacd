@@ -7,9 +7,10 @@ enroll() {
   local name=$1 invite fp
   AGENT_LOG=$T/$name.log AGENT_WORK=$T/$name/run/omegacd
   invite=$("$BIN" host add "$name" | grep -o 'omegacd-invite-[0-9a-f]*' | head -1)
+  mkdir -p "$T/$name" && echo "e2e-machine-$name-$$" > "$T/$name/machine-id" # a machine of its own (Q383)
   env -i PATH="$PATH" ${GOCOVERDIR:+GOCOVERDIR=$GOCOVERDIR} HOME="$T/$name" XDG_RUNTIME_DIR="$T/$name/run" \
     ${DOCKER_HOST:+DOCKER_HOST=$DOCKER_HOST} OMEGACD_LOG_LEVEL=debug OMEGACD_AGENT_CONTROL_PLANE=$OMEGACD_SERVER \
-    OMEGACD_AGENT_INVITE="$invite" "$BIN" agent >> "$AGENT_LOG" 2>&1 &
+    OMEGACD_AGENT_MACHINE_ID_FILE="$T/$name/machine-id" OMEGACD_AGENT_INVITE="$invite" "$BIN" agent >> "$AGENT_LOG" 2>&1 &
   AGENT=$!
   for _ in $(seq 100); do grep -q "waiting for an admin to approve" "$AGENT_LOG" 2>/dev/null && break; sleep 0.1; done
   fp=$(grep -o 'fingerprint=SHA256:[A-Za-z0-9+/]*' "$AGENT_LOG" | head -1 | cut -d= -f2)

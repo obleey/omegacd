@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 
 	"github.com/obleey/omegacd/internal/domain"
@@ -122,6 +123,92 @@ func TestAgentRestoresAfterReboot(t *testing.T) {
 	}
 	if got, _ := ag.db.GetApp(ctx, name); got.Revision != "r1" {
 		t.Fatalf("deployed Revision %q after restores, want r1", got.Revision)
+	}
+}
+
+// Q380: an Agent reinstalled with its keys (M4-07) starts with an empty database and cache while its folders are still
+// in the work dir (RAM, until a reboot): the folder its Control Plane's containers run from is its own, and the
+// Control Plane's deploy goes through.
+func TestReinstalledAgentDeploysIntoItsFolder(t *testing.T) {
+	ag, src, _ := testAgent(t)
+	ctx := t.Context()
+	if err := ag.db.BindControlPlane(ctx, "cp-reinstall"); err != nil {
+		t.Fatal(err)
+	}
+	name := appName(t)
+	a := App{Name: name, Parent: "platform"}
+	t.Cleanup(func() { ag.Remove(context.Background(), name, true) })
+	files := map[string]string{"compose.yaml": "services:\n  web:\n    image: docker.io/library/busybox:1.36\n    command: [\"sleep\", \"3600\"]\n    volumes: [\"./conf.txt:/conf.txt:ro\"]\n", "conf.txt": "v1"}
+	if err := ag.Deploy(ctx, a, src.revision(name, "r1", files), src.fetch, nil); err != nil {
+		t.Fatal(err)
+	}
+	// reinstalled: the keys kept, the database and the cache new
+	state := t.TempDir()
+	db := openDB(t, filepath.Join(state, "agent.db"))
+	t.Cleanup(func() { db.Close() })
+	if err := db.BindControlPlane(ctx, "cp-reinstall"); err != nil {
+		t.Fatal(err)
+	}
+	cache, err := OpenCache(db, filepath.Join(state, "cache"), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := New(db, cache, NewWorkDir(ag.work.Root, db, cache, nil), ag.secrets, ag.engine, nil)
+	files["conf.txt"] = "v2"
+	if err := again.Deploy(ctx, a, src.revision(name, "r2", files), src.fetch, nil); err != nil {
+		t.Fatalf("the reinstalled Agent refused its own folder: %v", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(again.work.Dir(a), "conf.txt")); string(b) != "v2" {
+		t.Fatalf("conf.txt = %q", b)
+	}
+}
+
+// Q369: after a reboot rootless Podman leaves the containers that ran only created, and nothing starts them: the
+// engine says Degraded, not Progressing, and Restore brings them up. Here the container is made again as created.
+func TestAgentRestoresCreatedContainers(t *testing.T) {
+	ag, src, _ := testAgent(t)
+	ctx := t.Context()
+	c, err := client.New(client.FromEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	name := appName(t)
+	t.Cleanup(func() { ag.Remove(context.Background(), name, true) })
+	files := map[string]string{"compose.yaml": "services:\n  web:\n    image: docker.io/library/busybox:1.36\n    command: [\"sleep\", \"3600\"]\n"}
+	if err := ag.Deploy(ctx, App{Name: name}, src.revision(name, "r1", files), src.fetch, nil); err != nil {
+		t.Fatal(err)
+	}
+	live, err := ag.Status(ctx, name)
+	if err != nil || len(live.Containers) != 1 {
+		t.Fatalf("deployed: %+v, %v", live, err)
+	}
+	insp, err := c.ContainerInspect(ctx, live.Containers[0].ID, client.ContainerInspectOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.ContainerRemove(ctx, insp.Container.ID, client.ContainerRemoveOptions{Force: true}); err != nil {
+		t.Fatal(err)
+	}
+	// its labels (Compose's config hash among them) and network: Podman's inspected HostConfig doesn't go back in as is
+	insp.Container.Config.Hostname = ""
+	if _, err := c.ContainerCreate(ctx, client.ContainerCreateOptions{Name: strings.TrimPrefix(insp.Container.Name, "/"),
+		Config: insp.Container.Config, HostConfig: &container.HostConfig{NetworkMode: insp.Container.HostConfig.NetworkMode}}); err != nil {
+		t.Fatal(err)
+	}
+	live, err = ag.Status(ctx, name)
+	if err != nil || len(live.Containers) != 1 || live.Containers[0].State != "created" || live.Health != domain.Degraded {
+		t.Fatalf("a container only created: %+v, %v, want state created, Degraded", live, err)
+	}
+	if err := ag.Restore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "restored", func() bool {
+		live, _ := ag.Status(ctx, name)
+		return live.Health == domain.Healthy && len(live.Containers) == 1 && live.Containers[0].State == "running"
+	})
+	if n := reports(t, ag, triggerRestore); n != 1 {
+		t.Fatalf("%d restores in the outbox, want 1", n)
 	}
 }
 

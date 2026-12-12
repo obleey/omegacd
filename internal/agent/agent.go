@@ -110,11 +110,11 @@ func (ag *Agent) apply(ctx context.Context, a App, r Revision, recreate bool, op
 	if err != nil { // coverage: unreachable, a read of the Agent's healthy SQLite, which every caller just read or wrote
 		return err
 	}
-	takeover, err := ag.claim(ctx, a, owner) // before its folder is written or the app recorded: a refused project leaves neither
+	takeover, dirs, err := ag.claim(ctx, a, owner) // before its folder is written or the app recorded: a refused project leaves neither
 	if err != nil {
 		return err
 	}
-	if err := ag.work.Write(ctx, a, r); err != nil {
+	if err := ag.work.Write(ctx, a, r, dirs); err != nil {
 		return err
 	}
 	dir := ag.work.Dir(a)
@@ -256,7 +256,7 @@ func (ag *Agent) Remove(ctx context.Context, name string, volumes bool) error {
 	if app.Owner, err = ag.db.ControlPlane(ctx); err != nil { // coverage: unreachable, a read of the Agent's healthy SQLite, which just read the app
 		return err
 	}
-	if _, err := ag.claim(ctx, a, app.Owner); err != nil { // another OmegaCD's containers in it: forget it instead (--forget)
+	if _, _, err := ag.claim(ctx, a, app.Owner); err != nil { // another OmegaCD's containers in it: forget it instead (--forget)
 		return err
 	}
 	if err := ag.engine.Remove(ctx, app, volumes); err != nil {
@@ -265,6 +265,13 @@ func (ag *Agent) Remove(ctx context.Context, name string, volumes bool) error {
 	if a.Dir != "" {
 		if err := os.RemoveAll(a.Dir); err != nil {
 			return err
+		}
+		if a.Parent != "" { // its App of Apps' folder goes with its last child: os.Remove leaves one not empty (Q376)
+			if err := os.Remove(filepath.Dir(a.Dir)); err == nil {
+				ag.log.InfoContext(ctx, "removed the App of Apps' folder, empty now", "dir", filepath.Dir(a.Dir))
+			} else {
+				ag.log.DebugContext(ctx, "the App of Apps' folder kept", "dir", filepath.Dir(a.Dir), "err", err)
+			}
 		}
 	}
 	return ag.db.DeleteApp(ctx, name)

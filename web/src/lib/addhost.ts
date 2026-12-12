@@ -20,6 +20,11 @@ export function installAgent(url: string, invite: string, version: string): stri
 	return `curl -fsSL https://github.com/obleey/omegacd/releases/download/v${tag}/install.sh | OMEGACD_MODE=agent OMEGACD_AGENT_CONTROL_PLANE=${url} OMEGACD_AGENT_INVITE=${invite} sh`;
 }
 
+/** What installAgent's command asks on the Host (Q366): the UI can't tell the Host's OS, so it says which to pick. */
+export const installAsks =
+	'It asks how to install the Agent: systemd (the default where apt is, on Debian and Ubuntu: the .deb\'s service, ' +
+	'started at boot) or container (anywhere else); and for sudo where it needs root.';
+
 /** The Agent in a container with deploy/agent.yaml (M6-02, Q238): the file of this version, and a .env with the
  * address, the invite and the engine socket's group, which only the Host knows. Never root (Q236); a rootless engine
  * takes the lines the file's comment gives (Q240). */

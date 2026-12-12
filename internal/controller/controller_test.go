@@ -715,8 +715,46 @@ func TestDeleteCascade(t *testing.T) {
 	if !slices.Equal(r.ag.removed, []string{"web false false"}) {
 		t.Fatalf("cascade: the Agent was asked %v", r.ag.removed)
 	}
+	// Q382: "Deleting…" first, as the delete starts, then gone
+	if e := <-events; e.Type != "app" || e.Data.(domain.AppView).Deleting != "containers" {
+		t.Fatalf("first event %s %+v", e.Type, e.Data)
+	}
 	if e := <-events; e.Type != "app-deleted" {
 		t.Fatalf("event %s", e.Type)
+	}
+}
+
+// Q382: while an online Agent removes the containers, the Application shows Deleting, in an event before Remove
+// returns and in its view; a removal that fails clears it, the error returned as before.
+func TestDeletingShownWhileTheAgentRemoves(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	r.c.CreateApp(ctx, app("web"))
+	events, cancel := r.c.Subscribe()
+	defer cancel()
+	release := make(chan error)
+	r.ag.mu.Lock()
+	r.ag.removeHook = func() error { return <-release }
+	r.ag.mu.Unlock()
+	done := make(chan error, 1)
+	go func() { done <- r.c.DeleteApp(ctx, "web", true, true) }()
+	if e := <-events; e.Type != "app" || e.Data.(domain.AppView).Deleting != "volumes" {
+		t.Fatalf("while removing: %s %+v", e.Type, e.Data)
+	}
+	if v, _ := r.c.Refresh(ctx, "web"); v.Deleting != "volumes" { // a reconcile meanwhile keeps showing it
+		t.Fatalf("view while removing: %+v", v.Application)
+	}
+	release <- errors.New("engine down")
+	if err := <-done; err == nil || !strings.Contains(err.Error(), "engine down") {
+		t.Fatalf("delete: %v", err)
+	}
+	for e := range events {
+		if e.Type == "app" && e.Data.(domain.AppView).Deleting == "" {
+			break // cleared
+		}
+	}
+	if v, _ := r.c.Refresh(ctx, "web"); v.Deleting != "" {
+		t.Fatalf("after the failure: %+v", v.Application)
 	}
 }
 
@@ -1106,6 +1144,8 @@ type fakeAgents struct {
 	diff    []domain.ServiceDiff
 	diffErr error
 	asked   []string // the Revisions Diff was asked about
+	// removeHook, when set, is what Remove does instead
+	removeHook func() error
 }
 
 func (f *fakeAgents) Diff(_ context.Context, host string, ds *agentv1.DesiredState) ([]domain.ServiceDiff, error) {
@@ -1128,6 +1168,12 @@ func (f *fakeAgents) Logs(_ context.Context, host, app, container string, follow
 }
 
 func (f *fakeAgents) Remove(_ context.Context, host, app string, volumes, keep bool) error {
+	f.mu.Lock()
+	hook := f.removeHook
+	f.mu.Unlock()
+	if hook != nil { // an Agent that takes its time, then answers
+		return hook()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.only != "" && f.only != host {
@@ -1218,8 +1264,15 @@ func TestCancelWaitingSync(t *testing.T) {
 	if err := r.c.CancelSync(ctx, "web", id); err != nil {
 		t.Fatal(err)
 	}
-	if e := <-events; e.Type != "op" || e.Data.(domain.SyncOperation).Phase != domain.OpSuperseded {
-		t.Fatalf("event %+v", e)
+	// the cancel's event; an Application's view from a reconcile still finishing may come first (seen on a fast server)
+	for e := range events {
+		if e.Type == "app" {
+			continue
+		}
+		if e.Type != "op" || e.Data.(domain.SyncOperation).Phase != domain.OpSuperseded {
+			t.Fatalf("event %+v", e)
+		}
+		break
 	}
 	if op, _ := r.st.GetOp(ctx, id); op.Phase != domain.OpSuperseded || op.Message != "cancelled by admin" || op.FinishedAt.IsZero() {
 		t.Fatalf("cancelled: %+v", op)

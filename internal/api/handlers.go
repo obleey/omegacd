@@ -247,8 +247,14 @@ func (s *server) logs(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) webhook(w http.ResponseWriter, r *http.Request) {
 	provider := r.PathValue("provider")
+	// refused ones are logged with who sent them, never the secret or the signature (Q373)
+	refused := func(err error) {
+		s.Log.WarnContext(r.Context(), "webhook refused", "provider", provider, "client", s.clientIP(r), "err", err)
+	}
 	if provider != "github" && provider != "gitlab" && provider != "gitea" && provider != "generic" {
-		writeError(w, fmt.Errorf("webhook provider %q: %w", provider, domain.ErrNotFound))
+		err := fmt.Errorf("webhook provider %q: %w", provider, domain.ErrNotFound)
+		refused(err)
+		writeError(w, err)
 		return
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 5<<20))
@@ -261,6 +267,9 @@ func (s *server) webhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	urls, err := s.WebhookParse(provider, r.Header, body, s.WebhookSecret)
+	if err != nil {
+		refused(err)
+	}
 	if errors.Is(err, domain.ErrInvalid) {
 		writeError(w, err)
 		return
@@ -269,7 +278,22 @@ func (s *server) webhook(w http.ResponseWriter, r *http.Request) {
 		writeStatus(w, http.StatusUnauthorized, err.Error())
 		return
 	}
+	apps, err := s.Controller.ListApps(r.Context())
+	if err != nil { // the refresh still runs; only the log line can't name them
+		s.Log.WarnContext(r.Context(), "webhook: list applications", "err", err)
+	}
 	for _, u := range urls {
+		var using []string
+		for _, a := range apps {
+			if source.NormalizeURL(a.RepoURL) == source.NormalizeURL(u) {
+				using = append(using, a.Name)
+			}
+		}
+		if len(using) > 0 {
+			s.Log.InfoContext(r.Context(), "webhook accepted", "provider", provider, "repo", source.Redact(u), "apps", using)
+		} else {
+			s.Log.InfoContext(r.Context(), "webhook accepted: no Application uses it", "provider", provider, "repo", source.Redact(u))
+		}
 		go s.Controller.RepoChanged(context.Background(), u)
 	}
 	w.WriteHeader(http.StatusAccepted)

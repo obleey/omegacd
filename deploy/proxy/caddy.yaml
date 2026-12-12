@@ -3,6 +3,7 @@
 #   docker compose -f compose.yaml -f proxy/caddy.yaml up -d
 # OmegaCD trusts X-Forwarded-For from Caddy's address alone, fixed on a network of the two (Q278); if 172.30.255.0/29
 # clashes with a network you have, set another in .env: OMEGACD_PROXY_NET=172.30.254 (the first three numbers).
+# Behind Cloudflare's proxied DNS: OMEGACD_CADDYFILE=Caddyfile.cloudflare in .env (README → Behind Cloudflare).
 services:
   omegacd:
     ports: !override # this machine only: an Agent beside it (Q238); everyone else through Caddy
@@ -19,7 +20,7 @@ services:
     environment:
       OMEGACD_DOMAIN: ${OMEGACD_DOMAIN:?set OMEGACD_DOMAIN in .env}
     volumes:
-      - ./proxy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./proxy/${OMEGACD_CADDYFILE:-Caddyfile}:/etc/caddy/Caddyfile:ro # behind Cloudflare: Caddyfile.cloudflare
       - caddy-data:/data # its certificates
     networks:
       omegacd-proxy: { ipv4_address: "${OMEGACD_PROXY_NET:-172.30.255}.2" } # the one OmegaCD trusts

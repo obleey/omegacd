@@ -398,6 +398,60 @@ func TestRestoreFailures(t *testing.T) {
 	}
 }
 
+// Q376: an App of Apps' folder goes with its last child, never before.
+func TestRemoveLastChildRemovesParentFolder(t *testing.T) {
+	ag, src, logs := testRig(t, scriptedEngine{})
+	ctx := t.Context()
+	for _, n := range []string{"web", "db"} {
+		if err := ag.Deploy(ctx, App{Name: n, Parent: "platform"}, src.revision(n, "r1", oneCompose), src.fetch, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	parent := filepath.Join(ag.work.Root, "platform")
+	if err := ag.Remove(ctx, "web", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(parent, "db")); err != nil || !strings.Contains(logs.String(), "the App of Apps' folder kept") {
+		t.Fatalf("another child's folder: %v", err)
+	}
+	if err := ag.Remove(ctx, "db", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(parent); !errors.Is(err, os.ErrNotExist) || !strings.Contains(logs.String(), "removed the App of Apps' folder, empty now") {
+		t.Fatalf("the App of Apps' folder after its last child: %v", err)
+	}
+}
+
+// countingEngine counts the Syncs it is asked for.
+type countingEngine struct {
+	scriptedEngine
+	syncs *int
+}
+
+func (e countingEngine) Sync(context.Context, domain.Application, string, domain.SyncOptions) error {
+	*e.syncs++
+	return nil
+}
+
+// Q369: after a reboot, Podman leaves the containers that ran only created; Restore brings them up, whatever Health
+// the engine gives them, and says so. Running ones it leaves alone.
+func TestRestoreStartsCreatedContainers(t *testing.T) {
+	live := domain.LiveState{Health: domain.Healthy, Containers: []domain.Container{{ID: "c1", State: "running"}}}
+	syncs := 0
+	ag, src, logs := testRig(t, countingEngine{scriptedEngine{status: func() (domain.LiveState, error) { return live, nil }}, &syncs})
+	ctx := t.Context()
+	if err := ag.Deploy(ctx, App{Name: "web"}, src.revision("web", "r1", oneCompose), src.fetch, nil); err != nil || syncs != 1 {
+		t.Fatalf("deploy: %d Syncs, %v", syncs, err)
+	}
+	if err := ag.Restore(ctx); err != nil || syncs != 1 || !strings.Contains(logs.String(), "restore: nothing to do") {
+		t.Fatalf("running: %d Syncs, %v", syncs, err)
+	}
+	live = domain.LiveState{Health: domain.Progressing, Containers: []domain.Container{{ID: "c1", State: "created"}}} // as before Q369
+	if err := ag.Restore(ctx); err != nil || syncs != 2 || !strings.Contains(logs.String(), "msg=restoring filesMissing=false") {
+		t.Fatalf("only created: %d Syncs, %v\n%s", syncs, err, logs)
+	}
+}
+
 // reclaim leaves alone a folder that isn't there and refuses one outside the work dir, before asking the engine.
 func TestReclaimRefuses(t *testing.T) {
 	root := t.TempDir()
@@ -441,7 +495,7 @@ func TestWorkDirFailures(t *testing.T) {
 		t.Error("listed the App of Apps' children from rows it can't read")
 	}
 	corrupt(t, w.db, `UPDATE apps SET name = 'api'`)
-	if err := w.Write(ctx, App{Name: "api"}, src.revision("api", "r1", oneCompose)); err == nil {
+	if err := w.Write(ctx, App{Name: "api"}, src.revision("api", "r1", oneCompose), nil); err == nil {
 		t.Error("wrote over a folder whose owner it can't read")
 	}
 }
@@ -473,5 +527,48 @@ func TestStatusReportWithoutDetails(t *testing.T) {
 	rep, err := ag.statusReport(ctx, "web")
 	if err != nil || string(rep.Details) != "{}" || !strings.Contains(logs.String(), `msg="status report: no details"`) {
 		t.Fatalf("%v, %v\n%s", rep, err, logs.String())
+	}
+}
+
+// projectEngine says a Compose project of the Application's name runs, as st.
+type projectEngine struct {
+	scriptedEngine
+	st domain.ProjectState
+}
+
+func (e *projectEngine) Project(context.Context, string) (domain.ProjectState, error) {
+	return e.st, nil
+}
+
+// Q380: an Agent reinstalled with its keys has an empty database while its folders are still in the work dir (RAM,
+// until a reboot): a folder this Control Plane's containers of the Application run from is its own, its App of Apps'
+// folder too; one another OmegaCD's containers run from, or containers without an owner, are not.
+func TestReinstalledAgentClaimsItsRunningFolders(t *testing.T) {
+	for _, tc := range []struct {
+		name, owner string
+		claimed     bool
+	}{{"this Control Plane's", "cp-1", true}, {"another OmegaCD's", "cp-2", false}, {"no owner", "", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			eng := &projectEngine{}
+			ag, src, _ := testRig(t, eng)
+			ctx := t.Context()
+			ag.db.BindControlPlane(ctx, "cp-1")
+			a := App{Name: "hello", Parent: "platform", Adopt: !tc.claimed} // adopt: past the owner check, to the folder's
+			dir := ag.work.Dir(a)
+			os.MkdirAll(dir, 0o750)
+			os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("services: {}\n"), 0o600) // left by the Agent before
+			eng.st = domain.ProjectState{Exists: true, Managed: true}
+			if tc.owner != "" {
+				eng.st.Owners, eng.st.Dirs = []string{tc.owner}, map[string][]string{tc.owner: {dir}}
+			}
+			err := ag.Deploy(ctx, a, src.revision("hello", "r1", oneCompose), src.fetch, nil)
+			if tc.claimed != (err == nil) {
+				t.Fatalf("claimed %v: %v", tc.claimed, err)
+			}
+			if !tc.claimed && !strings.Contains(err.Error(), "refusing to sync into "+filepath.Dir(dir)) &&
+				!strings.Contains(err.Error(), "refusing to sync into "+dir) {
+				t.Fatalf("refused, but not for its folder: %v", err)
+			}
+		})
 	}
 }

@@ -502,6 +502,22 @@ func TestKeyRotationAndLock(t *testing.T) {
 		t.Fatalf("still locked: %+v", h.Locked)
 	}
 	wantErr(t, s.LockHost(ctx, "nope", conns), domain.ErrNotFound)
+
+	// Q378: a Host deleted, its keys (the current one and one a rotation left) are known as revoked by it
+	must(t, s.RotateSigningKey(ctx, "web", []byte("key-2"), []byte("key-4")))
+	must(t, s.DeleteHost(ctx, "web"))
+	for _, k := range []string{"key-2", "key-4"} {
+		_, err = s.HostBySigningKey(ctx, []byte(k))
+		var rev domain.RevokedError
+		if !errors.As(err, &rev) || rev.Host != "web" || !errors.Is(err, domain.ErrNotFound) ||
+			err.Error() != "this Agent's Host web was deleted and its key revoked: add the Host again for a new invite" {
+			t.Fatalf("%s after its Host's delete: %v", k, err)
+		}
+	}
+	_, err = s.HostBySigningKey(ctx, []byte("key-1"))
+	if errors.As(err, new(domain.RevokedError)) {
+		t.Fatalf("a key replaced by a rotation before the delete: %v", err)
+	}
 }
 
 // M3-06: an outbox entry applies once, only to Applications on the Agent's own Host.
@@ -538,7 +554,8 @@ func TestApplyAgentReport(t *testing.T) {
 	must(t, err)
 	ops, _ := s.ListOps(ctx, "web")
 	a, _ := s.GetApp(ctx, "web")
-	if len(ops) != 3 || ops[0].Trigger != domain.TriggerHostRollback || ops[0].TreeHash != "t0" || !ops[0].StartedAt.Equal(at) || !a.RolledBack || a.AutoSync {
+	if len(ops) != 3 || ops[0].Trigger != domain.TriggerHostRollback || ops[0].TreeHash != "t0" ||
+		ops[0].Message != "rolled back on edge with omegacd agent rollback" || !ops[0].StartedAt.Equal(at) || !a.RolledBack || a.AutoSync {
 		t.Fatalf("a rollback on the Host: ops %+v, app rolled back %v auto-sync %v", ops, a.RolledBack, a.AutoSync)
 	}
 	if op, _ := s.GetOp(ctx, waiting); op.Phase != domain.OpSuperseded {
