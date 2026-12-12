@@ -46,12 +46,13 @@ gets its exact commands as the ticket that builds it lands (named in brackets un
 and result; everything found is fixed and recorded here before the release.
 
 **Needed:** a machine for the Control Plane with a domain and TLS through a reverse proxy; two Hosts, one public VPS and
-one behind NAT (one of them rootless Podman); a Git repository (Forgejo) with two or three real Compose apps; `age`
+one behind NAT (one of them rootless Podman); a private Git repository over SSH (GitHub, Q364) with two or three real Compose apps; `age`
 and `sops` on a laptop.
 
 | # | Scenario | Steps | Expected | Result |
 |---|---|---|---|---|
-| 1 | Install | `install.sh` full mode, or the `.deb` (M6-01, M6-09), on the Control Plane machine; behind the reverse proxy (`deploy/proxy`, M6-06), once through Cloudflare (Q284): proxied DNS in front of it | up over https; first login asks for a new password; an Agent installed on that machine (`install.sh` agent mode) is enrolled like any Host and OmegaCD then manages its own Control Plane through it (Q104) | |
+| 1 | Install | `install.sh` full mode (M6-01) on the Control Plane machine; behind the reverse proxy (`deploy/proxy`, M6-06), once through Cloudflare (Q284): proxied DNS in front of it | up over https; first login asks for a new password; an Agent installed on that machine (`install.sh` agent mode) is enrolled like any Host and OmegaCD then manages its own Control Plane through it (Q104) | |
+| 1b | Install from the `.deb` | on a gate server (`make up` in omegacd-testinfra, Q365): README Option 2 (M6-09), the `.deb` and `systemctl enable --now omegacd`, the first password from `/var/lib/omegacd/initial-admin-password`; an Agent on it through `install.sh` agent mode | up under systemd as the `omegacd` user, data in `/var/lib/omegacd`, the Master Key in `/etc/omegacd/keys`; the first login asks for a new password; the Agent enrolls and is approved | |
 | 2 | Add Host | UI → Add Host (M5-01) → copy the one command → run it on the VPS → compare the fingerprint the Agent prints with the UI's → Approve; again for the Host behind NAT and a rootless Podman Host | each Host card online with engine, version, rootless, OS/arch (M5-02); nothing opened inbound on the Hosts | |
 | 3 | Secrets | copy the Host Key and its `.sops.yaml` rule from the Host card (M5-02); `sops edit` a `.env`; push | deploys with the values; they show nowhere in the UI (`KEY=••••`), the Control Plane's logs or disk | |
 | 4 | Apps | create apps from Git in the UI and from `app.yaml`; an App of Apps; a webhook from your Git host, and from a CI step through `/api/webhooks/generic` (M4-03) | a push deploys within seconds either way; Diff, logs, Health and resources show (M4-02); Prune removes what Git dropped | |

@@ -1184,3 +1184,56 @@ and a delete with volumes would remove the other's data.
 - **Q349** Done when `chaos.sh` passes on macOS and the four Linux servers (the kills and the damaged cache, every app
   running with its data, nothing recreated that didn't change); the ticket names `systemd.sh` and `recovery.sh` for the
   reboot, the restore and the rebuild.
+
+## Real-world run (M7-04, 2026-11-27 – 2026-12-12)
+
+- **Q350** M7-05's README rewrite first; M7-04's row 1 (a fresh install from the README) is also M7-05's done-when.
+  (Superseded in practice: `v0.2.0-rc.1` was cut from `main` first, 2026-12-12.)
+- **Q351** The run installs from a published `v0.2.0-rc.1`; fixes ship as new release candidates; row 11 upgrades from
+  one rc to the next.
+- **Q352** (superseded by Q357–Q363) The maintainer's own VPS runs the Control Plane with an Agent on it (Q104), a
+  Linux machine at home behind NAT rootless Podman; the paid test servers are not used.
+- **Q353** (superseded by Q364) Forgejo for the private Git repository over SSH and the private registry.
+- **Q354** The stacks really running on the VPS; the v0.1 reference stack if that's thin.
+- **Q355** Who does what: the exact commands per row in TESTING.md first (one PR); the maintainer runs the rows; each
+  finding is a fix PR "M7-04 row N"; a last PR records the results and closes the ticket. The helion VPS (managed today
+  by v0.1) is converted to v0.2 as rows 1, 2, 3 and 10, after a restic backup: v0.1 stops managing it first, a v0.2
+  Agent there with its Host Key added to `.sops.yaml`, the App of Apps created again, its stacks taken over by name.
+- **Q356** The Control Plane on a Cloudflare subdomain, proxied for row 1's Cloudflare run. (Then, 2026-12-12: it stays
+  proxied, SSL mode Full (strict), the machine's own name DNS-only; Caddy trusts `CF-Connecting-IP` from Cloudflare's
+  ranges alone, Q284.)
+- **Q357** The real-world machines are their own stack in omegacd-testinfra (`realworld/`, own state, key and label);
+  the gate machines' `make down` never touches them.
+- **Q358** Bare but for the one engine the README asks for before `install.sh`; OmegaCD installed by hand (rows 1, 2).
+- **Q359** `omegacd-rw-cp`: Debian 13 amd64 (cx23), Docker Engine and Compose, the Control Plane and its own Agent.
+  `omegacd-rw-host`: Ubuntu 24.04 arm64 (cax11), rootless Podman. One engine per machine.
+- **Q360** The Host's firewall lets in only the maintainer's SSH: its Agent connects out, as behind NAT. A real home
+  machine later, perhaps a VM on TrueNAS.
+- **Q361** `omegacd-rw.obleey.com`, DNS-only, proxied for row 1's Cloudflare run.
+- **Q362** helion is converted from v0.1 once this proof of concept holds.
+- **Q363** The machines replace Q352's own VPS for the Control Plane; created on 2026-12-12 in nbg1.
+- **Q364** Git and the registry come from GitHub for M7-04, replacing Q353's Forgejo: the private repository
+  `obleey/omegacd-realworld` over SSH with a read-only deploy key, and ghcr.io as the private registry, the path helion
+  takes today. The maintainer's Forgejo (home-only, SSH off) comes with M7-07.
+- **Q365** Scenario 1b: the Control Plane from the `.deb` (README Option 2: systemd, `/var/lib/omegacd`,
+  `/etc/omegacd/keys`) on a gate server (`make up`), not on the long-lived machines, which keep the Compose install
+  (Option 1, row 1). Its Agent through the `.deb` is already row 1's step 5.
+- **Q366** Add Host doesn't guess the Host's OS: its note says `install.sh` asks how to install the Agent, systemd (the
+  default where apt is, Debian and Ubuntu: the `.deb`'s service) or container (anywhere else), and for `sudo` where it
+  needs root. The command stays without `OMEGACD_AGENT_INSTALL`.
+- **Q367** A Host's copied `.sops.yaml` rule matches its Applications' files: one `path_regex` for their folders
+  (`^(apps/a|apps/b)/.*\.sops\.`), as `omegacd secrets init` writes one per Application; with none, or one at the
+  repository's root, every `.sops.` file (`\.sops\.`), with a comment to narrow it once several Hosts share the
+  repository. No longer a placeholder that matches nothing.
+- **Q368** Git over SSH in the Compose install: the Source Server says a missing or unreadable `known_hosts` in
+  OmegaCD's words, with its path and `OMEGACD_SSH_KNOWN_HOSTS` (go-git's own error names `SSH_KNOWN_HOSTS`, which
+  OmegaCD doesn't read); `deploy/compose.yaml` mounts `./known_hosts` read-only into the Source Server; `install.sh`
+  full writes it if missing, never over one there, with GitHub's, GitLab's and Codeberg's published keys embedded and
+  dated; README → Git access says where it is per install and how to add a host (ssh-keyscan, fingerprint checked).
+  This replaces Q233's "no `known_hosts` file" for the Compose install.
+- **Q369** (row 6) After a reboot rootless Podman leaves the containers that ran (no restart policy) in state `created`,
+  and nothing starts them; the Agent took them for Progressing and its Restore did nothing. A container only created is
+  Progressing only while a Sync of its Application runs on the Agent (the engine knows), else Degraded; Restore and
+  Self-Heal treat a created container as not running, whatever its Health, so Compose brings it up, logged at Info
+  ("restoring"). An App of Apps Sync still syncs only OutOfSync children (by design): a Synced child that is down
+  shows Degraded, and Self-Heal or the next restore starts it.
