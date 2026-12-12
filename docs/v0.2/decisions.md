@@ -1297,3 +1297,16 @@ and a delete with volumes would remove the other's data.
   per machine (Q383)". The same Host's Agent (reinstalled with its keys, a rotated key) is fine; a Host deleted frees
   its machine. An Agent without a machine (macOS, an older Agent) isn't checked, said at Info once per Host; the hash
   is logged at Debug only.
+- **Q384** (row 10, the maintainer's decision A; replaces Q119's "a hand-started project is adopted as it is" for the
+  Agent) A takeover (`adopt: true`) recreates once every container of the project that doesn't carry this Control
+  Plane's owner label, a hand-started stack's too: Docker can't add a label to a running container, and one left
+  unlabelled would be left behind by an owner-aware delete or Prune (M7-09). Named volumes and data paths stay; the
+  next Sync recreates nothing for it. `omegacd import` says so for every stack.
+- **Q385** (row 10) `omegacd import` without `--repo-url` gives the new definitions the repoURL the definitions file's
+  entries already use when they all agree (the URL OmegaCD has a credential for), else the origin remote; where the
+  origin differs from the file's, or the file has several, it says which it took.
+- **Q386** (row 10) The import's warnings print a mount's source whole: `${OMEGACD_DATA:-omegacd-data}` is read up to
+  the colon after its closing brace, not cut at its `:-`.
+- **Q387** (row 10) The CLI says which server it talks to: `omegacd version` prints the server and its version; a
+  table's output ends with "server URL (vX.Y.Z)" on stderr (JSON stays as it is); a v0.1 server answering a v0.2 call
+  with 404 is named for what it is: "URL runs OmegaCD v0.1.x: this CLI is v0.2…".
