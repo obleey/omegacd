@@ -1,4 +1,4 @@
-// Add Host's commands (Q151, Q159, Q160): what enrolls a Host's Agent with its invite: install.sh (M6-01), deploy/agent.yaml
+// Add Host's commands (Q151, Q159, Q160): what enrolls a Host's Agent with its invite: install.sh (M6-01), deploy/compose.agent.yaml
 // (M6-02) and the command line.
 
 /** The image tag of this Control Plane's version: v0.2.0 → 0.2.0; a development build (no release tag) → latest. */
@@ -25,20 +25,23 @@ export const installAsks =
 	'It asks how to install the Agent: systemd (the default where apt is, on Debian and Ubuntu: the .deb\'s service, ' +
 	'started at boot) or container (anywhere else); and for sudo where it needs root.';
 
-/** The Agent in a container with deploy/agent.yaml (M6-02, Q238): the file of this version, and a .env with the
- * address, the invite and the engine socket's group, which only the Host knows. Never root (Q236); a rootless engine
+/** The Agent in a container with deploy/compose.agent.yaml (M6-02, Q238, Q397): the file of this version; omegacd.yaml
+ * with the address and the invite, 0640 for the container joining its group (Q389, Q391); and a .env with Compose's
+ * variables, the engine socket's group among them, which only the Host knows. Never root (Q236); a rootless engine
  * takes the lines the file's comment gives (Q240). */
 export function composeAgent(url: string, invite: string, version: string): string {
 	const tag = imageTag(version);
 	const ref = tag === 'latest' ? 'main' : `v${tag}`;
 	return [
 		'mkdir -p omegacd-agent && cd omegacd-agent',
-		`curl -fsSLO https://raw.githubusercontent.com/obleey/omegacd/${ref}/deploy/agent.yaml`,
+		`curl -fsSLO https://raw.githubusercontent.com/obleey/omegacd/${ref}/deploy/compose.agent.yaml`,
+		"(umask 077; printf 'agent:\\n  controlPlane: %s\\n  invite: %s\\n' \\",
+		`  ${url} ${invite} > omegacd.yaml) && chmod 0640 omegacd.yaml`,
 		'cat > .env <<EOF',
+		'COMPOSE_FILE=compose.agent.yaml',
 		`OMEGACD_IMAGE=ghcr.io/obleey/omegacd:${tag}`,
-		`OMEGACD_AGENT_CONTROL_PLANE=${url}`,
-		`OMEGACD_AGENT_INVITE=${invite}`,
 		'OMEGACD_DOCKER_GID=$(stat -c %g /var/run/docker.sock)',
+		'OMEGACD_CONFIG_GID=$(id -g)',
 		'EOF',
 		'docker compose up -d'
 	].join('\n');

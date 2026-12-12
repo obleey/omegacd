@@ -17,16 +17,19 @@ test('the commands carry the address and the invite', () => {
 	);
 	const c = composeAgent('https://cd.example.com', 'omegacd-invite-x', 'v0.2.0');
 	for (const want of [
-		'curl -fsSLO https://raw.githubusercontent.com/obleey/omegacd/v0.2.0/deploy/agent.yaml',
+		'curl -fsSLO https://raw.githubusercontent.com/obleey/omegacd/v0.2.0/deploy/compose.agent.yaml',
 		'OMEGACD_IMAGE=ghcr.io/obleey/omegacd:0.2.0',
-		'OMEGACD_AGENT_CONTROL_PLANE=https://cd.example.com',
-		'OMEGACD_AGENT_INVITE=omegacd-invite-x',
+		"printf 'agent:\\n  controlPlane: %s\\n  invite: %s\\n'",
+		'  https://cd.example.com omegacd-invite-x > omegacd.yaml) && chmod 0640 omegacd.yaml',
+		'COMPOSE_FILE=compose.agent.yaml',
 		'OMEGACD_DOCKER_GID=$(stat -c %g /var/run/docker.sock)',
+		'OMEGACD_CONFIG_GID=$(id -g)',
 		'docker compose up -d'
 	])
 		assert.ok(c.includes(want), want);
 	assert.ok(!c.includes('ALLOW_ROOT'), 'never root (Q236)');
-	assert.ok(composeAgent('http://127.0.0.1:8080', 'i', '(devel)').includes('/obleey/omegacd/main/deploy/agent.yaml'), 'a development build: main');
+	assert.ok(!c.includes('OMEGACD_AGENT_INVITE'), 'the settings in omegacd.yaml, not .env (Q395)');
+	assert.ok(composeAgent('http://127.0.0.1:8080', 'i', '(devel)').includes('/obleey/omegacd/main/deploy/compose.agent.yaml'), 'a development build: main');
 });
 
 test('install.sh is the release\'s, in agent mode; a development build has none', () => {

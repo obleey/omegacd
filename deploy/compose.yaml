@@ -1,10 +1,12 @@
 # OmegaCD's Control Plane with its Source Server standalone beside it (Q231), never as root (Q236). It deploys nothing
-# itself: every Host, this machine included, runs an Agent (deploy/agent.yaml; README → Hosts).
+# itself: every Host, this machine included, runs an Agent (deploy/compose.agent.yaml; README → Hosts).
 #   docker compose up -d && docker compose exec omegacd cat /data/initial-admin-password   (the first login changes it)
 # Back up the Master Key (age.key in the omegacd-keys volume) and the Source Server's source.key (source-data) apart
 # from omegacd backup's files: losing them means entering the registry and Git credentials again (Q115).
-# Every setting below has a default; override with environment variables or a .env file next to this one, then
-# docker compose up -d.
+# OmegaCD's settings are in omegacd.yaml next to this file (README → Configuration, Q389, Q395), mounted read-only;
+# owner-only, or 0640 with your group, which the containers join: OMEGACD_CONFIG_GID in .env (install.sh writes both;
+# omegacd config example prints a whole one). .env holds Compose's own variables (OMEGACD_IMAGE, OMEGACD_PORT, …).
+# After a change: docker compose up -d --force-recreate.
 name: omegacd
 
 x-image: &image ${OMEGACD_IMAGE:-ghcr.io/obleey/omegacd:latest} # or pin a release, e.g. ghcr.io/obleey/omegacd:0.2.0
@@ -21,15 +23,16 @@ services:
   source-server:
     image: *image
     command: ["source-server"]
+    group_add: ["${OMEGACD_CONFIG_GID:-10001}"] # reads omegacd.yaml through its group
     environment:
-      OMEGACD_LOG_LEVEL: ${OMEGACD_LOG_LEVEL:-}
-      OMEGACD_LOG_FORMAT: ${OMEGACD_LOG_FORMAT:-}
+      OMEGACD_CONFIG: /config/omegacd.yaml # its sourceServer: section
     volumes:
       - source-data:/data # Git credentials, sealed with source.key there, and the clones
       - source-tls:/etc/omegacd/source-tls:ro
       # the Git hosts' SSH keys, for Git over SSH (Q368): install.sh writes it with GitHub's, GitLab's and Codeberg's;
       # add others with ssh-keyscan (README → Git access)
       - ./known_hosts:/etc/omegacd/known_hosts:ro
+      - ./omegacd.yaml:/config/omegacd.yaml:ro
     depends_on:
       source-certs:
         condition: service_completed_successfully
@@ -39,20 +42,15 @@ services:
     image: *image
     ports:
       - "${OMEGACD_PORT:-8080}:8080"
+    group_add: ["${OMEGACD_CONFIG_GID:-10001}"]
     environment:
-      OMEGACD_SOURCE_SERVER: https://source-server:9090
-      # the Control Plane's settings from .env (README → Configuration, Q371); empty is the default
-      OMEGACD_WEBHOOK_SECRET: ${OMEGACD_WEBHOOK_SECRET:-} # install.sh makes one
-      OMEGACD_POLL_INTERVAL: ${OMEGACD_POLL_INTERVAL:-}
-      OMEGACD_TRUSTED_PROXIES: ${OMEGACD_TRUSTED_PROXIES:-} # deploy/proxy's overrides set their own
-      OMEGACD_HISTORY_KEEP: ${OMEGACD_HISTORY_KEEP:-}
-      OMEGACD_HISTORY_MAX_AGE: ${OMEGACD_HISTORY_MAX_AGE:-}
-      OMEGACD_LOG_LEVEL: ${OMEGACD_LOG_LEVEL:-}
-      OMEGACD_LOG_FORMAT: ${OMEGACD_LOG_FORMAT:-}
+      OMEGACD_CONFIG: /config/omegacd.yaml # its controlPlane: section
+      OMEGACD_SOURCE_SERVER: https://source-server:9090 # this file's Source Server, whatever omegacd.yaml says
     volumes:
       - ${OMEGACD_DATA:-omegacd-data}:/data # a named volume, or a folder owned by uid 10001
       - omegacd-keys:/etc/omegacd # the Master Key, made at the first start
       - source-tls:/etc/omegacd/source-tls:ro
+      - ./omegacd.yaml:/config/omegacd.yaml:ro # beside the keys volume, not in it
     depends_on:
       source-certs:
         condition: service_completed_successfully

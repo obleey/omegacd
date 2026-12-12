@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# End-to-end: deploy/compose.yaml and deploy/agent.yaml as install.sh sets them up (M6-02, M6-01, Q269), with the image
+# End-to-end: deploy/compose.yaml and deploy/compose.agent.yaml as install.sh sets them up (M6-02, M6-01, Q269), with the image
 # the Dockerfile makes around this checkout's binary: the Control Plane and its standalone Source Server, never root, their mTLS pair
 # made once (Q231, Q236); the Agent in a container on host networking, as the omegacd user in the socket's group,
 # reaching the Control Plane over loopback (Q238), finding its container without its hostname (Q235), taking back a
@@ -19,7 +19,7 @@ fail=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fail=1; fi; }
 gitc() { git -C "$REPO" -c user.name=e2e -c user.email=e2e@local "$@"; }
 cp_() { docker compose -p $CP -f "$CPD/compose.yaml" -f "$T/cp-cover.yaml" "$@"; }
-ag() { docker compose -p $AG -f "$T/agent/agent.yaml" -f "$T/agent-cover.yaml" "$@"; }
+ag() { docker compose -p $AG -f "$T/agent/compose.agent.yaml" -f "$T/agent-cover.yaml" "$@"; }
 # setup PROJECT DIR FILE OVERRIDES SETTING=VALUE…: install.sh, this checkout's, its compose project and overrides given
 setup() {
   local p=$1 d=$2 f=$3 o=$4; shift 4
@@ -38,7 +38,7 @@ cleanup() {
     [ -S "${sock#unix://}" ] || continue
     n=p; [ "$sock" = "$DOCKERR" ] && n=d
     DOCKER_HOST=$sock docker rm -f $(DOCKER_HOST=$sock docker ps -aq --filter label=com.docker.compose.project=web$n) >/dev/null 2>&1
-    DOCKER_HOST=$sock docker compose -p e2e-agent$n -f "$T/agent$n/agent.yaml" down -v >/dev/null 2>&1
+    DOCKER_HOST=$sock docker compose -p e2e-agent$n -f "$T/agent$n/compose.agent.yaml" down -v >/dev/null 2>&1
     DOCKER_HOST=$sock docker rmi $IMAGE >/dev/null 2>&1
     rm -rf "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/omegacd-e2e$n"
   done
@@ -97,10 +97,20 @@ check "install.sh full writes known_hosts with the common Git hosts' keys (Q368)
 check "and compose.yaml mounts it read-only into the Source Server, where it reads it (Q368)" \
   '[ "$(docker inspect -f "{{range .Mounts}}{{if eq .Destination \"/etc/omegacd/known_hosts\"}}{{.RW}}{{end}}{{end}}" $CP-source-server-1)" = false ] &&
    docker exec $CP-source-server-1 grep -q "^github.com " /etc/omegacd/known_hosts'
-WHS=$(sed -n 's/^OMEGACD_WEBHOOK_SECRET=//p' "$CPD/.env")
-check "install.sh full makes a webhook secret in .env (owner-only), never printed, and the Control Plane has it (Q371)" \
-  '[ ${#WHS} = 64 ] && [ "$(ls -l "$CPD/.env" | cut -c1-10)" = "-rw-------" ] && ! grep -qF "$WHS" "$T/install.out" &&
-   [ "$(docker exec $CP-omegacd-1 printenv OMEGACD_WEBHOOK_SECRET)" = "$WHS" ] && grep -q "webhook secret too" "$T/install.out"'
+WHS=$(sed -n 's/^  webhookSecret: \([0-9a-f]*\) .*/\1/p' "$CPD/omegacd.yaml")
+show() { docker exec $CP-omegacd-1 omegacd config show --section controlPlane 2>&1; }
+check "install.sh full makes a webhook secret in omegacd.yaml (0640, the group the containers join), never printed (Q371, Q393)" \
+  '[ ${#WHS} = 64 ] && [ "$(ls -l "$CPD/omegacd.yaml" | cut -c1-10)" = "-rw-r-----" ] && [ "$(ls -l "$CPD/.env" | cut -c1-10)" = "-rw-------" ] &&
+   ! grep -q WEBHOOK_SECRET "$CPD/.env" && grep -qx "OMEGACD_CONFIG_GID=$(id -g)" "$CPD/.env" && ! grep -qF "$WHS" "$T/install.out" && grep -q "webhook secret too" "$T/install.out"'
+check "the file is the whole commented example otherwise, which sets nothing else (Q396)" \
+  'grep -q "^  # pollInterval: 3m # " "$CPD/omegacd.yaml" && grep -q "^agent: # " "$CPD/omegacd.yaml" && [ "$(grep -c "^  [a-zA-Z]*:" "$CPD/omegacd.yaml")" = 1 ]'
+check "install.sh writes no color where its output isn't a terminal (Q399)" '! grep -q "$(printf "\033")" "$T/install.out"'
+check "the Control Plane and the Source Server read it, mounted read-only, as their uid 10001 (Q389)" \
+  'cp_ logs omegacd 2>&1 | grep -q "msg=settings file=/config/omegacd.yaml section=controlPlane fromFile=\[webhookSecret\]" &&
+   cp_ logs source-server 2>&1 | grep -q "msg=settings file=/config/omegacd.yaml section=sourceServer" &&
+   [ "$(docker inspect -f "{{range .Mounts}}{{if eq .Destination \"/config/omegacd.yaml\"}}{{.RW}}{{end}}{{end}}" $CP-omegacd-1)" = false ]'
+check "omegacd config show names the file as the secret's source, masked; the environment as the poll interval's (Q392)" \
+  'show | grep -q "webhookSecret: *•••• *# file" && show | grep -q "pollInterval: *1h *# environment OMEGACD_POLL_INTERVAL" && ! show | grep -qF "$WHS" || { show; false; }'
 check "so it doesn't warn that none is set" '! cp_ logs omegacd 2>&1 | grep -q "OMEGACD_WEBHOOK_SECRET is unset"'
 hook() { curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $1" -d '{"repoURL":"https://example.com/none.git"}' $API/webhooks/generic; }
 check "a generic webhook with it is accepted, with another refused (Q371)" '[ "$(hook "$WHS")" = 202 ] && [ "$(hook "wrong-$WHS")" = 401 ]'
@@ -117,6 +127,22 @@ check "install.sh full prints the first admin password, the one in the data volu
 . "$(dirname "$0")/admin.sh"; admin_login "$API" ""
 check "the first login changed it, and its file is gone" '! cp_ exec -T omegacd test -e /data/initial-admin-password'
 
+# Q391: a settings file others may read is refused, saying so (M7-10 row e); an unknown key too, the nearest named (Q392)
+chmod 0644 "$CPD/omegacd.yaml"
+out=$(OMEGACD_CONFIG="$CPD/omegacd.yaml" "$BIN" config show 2>&1)
+check "omegacd refuses omegacd.yaml readable by others, naming it, its mode and the chmod (Q391)" \
+  'echo "$out" | grep -q "settings file $CPD/omegacd.yaml is mode 0644: .*chmod 600 $CPD/omegacd.yaml"'
+if [ "$(uname)" = Linux ]; then # OrbStack's file sharing shows a mode changed a moment ago late
+  out=$(cp_ run --rm --no-deps -T omegacd 2>&1)
+  check "and so does the Control Plane's container, the file as mounted (Q391)" 'echo "$out" | grep -q "settings file /config/omegacd.yaml is mode 0644: .*chmod 600 /config/omegacd.yaml"'
+fi
+chmod 0640 "$CPD/omegacd.yaml"
+cp "$CPD/omegacd.yaml" "$T/omegacd.yaml.good"
+awk '{ print } /^sourceServer:/ { print "  pollIntervall: 1m" }' "$T/omegacd.yaml.good" > "$CPD/omegacd.yaml"
+out=$(OMEGACD_CONFIG="$CPD/omegacd.yaml" "$BIN" source-server 2>&1)
+check "and an unknown key, naming the nearest (Q392)" 'echo "$out" | grep -q "sourceServer.pollIntervall: no such setting; did you mean"'
+cat "$T/omegacd.yaml.good" > "$CPD/omegacd.yaml" # in place, as the running containers mount it
+
 # the Agent in a container, through install.sh: a .env with the Control Plane, the invite and the socket's group (the
 # engine's view of it: OrbStack's differs from macOS's)
 INVITE=$("$BIN" host add box | grep -o 'omegacd-invite-[0-9a-f]*' | head -1)
@@ -124,14 +150,16 @@ GID=$(docker run --rm -v /var/run/docker.sock:/s busybox:1.38 stat -c %g /s)
 # each Host's Agent a machine of its own, as on separate machines (Q383: one Agent per machine)
 for m in box boxp boxd; do echo "e2e-machine-$m-$$" > "$T/machine-$m"; chmod 0644 "$T/machine-$m"; done
 agent() { # SETTING=VALUE…: install.sh agent, the container on rootful Docker
-  setup $AG "$T/agent" agent.yaml "$T/agent-cover.yaml" OMEGACD_MODE=agent OMEGACD_AGENT_INSTALL=container \
+  setup $AG "$T/agent" compose.agent.yaml "$T/agent-cover.yaml" OMEGACD_MODE=agent OMEGACD_AGENT_INSTALL=container \
     OMEGACD_AGENT_ENGINE=docker OMEGACD_AGENT_DIR="$T/agent" OMEGACD_DOCKER_GID="$GID" OMEGACD_AGENT_WORKDIR="$T/work" \
     OMEGACD_MACHINE_ID_FILE="$T/machine-box" "$@"
 }
 agent OMEGACD_AGENT_CONTROL_PLANE=http://127.0.0.1:18080 OMEGACD_AGENT_INVITE="$INVITE"
-check "install.sh agent writes the .env and prints the Agent's fingerprint" \
-  'grep -qx "OMEGACD_AGENT_INVITE=$INVITE" "$T/agent/.env" && grep -q "if its fingerprint is: SHA256:" "$T/install.out" || { cat "$T/install.out"; false; }'
-check "deploy/agent.yaml starts the Agent, on host networking, and it enrolls over loopback (Q238)" 'waitfor "agentlog | grep -q \"waiting for an admin to approve\""'
+check "install.sh agent writes omegacd.yaml's agent: section, Compose's variables in .env, and prints the Agent's fingerprint (Q393)" \
+  'grep -q "^  invite: $INVITE #" "$T/agent/omegacd.yaml" && grep -q "^  controlPlane: http://127.0.0.1:18080 #" "$T/agent/omegacd.yaml" &&
+   [ "$(ls -l "$T/agent/omegacd.yaml" | cut -c1-10)" = "-rw-r-----" ] && ! grep -q OMEGACD_AGENT_INVITE "$T/agent/.env" && grep -qx "OMEGACD_DOCKER_GID=$GID" "$T/agent/.env" &&
+   grep -qx COMPOSE_FILE=compose.agent.yaml "$T/agent/.env" && ! grep -q "$(printf "\033")" "$T/install.out" && grep -q "if its fingerprint is: SHA256:" "$T/install.out" || { cat "$T/install.out"; false; }'
+check "deploy/compose.agent.yaml starts the Agent, on host networking, and it enrolls over loopback (Q238)" 'waitfor "agentlog | grep -q \"waiting for an admin to approve\""'
 FP=$(agentlog | grep -o 'fingerprint=SHA256:[A-Za-z0-9+/]*' | head -1 | cut -d= -f2)
 "$BIN" host approve box "$FP" >/dev/null
 check "and is approved" 'waitfor "agentlog | grep -q \"connected to the Control Plane, approved\""'
@@ -158,8 +186,11 @@ check "it deploys an Application with a bind-mounted file from Git" '[ $rc -eq 0
 connected() { agentlog | grep -c "connected to the Control Plane, approved"; }
 n=$(connected)
 docker tag $IMAGE omegacd-e2e:compose2 # a newer release, as far as install.sh can tell
-# settings the user added since, and a Git host's key: a rerun keeps them (M7-04 row 1, Q267, Q368)
+# settings the user added since, and a Git host's key: a rerun keeps them (M7-04 row 1, Q267, Q368); an older install's
+# settings in .env move into omegacd.yaml once (Q395), the user's edits to it kept (Q396)
 echo "OMEGACD_DOMAIN=omegacd.example.com" >> "$CPD/.env"
+printf 'OMEGACD_WEBHOOK_SECRET=%s\nOMEGACD_HISTORY_KEEP=50\n' "$WHS" >> "$CPD/.env"
+sed -e 's/^  webhookSecret: .*/  # webhookSecret:/' -e 's/^  # historyMaxAge: .*/  historyMaxAge: 720h # mine/' "$T/omegacd.yaml.good" > "$CPD/omegacd.yaml"
 echo "git.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >> "$CPD/known_hosts"
 setup $CP "$CPD" compose.yaml "$T/cp-cover.yaml" OMEGACD_MODE=full OMEGACD_DIR="$CPD" OMEGACD_IMAGE=omegacd-e2e:compose2
 check "install.sh full run again moves to the new image, keeping the Master Key (Q267)" \
@@ -167,7 +198,13 @@ check "install.sh full run again moves to the new image, keeping the Master Key 
 check "and keeps the rest of .env, its port too when not given, and known_hosts as it was (M7-04 row 1, Q368)" \
   'grep -qx OMEGACD_DOMAIN=omegacd.example.com "$CPD/.env" && [ "$(grep -c "^OMEGACD_IMAGE=" "$CPD/.env")" = 1 ] &&
    grep -qx OMEGACD_IMAGE=omegacd-e2e:compose2 "$CPD/.env" && grep -qx OMEGACD_PORT=18080 "$CPD/.env" && grep -q "^git.example.com " "$CPD/known_hosts" &&
-   grep -qx "OMEGACD_WEBHOOK_SECRET=$WHS" "$CPD/.env" && [ "$(grep -c ^OMEGACD_WEBHOOK_SECRET= "$CPD/.env")" = 1 ] || { sed "s/=.*/=…/" "$CPD/.env"; false; }'
+   ! grep -q WEBHOOK_SECRET "$CPD/.env" || { sed "s/=.*/=…/" "$CPD/.env"; false; }'
+check "and omegacd.yaml with the user's edit, .env's settings moved into it, once, saying so (Q395, Q396)" \
+  'grep -qx "  historyMaxAge: 720h # mine" "$CPD/omegacd.yaml" && grep -q "^  historyKeep: 50 #" "$CPD/omegacd.yaml" && grep -q "^  webhookSecret: $WHS #" "$CPD/omegacd.yaml" &&
+   [ "$(grep -c webhookSecret "$CPD/omegacd.yaml")" = 1 ] && ! grep -q -e HISTORY_KEEP -e WEBHOOK "$CPD/.env" &&
+   grep -q "moved OMEGACD_WEBHOOK_SECRET OMEGACD_HISTORY_KEEP from .env into omegacd.yaml" "$T/install.out" &&
+   show | grep -q "historyKeep: *50 *# file" || { sed "s/: .*/: …/" "$CPD/omegacd.yaml"; cat "$T/install.out"; false; }'
+check "the webhook secret still the one the Git host has (Q371)" '[ "$(hook "$WHS")" = 202 ]'
 check "recreated, the two keep their certificates (Q231)" '[ "$(docker run --rm -v ${CP}_source-tls:/c busybox:1.38 cat /c/ca.pem | cksum)" = "$CA" ]'
 # a Sync while the Agent is still reconnecting is queued, and --wait doesn't wait for that; its backoff, not reset by a
 # connection shorter than a minute, can be some 40 s by now
@@ -175,9 +212,16 @@ waitfor "[ \$(connected) -gt $n ]" 90
 out=$("$BIN" app sync web --wait --timeout 3m 2>&1); rc=$?
 check "and still trust each other: a Sync renders through the Source Server" '[ $rc -eq 0 ] || { echo "$out" >&2; false; }'
 
-agent OMEGACD_IMAGE=omegacd-e2e:compose2 # run again without the settings: the new image, the .env's used invite kept
-check "install.sh agent run again moves to the new image; with its used invite still in .env, it reconnects by its key" \
-  'waitfor "[ \$(connected) -gt 0 ]" 90 && [ "$(docker inspect -f "{{.Config.Image}}" $AG-agent-1)" = omegacd-e2e:compose2 ] && grep -qx "OMEGACD_AGENT_INVITE=$INVITE" "$T/agent/.env" || { cat "$T/install.out"; false; }'
+echo OMEGACD_LOG_LEVEL=warn >> "$T/agent/.env" # an older install's setting in .env: moved (Q395)
+agent OMEGACD_IMAGE=omegacd-e2e:compose2 # run again without the settings: the new image, the used invite kept
+check "install.sh agent run again moves to the new image; with its used invite still in omegacd.yaml, it reconnects by its key" \
+  'waitfor "[ \$(connected) -gt 0 ]" 90 && [ "$(docker inspect -f "{{.Config.Image}}" $AG-agent-1)" = omegacd-e2e:compose2 ] && grep -q "^  invite: $INVITE #" "$T/agent/omegacd.yaml" || { cat "$T/install.out"; false; }'
+check "the older .env's log level moved into omegacd.yaml; the environment winning over it (Q390, Q395)" \
+  'grep -q "^  logLevel: warn #" "$T/agent/omegacd.yaml" && ! grep -q LOG_LEVEL "$T/agent/.env" &&
+   docker exec $AG-agent-1 omegacd config show --section agent | grep -q "logLevel: *debug *# environment OMEGACD_LOG_LEVEL"'
+check "the Agent read its section, the invite masked in config show (Q392)" \
+  'agentlog | grep -q "msg=settings file=/config/omegacd.yaml section=agent" && docker exec $AG-agent-1 omegacd config show --section agent | grep -q "invite: *•••• *# file" &&
+   ! docker exec $AG-agent-1 omegacd config show | grep -qF "$INVITE"'
 
 # Q237: after a reboot its RAM work dir is gone and Docker makes the bind mount's source again, owned by root
 ag stop >/dev/null 2>&1
@@ -219,9 +263,9 @@ rootless() {
   local engine=$1 n=$2 sock=$3 url=$4 ie=$5 extra=${6:-}
   docker save $IMAGE | DOCKER_HOST=$sock docker load >/dev/null 2>&1
   local invite; invite=$("$BIN" host add box$n | grep -o 'omegacd-invite-[0-9a-f]*' | head -1)
-  agr() { DOCKER_HOST=$sock docker compose -p e2e-agent$n -f "$T/agent$n/agent.yaml" -f "$T/agent-cover.yaml" ${extra:+-f "$extra"} "$@"; }
+  agr() { DOCKER_HOST=$sock docker compose -p e2e-agent$n -f "$T/agent$n/compose.agent.yaml" -f "$T/agent-cover.yaml" ${extra:+-f "$extra"} "$@"; }
   rlog() { agr logs agent 2>&1; }
-  setup e2e-agent$n "$T/agent$n" agent.yaml "$T/agent-cover.yaml${extra:+:$extra}" OMEGACD_MODE=agent OMEGACD_AGENT_INSTALL=container \
+  setup e2e-agent$n "$T/agent$n" compose.agent.yaml "$T/agent-cover.yaml${extra:+:$extra}" OMEGACD_MODE=agent OMEGACD_AGENT_INSTALL=container \
     OMEGACD_AGENT_ENGINE=$ie OMEGACD_AGENT_DIR="$T/agent$n" OMEGACD_AGENT_WORKDIR="$RT/omegacd-e2e$n" \
     OMEGACD_AGENT_CONTROL_PLANE="$url" OMEGACD_AGENT_INVITE="$invite" OMEGACD_MACHINE_ID_FILE="$T/machine-box$n"
   check "$engine: install.sh writes the rootless values, container root and the user's socket (Q240, Q265)" \
@@ -258,12 +302,12 @@ if [ "$(uname)" = Linux ] && { [ -S "${DOCKERR#unix://}" ] || [ -n "${OMEGACD_TE
   rootless "rootless Docker" d "$DOCKERR" "https://$IP:18443" rootless-docker "$T/agentd-ca.yaml"
 fi
 
-check "no password or webhook secret in the logs (Q62)" '! { cp_ logs 2>&1; agentlog; } | grep -qF -e "$ADMIN_FIRST_PW" -e "$ADMIN_PW" -e "$WHS"'
+check "no password, webhook secret or invite in the logs (Q62)" '! { cp_ logs 2>&1; agentlog; } | grep -qF -e "$ADMIN_FIRST_PW" -e "$ADMIN_PW" -e "$WHS" -e "$INVITE"'
 
 [ $fail -eq 0 ] && echo "ALL PASSED" || {
   echo "--- agent log"; agentlog | tail -15; echo "--- control plane log"; cp_ logs omegacd 2>&1 | tail -10
   for n in p d; do [ ! -f "$T/agent$n/.env" ] || { echo "--- rootless agent $n"; [ $n = p ] && sock=$PODMAN || sock=$DOCKERR
-    DOCKER_HOST=$sock docker compose -p e2e-agent$n -f "$T/agent$n/agent.yaml" logs agent 2>&1 | tail -15; }; done
+    DOCKER_HOST=$sock docker compose -p e2e-agent$n -f "$T/agent$n/compose.agent.yaml" logs agent 2>&1 | tail -15; }; done
   docker logs e2e-tlsfront 2>&1 | tail -5
 }
 exit $fail
