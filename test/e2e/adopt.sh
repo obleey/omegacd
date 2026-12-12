@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Adopting running, hand-started Compose stacks: refused without adopt; an images-only stack keeps its containers,
-# a stack mounting a file from its folder is recreated once and keeps serving; named volumes stay.
+# Adopting running, hand-started Compose stacks: refused without adopt; adopted, every container is recreated once and
+# carries this OmegaCD's owner label (Q384), a stack mounting a file from its folder keeps serving; named volumes stay.
 set -u
 BIN=${OMEGACD_BIN:-$(cd "$(dirname "$0")/../.." && pwd)/bin/omegacd}
 . "$(dirname "$0")/admin.sh"
@@ -38,6 +38,7 @@ ids() { docker ps -q --no-trunc --filter label=com.docker.compose.project=$1 | s
 serves() { for _ in $(seq 15); do [ "$(docker exec $(docker ps -q --filter label=com.docker.compose.project=adopt-b) wget -qO- http://127.0.0.1/ 2>&1)" = adopted ] && return 0; sleep 1; done; return 1; }
 before_a=$(ids adopt-a); before_b=$(ids adopt-b)
 check "adopt-b serves before the takeover" serves
+docker exec $(docker ps -q --filter label=com.docker.compose.project=adopt-a) sh -c 'echo written-by-hand > /data/marker'
 
 age-keygen -o "$T/age.key" 2>/dev/null
 mkdir -p "$T/data"
@@ -71,10 +72,16 @@ for s in adopt-a adopt-b; do
   check "$s: Synced and Healthy after the takeover" '"$BIN" app get $s -o json | python3 -c "import json,sys; a=json.load(sys.stdin); sys.exit(0 if a[\"syncStatus\"]==\"Synced\" and a[\"health\"]==\"Healthy\" else 1)"'
 done
 after_a=$(ids adopt-a); after_b=$(ids adopt-b)
-check "adopt-a (images + named volume) keeps its containers" '[ -n "$before_a" ] && [ "$before_a" = "$after_a" ]'
+check "adopt-a (images + named volume) is recreated once, to carry the owner label (Q384)" '[ -n "$after_a" ] && [ "$before_a" != "$after_a" ]'
 check "adopt-b (mounts a file from its folder) is recreated once" '[ -n "$after_b" ] && [ "$before_b" != "$after_b" ]'
+unowned() { for s in adopt-a adopt-b; do docker ps -aq --filter label=com.docker.compose.project=$s | while read -r c; do
+  [ -n "$(docker inspect -f "{{index .Config.Labels \"dev.omegacd.owner\"}}" "$c")" ] || echo "$c"; done; done; }
+check "every container of both carries this OmegaCD's owner label (Q384)" '[ -z "$(unowned)" ]'
+again_a=$(ids adopt-a); "$BIN" app sync adopt-a --wait --timeout 3m >/dev/null 2>&1
+check "once: the next Sync recreates nothing" '[ "$(ids adopt-a)" = "$again_a" ]'
 check "adopt-b serves the same config after the takeover" serves
-check "adopt-a's named volume is kept" '[ "$(docker volume ls -q --filter name=adopt-a_data | wc -l | tr -d " ")" = 1 ]'
+check "adopt-a's named volume is kept, with its data" '[ "$(docker volume ls -q --filter name=adopt-a_data | wc -l | tr -d " ")" = 1 ] &&
+  [ "$(docker exec $(docker ps -q --filter label=com.docker.compose.project=adopt-a) cat /data/marker)" = written-by-hand ]'
 
 check "deployed by the Agent of the Control Plane's machine, as its log says (Q104)" 'grep -q "msg=deploy" "$AGENT_LOG"'
 

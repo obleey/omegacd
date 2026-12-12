@@ -23,12 +23,13 @@ func (p projects) Project(_ context.Context, name string) (domain.ProjectState, 
 		"oldours": {Exists: true, Managed: true},                            // the same, deployed by this Agent
 		"mine":    {Exists: true, Managed: true, Owners: []string{"me"}},
 		"mixed":   {Exists: true, Managed: true, Owners: []string{"me", "other"}},
+		"partly":  {Exists: true, Managed: true, Owners: []string{"me"}, Unowned: true}, // some containers left unlabelled
 	}[name], p.err
 }
 
 // Only this Agent's own project is acted on (Q336, Q337): a hand-started one, another OmegaCD's and an unlabelled one
-// it didn't deploy are refused unless adopted; adopting one an OmegaCD started recreates its containers, so they carry
-// this owner.
+// it didn't deploy are refused unless adopted; adopting one recreates its containers once, a hand-started one's too
+// (Q384), so they all carry this owner.
 func TestClaim(t *testing.T) {
 	db := openDB(t, t.TempDir()+"/agent.db")
 	ctx := t.Context()
@@ -42,7 +43,7 @@ func TestClaim(t *testing.T) {
 	}{
 		{"new", false, nil, false},
 		{"hand", false, domain.ErrUnmanaged, false},
-		{"hand", true, nil, false}, // Compose adopts a hand-started project as it is (Q119)
+		{"hand", true, nil, true}, // recreated once, so every container carries this owner (Q384)
 		{"theirs", false, domain.ErrOwned, false},
 		{"theirs", true, nil, true},
 		{"mixed", false, domain.ErrOwned, false},
@@ -52,6 +53,7 @@ func TestClaim(t *testing.T) {
 		{"oldours", false, nil, false}, // labelled when Compose next recreates it
 		{"mine", false, nil, false},
 		{"mine", true, nil, false},
+		{"partly", true, nil, true},
 	} {
 		recreate, _, err := ag.claim(ctx, App{Name: tc.app, Adopt: tc.adopt}, "me")
 		if !errors.Is(err, tc.want) || recreate != tc.recreate {

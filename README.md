@@ -674,9 +674,9 @@ omegacd import --host vps                  # write it
     data     wp-content → /opt/stacks/blog/wp-content (stays on the host)
     secret   db.env → db.sops.env, encrypted for age1qv7…8x2c
     moved    wordpress: WORDPRESS_DB_PASSWORD from the compose file into the encrypted .sops.env
-    takeover recreates its containers once (they mount files that now come from Git)
+    takeover recreates its containers once: they mount files that now come from Git, and get this OmegaCD's label
 ✓ uptime → apps/uptime (1 service)
-    takeover keeps its containers running
+    takeover recreates its containers once, to give them this OmegaCD's label; volumes and data stay
 ```
 
 For each stack it:
@@ -686,7 +686,7 @@ For each stack it:
 - treats what a stack reads from **beside its folder** (`env_file: ../shared/app.env`, `../traefik/site.conf:/etc/site.conf:ro`) the same way, the copy going into `apps/<name>/` without the `../` (`shared/app.env`) and the compose file pointing at it;
 - **encrypts secrets** with the server's Host Key: env files with password-like keys, and any it can't read as an env file (with a warning), become `*.sops.env`, Compose secret files and bind-mounted files that hold a key or credential (by name, or by content: private keys, age keys, `password:`/`token=` settings) `*.sops.*` — never as is; one without a file extension is left out with a warning — and passwords written in `environment:` move into an encrypted `.sops.env` (the compose file then says `${WORDPRESS_DB_PASSWORD}`). The keys are the Host Key and the people's keys covering it (see [Secrets](#secrets)), looked up on your OmegaCD by `--host`, or given with `--recipient age1…`; with no person's key covering the Host a stack with secrets is refused unless you pass `--host-only`;
 - adds a definition to `platform/apps.yaml` with `host: vps` and `adopt: true`, Auto-Sync **off**;
-- says what the takeover will do: containers that only use images and volumes keep running; those mounting files from the stack's folder are recreated once.
+- says what the takeover will do: it recreates every container once, so each carries this OmegaCD's label (`dev.omegacd.owner`, which a running container can't be given) and a later delete or Prune finds it; named volumes and data paths stay as they are.
 
 Then review with `git diff`, commit and push, and create an App of Apps with path `platform`. Check each Application's Diff and Sync it to take its stack over. Name stacks (`omegacd import blog uptime`) to import only those. Stacks already managed by OmegaCD or already defined are skipped, and an existing `apps/<name>` is only overwritten with `--force`. One stack's files go to the Agent's connection in one piece, at most 6 MB; `--timeout` (default 5m) bounds the wait for the Agent's answer.
 

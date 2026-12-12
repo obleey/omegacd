@@ -812,6 +812,7 @@ func (e *Engine) Project(ctx context.Context, name string) (domain.ProjectState,
 			st.Managed = true
 		}
 		o := c.Labels[domain.OwnerLabel]
+		st.Unowned = st.Unowned || o == ""
 		if o != "" && !slices.Contains(st.Owners, o) {
 			st.Owners = append(st.Owners, o)
 		}

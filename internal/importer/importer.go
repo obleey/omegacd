@@ -237,7 +237,7 @@ type Report struct {
 	Encrypted       []string `json:",omitempty"` // "file → file.sops.ext"
 	Moved           []string `json:",omitempty"` // "service: KEY"
 	Warnings        []string `json:",omitempty"`
-	Recreate        bool     // the takeover recreates containers (they mount files that now come from Git)
+	Recreate        bool     // its containers mount files that now come from Git (every takeover recreates them, Q384)
 	RecipientsShort string   `json:",omitempty"`
 }
 
@@ -270,10 +270,11 @@ func (r Report) print(w io.Writer, dryRun bool) {
 	for _, x := range r.Warnings {
 		fmt.Fprintf(w, "    ! %s\n", x)
 	}
+	// every takeover recreates the containers once, so each carries this OmegaCD's label (Q384)
 	if r.Recreate {
-		fmt.Fprintln(w, "    takeover recreates its containers once (they mount files that now come from Git)")
+		fmt.Fprintln(w, "    takeover recreates its containers once: they mount files that now come from Git, and get this OmegaCD's label")
 	} else {
-		fmt.Fprintln(w, "    takeover keeps its containers running")
+		fmt.Fprintln(w, "    takeover recreates its containers once, to give them this OmegaCD's label; volumes and data stay")
 	}
 }
 

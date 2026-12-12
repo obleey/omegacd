@@ -112,6 +112,9 @@ for e in $ENGINES; do
     '[ $rc -eq 0 ] && [ "$(DOCKER_HOST=$sock docker exec $(DOCKER_HOST=$sock docker ps -q --filter label=dev.omegacd.application=imp$n) wget -qO- http://127.0.0.1/ 2>&1)" = imported ] || { echo "$out" >&2; false; }'
   check "imp$n: with the secret, decrypted by its Agent" \
     'DOCKER_HOST=$sock docker exec $(DOCKER_HOST=$sock docker ps -q --filter label=dev.omegacd.application=imp$n) printenv API_TOKEN | grep -qx "$SECRET"'
+  check "imp$n: every container of it carries this OmegaCD's owner label after the takeover (Q384)" \
+    '[ -z "$(DOCKER_HOST=$sock docker ps -aq --filter label=com.docker.compose.project=imp$n | while read -r c; do
+       [ -n "$(DOCKER_HOST=$sock docker inspect -f "{{index .Config.Labels \"dev.omegacd.owner\"}}" "$c")" ] || echo "$c"; done)" ]'
 done
 check "no secret in the Control Plane's or the Agents' logs (Q62)" \
   '! grep -qF -e "$SECRET" -e "$ADMIN_FIRST_PW" -e "$ADMIN_PW" "$T/server.log" "$T"/box*.log'

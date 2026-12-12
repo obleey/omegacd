@@ -174,7 +174,9 @@ func (ag *Agent) claim(ctx context.Context, a App, owner string) (recreate bool,
 		return false, nil, fmt.Errorf("%w: a Compose project %s on this Host was started by an OmegaCD that doesn't say which, not by this "+
 			"Agent: rename the Application, or set adopt: true to take it over", domain.ErrOwned, a.Name)
 	}
-	return a.Adopt && st.Managed && (len(others) > 0 || len(st.Owners) == 0), st.Dirs[owner], nil
+	// a takeover recreates, once, every container that doesn't carry this owner, a hand-started stack's too (Q384): one
+	// left as it was could never be labelled, and an owner-aware delete would leave it behind
+	return a.Adopt && (len(others) > 0 || st.Unowned || len(st.Owners) == 0), st.Dirs[owner], nil
 }
 
 // requests are the Agent's requests waiting for the Control Plane's answer (reply_to), on one connection.
