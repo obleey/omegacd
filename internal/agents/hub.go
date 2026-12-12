@@ -498,6 +498,10 @@ func (h *Hub) authenticate(ctx context.Context, c *wire.Conn) (domain.Host, []by
 				return domain.Host{}, nil, nil, false, errors.New("the challenge's signature doesn't verify")
 			}
 			host, err := h.store.HostBySigningKey(ctx, r.PublicKey)
+			var revoked domain.RevokedError
+			if errors.As(err, &revoked) && enroll == nil {
+				return host, nil, nil, false, err // its Host was deleted: said first (Q378)
+			}
 			if enroll == nil || !errors.Is(err, domain.ErrNotFound) { // an enrolled key needs no invite, even if it brings one
 				if errors.Is(err, domain.ErrNotFound) {
 					return host, nil, nil, false, fmt.Errorf("no Host has the key %s: enroll with an invite (OMEGACD_AGENT_INVITE)", domain.Fingerprint(r.PublicKey))
@@ -509,6 +513,9 @@ func (h *Hub) authenticate(ctx context.Context, c *wire.Conn) (domain.Host, []by
 				return domain.Host{}, nil, nil, false, fmt.Errorf("the Host Key %q isn't an age recipient: %w", enroll.AgeRecipient, err)
 			}
 			host, err = h.store.Enroll(ctx, enroll.Invite, r.PublicKey, enroll.AgeRecipient, h.now())
+			if err != nil && revoked.Host != "" { // its used invite again: why it can't be used comes after (Q378)
+				err = fmt.Errorf("%s; %w", revoked.Error(), err)
+			}
 			return host, r.PublicKey, hello, err == nil, err
 		}
 	}

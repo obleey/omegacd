@@ -157,6 +157,28 @@ func TestEnrollAndApprove(t *testing.T) {
 	}
 }
 
+// Q378: the Agent of a deleted Host hears that first, with its used invite too, why that can't be used after.
+func TestDeletedHostsAgentTold(t *testing.T) {
+	_, st, url := newHub(t)
+	ctx := t.Context()
+	invite, _ := st.CreateInvite(ctx, "web", time.Now().Add(time.Hour))
+	key := newKey()
+	c, _ := agent(t, url, key, invite, nil)
+	c.Close()
+	if err := st.DeleteHost(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	const why = "this Agent's Host web was deleted and its key revoked: add the Host again for a new invite"
+	_, e := agent(t, url, key, "", nil)
+	refused(t, e, why)
+	_, e = agent(t, url, key, invite, nil) // install.sh leaves the used invite in agent.env
+	refused(t, e, why+"; invalid: the invite is unknown, used or expired")
+	again, _ := st.CreateInvite(ctx, "web", time.Now().Add(time.Hour)) // added again: it enrolls anew
+	if _, e = agent(t, url, key, again, nil); e.GetEnrollmentStatus() == nil {
+		t.Fatalf("with a new invite: %v", e)
+	}
+}
+
 func TestRefused(t *testing.T) {
 	h, st, url := newHub(t)
 	ctx := t.Context()
@@ -474,7 +496,7 @@ func TestRevocation(t *testing.T) {
 		t.Fatal("the revoked Agent is still connected")
 	}
 	_, e := agent(t, url, key, "", nil)
-	refused(t, e, "no Host has the key")
+	refused(t, e, "this Agent's Host web was deleted and its key revoked") // Q378
 }
 
 // Q162: a renamed Host's connection is closed; its Agent, found by its key, reconnects under the new name.

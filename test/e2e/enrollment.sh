@@ -140,7 +140,7 @@ check "host rename renames it back" '"$BIN" host rename web-1 web | grep -q "Hos
 out=$("$BIN" host rename web Bad 2>&1); rc=$?
 check "an invalid name is refused" '[ $rc -ne 0 ] && "$BIN" host list | grep -q "^web "'
 
-check "host delete revokes the key: the live connection closes" '"$BIN" host delete web | grep -q "key is revoked" && waitfor "$T/web.log" "no Host has the key" 70'
+check "host delete revokes the key: the live connection closes" '"$BIN" host delete web | grep -q "key is revoked" && waitfor "$T/web.log" "this Agent.s Host web was deleted and its key revoked" 70'
 
 check "no invite in any log (Q62)" '! grep -qF "$INVITE" "$T/server.log" "$T/web.log" "$T/thief.log" "$T/stranger.log" "$T/clone.log"'
 check "no signing key in any log (Q62)" '! grep -qF "$(tail -1 "$KEY")" "$T/server.log" "$T/web.log" "$T/clone.log"'

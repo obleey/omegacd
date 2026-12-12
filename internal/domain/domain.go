@@ -297,6 +297,15 @@ type AgentDiff struct {
 	At       time.Time
 }
 
+// RevokedError is a key whose Host was deleted (Q378): ErrNotFound, saying why and what to do.
+type RevokedError struct{ Host string }
+
+func (e RevokedError) Error() string {
+	return "this Agent's Host " + e.Host + " was deleted and its key revoked: add the Host again for a new invite"
+}
+
+func (e RevokedError) Is(target error) bool { return target == ErrNotFound }
+
 // AgentConnection is where and since when an Agent was connected.
 type AgentConnection struct {
 	Address string    `json:"address"`
@@ -565,7 +574,7 @@ type Store interface {
 	// for approval.
 	Enroll(ctx context.Context, invite string, signingKey []byte, ageRecipient string, now time.Time) (Host, error)
 	// HostBySigningKey finds the Host by its Agent's key, or by its previous key while a rotation isn't confirmed;
-	// ErrNotFound for a key no Host has.
+	// ErrNotFound for a key no Host has, a RevokedError (also ErrNotFound) for one a Host delete revoked.
 	HostBySigningKey(ctx context.Context, key []byte) (Host, error)
 	// RotateSigningKey makes next the Host's key if old is its key now; old stays valid until ConfirmSigningKey.
 	RotateSigningKey(ctx context.Context, host string, old, next []byte) error

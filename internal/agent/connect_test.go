@@ -88,6 +88,14 @@ func TestConnectEnrolls(t *testing.T) {
 	other2, _ := SigningKey(t.TempDir())
 	go New(nil, nil, nil, nil, nil, l).Connect(ctx, Connection{URL: srv.URL, Invite: invite, Key: other2, AgeRecipient: testRecipient})
 	waitLog(t, &other, "the Control Plane refused this Agent: invalid: the invite is unknown, used or expired")
+
+	// Q378: its Host deleted, the first Agent, its used invite still set, hears that first
+	if err := st.DeleteHost(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	hub.Disconnect("web")
+	waitLog(t, &log, "the Control Plane refused this Agent: this Agent's Host web was deleted and its key revoked: "+
+		"add the Host again for a new invite; invalid: the invite is unknown, used or expired")
 }
 
 func waitLog(t *testing.T, log *logging.Buffer, want string) {

@@ -154,6 +154,17 @@ CREATE TRIGGER control_plane_kept BEFORE DELETE ON control_plane BEGIN
 	SELECT RAISE(ABORT, 'the Control Plane ID never changes');
 END;
 ALTER TABLE hosts ADD COLUMN refused TEXT NOT NULL DEFAULT '';
+`, `
+-- M7-04 (Q378): the keys a Host delete revoked, so their Agent hears why it's refused
+CREATE TABLE revoked_keys (
+	signing_key BLOB PRIMARY KEY,
+	host TEXT NOT NULL,
+	revoked_at INTEGER NOT NULL
+);
+CREATE TRIGGER host_deleted_revokes_keys AFTER DELETE ON hosts BEGIN
+	INSERT OR REPLACE INTO revoked_keys SELECT k, OLD.name, unixepoch() FROM (SELECT OLD.signing_key AS k UNION ALL
+		SELECT OLD.previous_signing_key) WHERE k IS NOT NULL AND length(k) > 0;
+END;
 `}
 
 type Store struct {
@@ -676,7 +687,15 @@ func (s *Store) HostBySigningKey(ctx context.Context, key []byte) (domain.Host, 
 	if len(key) == 0 {
 		return domain.Host{}, domain.ErrNotFound
 	}
-	return s.scanHost(s.db.QueryRowContext(ctx, hostSelect+` WHERE signing_key = ?1 OR previous_signing_key = ?1`, key))
+	h, err := s.scanHost(s.db.QueryRowContext(ctx, hostSelect+` WHERE signing_key = ?1 OR previous_signing_key = ?1`, key))
+	if !errors.Is(err, domain.ErrNotFound) {
+		return h, err
+	}
+	var host string // a key a Host delete revoked says so (Q378)
+	if s.db.QueryRowContext(ctx, `SELECT host FROM revoked_keys WHERE signing_key = ?`, key).Scan(&host) == nil {
+		return domain.Host{}, domain.RevokedError{Host: host}
+	}
+	return h, err
 }
 
 func (s *Store) RotateSigningKey(ctx context.Context, host string, old, next []byte) error {
