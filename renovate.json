@@ -42,11 +42,13 @@
       "automerge": false
     },
     {
-      "description": "Web UI: one weekly PR",
+      "description": "Web UI: one weekly PR, of versions pnpm accepts: it refuses packages under a day old (minimumReleaseAge), so Renovate waits 3 days and opens nothing earlier",
       "matchManagers": [
         "npm"
       ],
-      "groupName": "web dependencies"
+      "groupName": "web dependencies",
+      "minimumReleaseAge": "3 days",
+      "internalChecksFilter": "strict"
     },
     {
       "description": "CI actions: minor/patch/digest merged automatically once CI passes; majors wait for review",
