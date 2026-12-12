@@ -60,15 +60,16 @@ type Agents interface {
 }
 
 type appState struct {
-	view       domain.AppView
-	syncing    bool
-	deleting   bool // set before a delete touches containers, so nothing re-syncs the app meanwhile
-	targetTree string
-	drift      bool
-	agentDrift bool // drifted on an Agent's Host: its Agent heals it (Self-Heal) or it stays; never re-synced from here (Q82)
-	retries    int
-	nextRetry  time.Time
-	failedTree string // tree that exhausted its retries; auto-sync waits for a new one
+	view        domain.AppView
+	syncing     bool
+	deleting    bool   // set before a delete touches containers, so nothing re-syncs the app meanwhile
+	deletingHow string // how, shown in its view from the delete's start (Q382)
+	targetTree  string
+	drift       bool
+	agentDrift  bool // drifted on an Agent's Host: its Agent heals it (Self-Heal) or it stays; never re-synced from here (Q82)
+	retries     int
+	nextRetry   time.Time
+	failedTree  string // tree that exhausted its retries; auto-sync waits for a new one
 	// an App of Apps' pendingChildren message, computed once per target tree
 	pendingTree, pending string
 	sourceDown           bool // its last reconcile found the Source Server unreachable: SourceBack refreshes it (Q381)
@@ -263,6 +264,9 @@ func (c *Controller) reconcileWith(ctx context.Context, a domain.Application, fe
 	if s.syncing {
 		// keep showing the running op instead of a half-applied status
 		v.LastOperation = s.view.LastOperation
+	}
+	if s.deleting && v.Deleting == "" {
+		v.Deleting = s.deletingHow
 	}
 	s.view = v
 	trigger, why := c.autoTrigger(a, s, v)
@@ -670,6 +674,9 @@ func (c *Controller) cachedView(ctx context.Context, a domain.Application) domai
 	var v domain.AppView
 	if ok {
 		v = s.view
+		if s.deleting && a.Deleting == "" {
+			a.Deleting = s.deletingHow
+		}
 	}
 	c.mu.Unlock()
 	if !ok || v.ReconciledAt.IsZero() {
@@ -785,12 +792,17 @@ func (c *Controller) deleteApp(ctx context.Context, a domain.Application, cascad
 		c.mu.Unlock()
 		return domain.ErrBusy
 	}
-	s.deleting = true
+	s.deleting, s.deletingHow = true, deleteHow(cascade, volumes)
 	c.mu.Unlock()
+	// "Deleting…" from the start, also while an online Agent takes its time stopping the containers (Q382)
+	c.emit(domain.Event{Type: "app", App: a.Name, Data: c.cachedView(ctx, a)})
 	if err := c.deleteAppLocked(ctx, a, cascade, volumes); err != nil {
 		c.mu.Lock()
-		s.deleting = false
+		s.deleting, s.deletingHow = false, ""
 		c.mu.Unlock()
+		if fresh, gerr := c.cfg.Store.GetApp(ctx, a.Name); gerr == nil { // as stored: waiting for its Host, or not deleting
+			c.emit(domain.Event{Type: "app", App: a.Name, Data: c.cachedView(ctx, fresh)})
+		}
 		return err
 	}
 	return nil

@@ -88,7 +88,8 @@ type Application struct {
 	Adopt          bool     `json:"adopt"`        // only honoured on create
 	// Owner is the Control Plane ID the Agent labels what it creates with (Q335); never stored or sent
 	Owner string `json:"-"`
-	// Deleting says how it's being deleted while its Agent hasn't confirmed (Q83): "containers", "volumes" or "keep"
+	// Deleting says how it's being deleted while its Agent hasn't confirmed (Q83), from the delete's start (Q382):
+	// "containers", "volumes" or "keep"
 	Deleting   string    `json:"deleting,omitempty"`
 	RolledBack bool      `json:"rolledBack"`        // Auto-Sync was turned off by a Rollback; cleared when Auto-Sync is re-enabled
 	Kind       string    `json:"kind"`              // KindCompose (default) or KindApps (an App of Apps)
