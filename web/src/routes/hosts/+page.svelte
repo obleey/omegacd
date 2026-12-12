@@ -25,7 +25,10 @@
 		get<EncryptionKey[]>('/settings/encryption-keys').then((k) => (keys = k ?? [])).catch((e) => (error = errMsg(e)));
 	});
 	let hosts = $derived(Object.values(live.hosts).sort((a, b) => a.name.localeCompare(b.name)));
-	let allSops = $derived(sopsYaml(hosts.map((h) => ({ name: h.name, recipient: h.ageRecipient ?? '' })), keys));
+	// a Host's rule covers its Applications' folders (Q367); an App of Apps has no files of its own
+	const sopsHost = (h: HostView) => ({ name: h.name, recipient: h.ageRecipient ?? '',
+		paths: h.apps.map((n) => live.apps[n]).filter((a) => a && a.kind !== 'apps').map((a) => a.path) });
+	let allSops = $derived(sopsYaml(hosts.map(sopsHost), keys));
 	const path = (h: string, action = '') => `/settings/hosts/${enc(h)}${action && '/' + action}`;
 
 	async function copyText(text: string, what: string) {
@@ -204,7 +207,7 @@
 							<code title={h.ageRecipient}>{shortKey(h.ageRecipient)}</code>
 							<div class="row copies">
 								<button class="sm" onclick={() => copyText(h.ageRecipient!, `Public key of ${h.name}`)} aria-label="Copy the public key of {h.name}">Copy key</button>
-								<button class="sm" onclick={() => copyText(sopsYaml([{ name: h.name, recipient: h.ageRecipient! }], keys), `.sops.yaml rule for ${h.name}`)}
+								<button class="sm" onclick={() => copyText(sopsYaml([sopsHost(h)], keys), `.sops.yaml rule for ${h.name}`)}
 									aria-label="Copy the .sops.yaml rule for {h.name}">Copy .sops.yaml rule</button>
 							</div>
 							{#if !peopleFor(h.name, keys).length}
