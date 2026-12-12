@@ -1218,8 +1218,15 @@ func TestCancelWaitingSync(t *testing.T) {
 	if err := r.c.CancelSync(ctx, "web", id); err != nil {
 		t.Fatal(err)
 	}
-	if e := <-events; e.Type != "op" || e.Data.(domain.SyncOperation).Phase != domain.OpSuperseded {
-		t.Fatalf("event %+v", e)
+	// the cancel's event; an Application's view from a reconcile still finishing may come first (seen on a fast server)
+	for e := range events {
+		if e.Type == "app" {
+			continue
+		}
+		if e.Type != "op" || e.Data.(domain.SyncOperation).Phase != domain.OpSuperseded {
+			t.Fatalf("event %+v", e)
+		}
+		break
 	}
 	if op, _ := r.st.GetOp(ctx, id); op.Phase != domain.OpSuperseded || op.Message != "cancelled by admin" || op.FinishedAt.IsZero() {
 		t.Fatalf("cancelled: %+v", op)
