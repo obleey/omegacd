@@ -398,6 +398,30 @@ func TestRestoreFailures(t *testing.T) {
 	}
 }
 
+// Q376: an App of Apps' folder goes with its last child, never before.
+func TestRemoveLastChildRemovesParentFolder(t *testing.T) {
+	ag, src, logs := testRig(t, scriptedEngine{})
+	ctx := t.Context()
+	for _, n := range []string{"web", "db"} {
+		if err := ag.Deploy(ctx, App{Name: n, Parent: "platform"}, src.revision(n, "r1", oneCompose), src.fetch, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	parent := filepath.Join(ag.work.Root, "platform")
+	if err := ag.Remove(ctx, "web", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(parent, "db")); err != nil || !strings.Contains(logs.String(), "the App of Apps' folder kept") {
+		t.Fatalf("another child's folder: %v", err)
+	}
+	if err := ag.Remove(ctx, "db", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(parent); !errors.Is(err, os.ErrNotExist) || !strings.Contains(logs.String(), "removed the App of Apps' folder, empty now") {
+		t.Fatalf("the App of Apps' folder after its last child: %v", err)
+	}
+}
+
 // countingEngine counts the Syncs it is asked for.
 type countingEngine struct {
 	scriptedEngine

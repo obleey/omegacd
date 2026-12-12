@@ -55,7 +55,7 @@ func TestApplicationsUnlisted(t *testing.T) {
 		"rename host":   r.c.RenameHost(ctx, "edge", "edge-1"),
 		"refresh":       func() error { _, err := r.c.Refresh(ctx, "platform"); return err }(),
 		"delete parent": r.c.DeleteApp(ctx, "platform", true, false),
-		"sync children": r.c.syncChildren(ctx, parent, nil),
+		"sync children": func() error { _, err := r.c.syncChildren(ctx, parent, nil); return err }(),
 		"child diff":    func() error { _, err := r.c.childDiff(ctx, "platform", nil); return err }(),
 	} {
 		if !errors.Is(err, errLocked) {
@@ -248,7 +248,7 @@ func TestDiffFailures(t *testing.T) {
 	r.st.mu.Lock()
 	r.st.renderErr = errLocked
 	r.st.mu.Unlock()
-	if err := r.c.apply(ctx, mustApp(t, r, "web"), domain.SyncOperation{Revision: "aaaaaaaa", TreeHash: "tree-x"}); !errors.Is(err, errLocked) ||
+	if _, err := r.c.apply(ctx, mustApp(t, r, "web"), domain.SyncOperation{Revision: "aaaaaaaa", TreeHash: "tree-x"}); !errors.Is(err, errLocked) ||
 		!strings.Contains(err.Error(), "render: ") {
 		t.Errorf("a render it can't read: %v", err)
 	}
@@ -262,19 +262,19 @@ func TestAppOfAppsFailures(t *testing.T) {
 	parent := mustApp(t, r, "platform")
 	defs := []domain.Application{{Name: "child", RepoURL: "x", Host: "edge"}}
 	r.st.breaks("CreateApp", errLocked)
-	if err := r.c.syncChildren(ctx, parent, defs); !errors.Is(err, errLocked) || !strings.Contains(err.Error(), `application "child"`) {
+	if _, err := r.c.syncChildren(ctx, parent, defs); !errors.Is(err, errLocked) || !strings.Contains(err.Error(), `application "child"`) {
 		t.Errorf("create: %v", err)
 	}
 	r.st.breaks("CreateApp", nil)
-	if err := r.c.syncChildren(ctx, parent, defs); err != nil {
-		t.Fatal(err)
+	if did, err := r.c.syncChildren(ctx, parent, defs); err != nil || did != "created child" {
+		t.Fatal(did, err)
 	}
 	r.st.breaks("UpdateApp", errLocked)
 	changed := []domain.Application{{Name: "child", RepoURL: "y", Host: "edge"}}
-	if err := r.c.syncChildren(ctx, parent, changed); !errors.Is(err, errLocked) {
+	if _, err := r.c.syncChildren(ctx, parent, changed); !errors.Is(err, errLocked) {
 		t.Errorf("update: %v", err)
 	}
-	if err := r.c.syncChildren(ctx, parent, nil); !errors.Is(err, errLocked) { // not in Git: kept, marked so
+	if _, err := r.c.syncChildren(ctx, parent, nil); !errors.Is(err, errLocked) { // not in Git: kept, marked so
 		t.Errorf("not in Git: %v", err)
 	}
 	if err := r.c.DeleteApp(ctx, "platform", false, false); !errors.Is(err, errLocked) { // children orphaned: written

@@ -266,6 +266,13 @@ func (ag *Agent) Remove(ctx context.Context, name string, volumes bool) error {
 		if err := os.RemoveAll(a.Dir); err != nil {
 			return err
 		}
+		if a.Parent != "" { // its App of Apps' folder goes with its last child: os.Remove leaves one not empty (Q376)
+			if err := os.Remove(filepath.Dir(a.Dir)); err == nil {
+				ag.log.InfoContext(ctx, "removed the App of Apps' folder, empty now", "dir", filepath.Dir(a.Dir))
+			} else {
+				ag.log.DebugContext(ctx, "the App of Apps' folder kept", "dir", filepath.Dir(a.Dir), "err", err)
+			}
+		}
 	}
 	return ag.db.DeleteApp(ctx, name)
 }

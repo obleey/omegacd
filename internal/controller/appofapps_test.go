@@ -28,11 +28,13 @@ func (r rig) syncNow(t *testing.T, name string) domain.SyncOperation {
 	return op
 }
 
-func (r rig) mustSync(t *testing.T, name string) {
+func (r rig) mustSync(t *testing.T, name string) domain.SyncOperation {
 	t.Helper()
-	if op := r.syncNow(t, name); op.Phase != domain.OpSucceeded {
+	op := r.syncNow(t, name)
+	if op.Phase != domain.OpSucceeded {
 		t.Fatalf("sync %s: %s %q", name, op.Phase, op.Message)
 	}
+	return op
 }
 
 // childrenSynced waits for the Syncs an App of Apps' Sync started for its children: they run in the background,
@@ -54,7 +56,9 @@ func TestAppOfAppsCreatesUpdatesAndKeepsChildren(t *testing.T) {
 		t.Fatalf("create parent: %+v %v", v.Application, err)
 	}
 	r.g.define("aaaaaaaa", "name: web\nrepoURL: x\nhost: edge\n---\nname: api\nrepoURL: x\nhost: edge\nprofiles: [prod]\n")
-	r.mustSync(t, "root")
+	if op := r.mustSync(t, "root"); op.Message != "synced to aaaaaaa; created api, web" { // Q376: what it did to them
+		t.Fatalf("message %q", op.Message)
+	}
 
 	web, err := r.st.GetApp(ctx, "web")
 	if err != nil || web.Parent != "root" || web.Kind != domain.KindCompose || web.ComposeFiles != nil {
@@ -75,7 +79,9 @@ func TestAppOfAppsCreatesUpdatesAndKeepsChildren(t *testing.T) {
 		t.Fatalf("diff: %+v", d.Services)
 	}
 
-	r.mustSync(t, "root")
+	if op := r.mustSync(t, "root"); op.Message != "synced to bbbbbbb; updated web; api not in Git (Prune off)" {
+		t.Fatalf("message %q", op.Message)
+	}
 	got, _ := r.st.GetApp(ctx, "web")
 	if got.TargetRevision != "v2" || !got.CreatedAt.Equal(web.CreatedAt) {
 		t.Fatalf("web not updated: %+v", got)
@@ -104,7 +110,12 @@ func TestAppOfAppsPrunesChildren(t *testing.T) {
 	r.mustSync(t, "root")
 	r.childrenSynced(t, "web", "api")
 	r.g.define("bbbbbbbb", "name: web\nrepoURL: x\nhost: edge\n")
-	r.mustSync(t, "root")
+	if op := r.mustSync(t, "root"); op.Message != "synced to bbbbbbb; pruned api (volumes kept)" {
+		t.Fatalf("message %q", op.Message)
+	}
+	if op := r.mustSync(t, "root"); op.Message != "synced to bbbbbbb" {
+		t.Fatalf("nothing changed: %q", op.Message)
+	}
 	if _, err := r.st.GetApp(t.Context(), "api"); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("pruned child still stored: %v", err)
 	}
