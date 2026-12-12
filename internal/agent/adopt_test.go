@@ -53,20 +53,20 @@ func TestClaim(t *testing.T) {
 		{"mine", false, nil, false},
 		{"mine", true, nil, false},
 	} {
-		recreate, err := ag.claim(ctx, App{Name: tc.app, Adopt: tc.adopt}, "me")
+		recreate, _, err := ag.claim(ctx, App{Name: tc.app, Adopt: tc.adopt}, "me")
 		if !errors.Is(err, tc.want) || recreate != tc.recreate {
 			t.Errorf("%s adopt=%v: %v, recreate %v", tc.app, tc.adopt, err, recreate)
 		}
 	}
-	if _, err := ag.claim(ctx, App{Name: "theirs"}, "me"); err == nil || !strings.Contains(err.Error(),
+	if _, _, err := ag.claim(ctx, App{Name: "theirs"}, "me"); err == nil || !strings.Contains(err.Error(),
 		"a Compose project theirs on this Host belongs to another OmegaCD (other): rename the Application, or set adopt: true") {
 		t.Errorf("the refusal: %v", err)
 	}
-	if _, err := New(db, nil, nil, nil, projects{err: errors.New("engine down")}, nil).claim(ctx, App{Name: "new"}, "me"); err == nil {
+	if _, _, err := New(db, nil, nil, nil, projects{err: errors.New("engine down")}, nil).claim(ctx, App{Name: "new"}, "me"); err == nil {
 		t.Error("an engine that can't answer let it deploy")
 	}
 	db.Close()
-	if _, err := ag.claim(ctx, App{Name: "mine"}, "me"); err == nil || errors.Is(err, domain.ErrNotFound) {
+	if _, _, err := ag.claim(ctx, App{Name: "mine"}, "me"); err == nil || errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("a database that can't answer: %v", err)
 	}
 }

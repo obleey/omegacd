@@ -126,6 +126,43 @@ func TestAgentRestoresAfterReboot(t *testing.T) {
 	}
 }
 
+// Q380: an Agent reinstalled with its keys (M4-07) starts with an empty database and cache while its folders are still
+// in the work dir (RAM, until a reboot): the folder its Control Plane's containers run from is its own, and the
+// Control Plane's deploy goes through.
+func TestReinstalledAgentDeploysIntoItsFolder(t *testing.T) {
+	ag, src, _ := testAgent(t)
+	ctx := t.Context()
+	if err := ag.db.BindControlPlane(ctx, "cp-reinstall"); err != nil {
+		t.Fatal(err)
+	}
+	name := appName(t)
+	a := App{Name: name, Parent: "platform"}
+	t.Cleanup(func() { ag.Remove(context.Background(), name, true) })
+	files := map[string]string{"compose.yaml": "services:\n  web:\n    image: docker.io/library/busybox:1.36\n    command: [\"sleep\", \"3600\"]\n    volumes: [\"./conf.txt:/conf.txt:ro\"]\n", "conf.txt": "v1"}
+	if err := ag.Deploy(ctx, a, src.revision(name, "r1", files), src.fetch, nil); err != nil {
+		t.Fatal(err)
+	}
+	// reinstalled: the keys kept, the database and the cache new
+	state := t.TempDir()
+	db := openDB(t, filepath.Join(state, "agent.db"))
+	t.Cleanup(func() { db.Close() })
+	if err := db.BindControlPlane(ctx, "cp-reinstall"); err != nil {
+		t.Fatal(err)
+	}
+	cache, err := OpenCache(db, filepath.Join(state, "cache"), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := New(db, cache, NewWorkDir(ag.work.Root, db, cache, nil), ag.secrets, ag.engine, nil)
+	files["conf.txt"] = "v2"
+	if err := again.Deploy(ctx, a, src.revision(name, "r2", files), src.fetch, nil); err != nil {
+		t.Fatalf("the reinstalled Agent refused its own folder: %v", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(again.work.Dir(a), "conf.txt")); string(b) != "v2" {
+		t.Fatalf("conf.txt = %q", b)
+	}
+}
+
 // Q369: after a reboot rootless Podman leaves the containers that ran only created, and nothing starts them: the
 // engine says Degraded, not Progressing, and Restore brings them up. Here the container is made again as created.
 func TestAgentRestoresCreatedContainers(t *testing.T) {

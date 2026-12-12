@@ -76,7 +76,7 @@ func (ag *Agent) RestoreFiles(ctx context.Context) error {
 }
 
 func (ag *Agent) writeFiles(ctx context.Context, a App, r Revision) error {
-	if err := ag.work.Write(ctx, a, r); err != nil {
+	if err := ag.work.Write(ctx, a, r, nil); err != nil { // the Agent's own: its database knows its folder
 		return placeholders(ag.work.Dir(a), err)
 	}
 	_, err := ag.secrets.Decrypt(ag.work.Dir(a))

@@ -225,6 +225,24 @@ func TestDiffWithoutTheReferencedContainer(t *testing.T) {
 	}
 }
 
+// Q380: a project's working dirs, by the owner of the containers running from them; unlabelled ones aren't owned.
+func TestProjectDirsByOwner(t *testing.T) {
+	ctr := func(owner, dir string) container.Summary {
+		l := map[string]string{domain.ManagedLabel: "hello", api.WorkingDirLabel: dir}
+		if owner != "" {
+			l[domain.OwnerLabel] = owner
+		}
+		return container.Summary{ID: "0123456789ab", Labels: l}
+	}
+	e := &Engine{cfg: Config{Log: logging.Discard}, hc: &hostConn{cli: fakeCLI{c: listClient{items: []container.Summary{
+		ctr("cp-1", "/run/omegacd/hello"), ctr("cp-1", "/run/omegacd/hello"), ctr("cp-2", "/srv/hello"), ctr("", "/opt/hello")}}}}}
+	st, err := e.Project(t.Context(), "hello")
+	if err != nil || len(st.Dirs) != 2 || !slices.Equal(st.Dirs["cp-1"], []string{"/run/omegacd/hello"}) ||
+		!slices.Equal(st.Dirs["cp-2"], []string{"/srv/hello"}) {
+		t.Fatalf("%+v, %v", st, err)
+	}
+}
+
 // createdClient's one container is only created, as Podman leaves one that ran after a reboot.
 type createdClient struct{ resourcesClient }
 

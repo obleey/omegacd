@@ -811,8 +811,15 @@ func (e *Engine) Project(ctx context.Context, name string) (domain.ProjectState,
 		if _, ok := c.Labels[domain.ManagedLabel]; ok {
 			st.Managed = true
 		}
-		if o := c.Labels[domain.OwnerLabel]; o != "" && !slices.Contains(st.Owners, o) {
+		o := c.Labels[domain.OwnerLabel]
+		if o != "" && !slices.Contains(st.Owners, o) {
 			st.Owners = append(st.Owners, o)
+		}
+		if d := c.Labels[api.WorkingDirLabel]; o != "" && d != "" && !slices.Contains(st.Dirs[o], d) {
+			if st.Dirs == nil {
+				st.Dirs = map[string][]string{}
+			}
+			st.Dirs[o] = append(st.Dirs[o], d)
 		}
 	}
 	slices.Sort(st.Owners)

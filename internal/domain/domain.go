@@ -37,6 +37,9 @@ type ProjectState struct {
 	Exists  bool     // it has containers
 	Managed bool     // one of them carries ManagedLabel: an OmegaCD started it
 	Owners  []string // the OwnerLabel values on them, sorted, without repeats; none on containers from before M7-09
+	// Dirs are the working dirs (Compose's working_dir label) its containers run from, by their OwnerLabel; containers
+	// without an owner aren't in it (Q380)
+	Dirs map[string][]string
 }
 
 // ManagedByLabel=ManagedByValue marks every container OmegaCD creates, for people and other tools filtering on it.

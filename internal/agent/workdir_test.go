@@ -26,7 +26,7 @@ func (w *WorkDir) deploy(t *testing.T, src *source, a App, rev string, files map
 		t.Fatal(err)
 	}
 	a.Revision = rev
-	return w.Write(t.Context(), a, r)
+	return w.Write(t.Context(), a, r, nil)
 }
 
 func inode(t *testing.T, path string) uint64 {
