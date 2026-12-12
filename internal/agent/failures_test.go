@@ -398,6 +398,36 @@ func TestRestoreFailures(t *testing.T) {
 	}
 }
 
+// countingEngine counts the Syncs it is asked for.
+type countingEngine struct {
+	scriptedEngine
+	syncs *int
+}
+
+func (e countingEngine) Sync(context.Context, domain.Application, string, domain.SyncOptions) error {
+	*e.syncs++
+	return nil
+}
+
+// Q369: after a reboot, Podman leaves the containers that ran only created; Restore brings them up, whatever Health
+// the engine gives them, and says so. Running ones it leaves alone.
+func TestRestoreStartsCreatedContainers(t *testing.T) {
+	live := domain.LiveState{Health: domain.Healthy, Containers: []domain.Container{{ID: "c1", State: "running"}}}
+	syncs := 0
+	ag, src, logs := testRig(t, countingEngine{scriptedEngine{status: func() (domain.LiveState, error) { return live, nil }}, &syncs})
+	ctx := t.Context()
+	if err := ag.Deploy(ctx, App{Name: "web"}, src.revision("web", "r1", oneCompose), src.fetch, nil); err != nil || syncs != 1 {
+		t.Fatalf("deploy: %d Syncs, %v", syncs, err)
+	}
+	if err := ag.Restore(ctx); err != nil || syncs != 1 || !strings.Contains(logs.String(), "restore: nothing to do") {
+		t.Fatalf("running: %d Syncs, %v", syncs, err)
+	}
+	live = domain.LiveState{Health: domain.Progressing, Containers: []domain.Container{{ID: "c1", State: "created"}}} // as before Q369
+	if err := ag.Restore(ctx); err != nil || syncs != 2 || !strings.Contains(logs.String(), "msg=restoring filesMissing=false") {
+		t.Fatalf("only created: %d Syncs, %v\n%s", syncs, err, logs)
+	}
+}
+
 // reclaim leaves alone a folder that isn't there and refuses one outside the work dir, before asking the engine.
 func TestReclaimRefuses(t *testing.T) {
 	root := t.TempDir()

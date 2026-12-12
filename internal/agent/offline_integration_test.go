@@ -125,6 +125,53 @@ func TestAgentRestoresAfterReboot(t *testing.T) {
 	}
 }
 
+// Q369: after a reboot rootless Podman leaves the containers that ran only created, and nothing starts them: the
+// engine says Degraded, not Progressing, and Restore brings them up. Here the container is made again as created.
+func TestAgentRestoresCreatedContainers(t *testing.T) {
+	ag, src, _ := testAgent(t)
+	ctx := t.Context()
+	c, err := client.New(client.FromEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	name := appName(t)
+	t.Cleanup(func() { ag.Remove(context.Background(), name, true) })
+	files := map[string]string{"compose.yaml": "services:\n  web:\n    image: docker.io/library/busybox:1.36\n    command: [\"sleep\", \"3600\"]\n"}
+	if err := ag.Deploy(ctx, App{Name: name}, src.revision(name, "r1", files), src.fetch, nil); err != nil {
+		t.Fatal(err)
+	}
+	live, err := ag.Status(ctx, name)
+	if err != nil || len(live.Containers) != 1 {
+		t.Fatalf("deployed: %+v, %v", live, err)
+	}
+	insp, err := c.ContainerInspect(ctx, live.Containers[0].ID, client.ContainerInspectOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.ContainerRemove(ctx, insp.Container.ID, client.ContainerRemoveOptions{Force: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.ContainerCreate(ctx, client.ContainerCreateOptions{Name: strings.TrimPrefix(insp.Container.Name, "/"),
+		Config: insp.Container.Config, HostConfig: insp.Container.HostConfig}); err != nil {
+		t.Fatal(err)
+	}
+	live, err = ag.Status(ctx, name)
+	if err != nil || len(live.Containers) != 1 || live.Containers[0].State != "created" || live.Health != domain.Degraded {
+		t.Fatalf("a container only created: %+v, %v, want state created, Degraded", live, err)
+	}
+	if err := ag.Restore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "restored", func() bool {
+		live, _ := ag.Status(ctx, name)
+		return live.Health == domain.Healthy && len(live.Containers) == 1 && live.Containers[0].State == "running"
+	})
+	if n := reports(t, ag, triggerRestore); n != 1 {
+		t.Fatalf("%d restores in the outbox, want 1", n)
+	}
+}
+
 func TestAgentSelfHealsOffline(t *testing.T) {
 	ag, src, recipient := testAgent(t)
 	ctx, cancel := context.WithCancel(t.Context())
