@@ -210,6 +210,7 @@ setup $CP "$CPD" compose.yaml "$CPD/proxy/caddy.yaml:$T/caddy-ports.yaml:$T/cp-c
 check "install.sh full with a domain sets up Caddy: the domain, its Caddyfile and COMPOSE_FILE in .env (Q401)" \
   'grep -qx OMEGACD_DOMAIN=omegacd-e2e.localhost "$CPD/.env" && grep -qx OMEGACD_CADDYFILE=Caddyfile "$CPD/.env" &&
    grep -qx COMPOSE_FILE=compose.yaml:proxy/caddy.yaml "$CPD/.env" && [ -f "$CPD/proxy/Caddyfile.cloudflare" ] &&
+   grep -q "^  publicURL: https://omegacd-e2e.localhost #" "$CPD/omegacd.yaml" && curl -s $API/version | grep -q "\"publicURL\":\"https://omegacd-e2e.localhost\"" &&
    (cd "$CPD" && env -u COMPOSE_FILE -u COMPOSE_PROJECT_NAME docker compose -p $CP ps --services 2>/dev/null) | grep -qx caddy || { cat "$T/install.out"; false; }'
 check "and, the certificate not valid in time, says the likely causes and leaves it running (Q401)" \
   'grep -q "https://omegacd-e2e.localhost doesn.t answer with a valid certificate yet" "$T/install.out" && grep -q "ports 80 and 443 must be open" "$T/install.out" &&

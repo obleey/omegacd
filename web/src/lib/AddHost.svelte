@@ -2,7 +2,7 @@
 	// Add Host (M5-01, Q37, Q43): a name, the command that enrolls its Agent with a single-use invite, a live wait for
 	// the Agent, its fingerprint compared, Approve.
 	import { api, enc, errMsg, get } from './api.ts';
-	import { agentCommand, composeAgent, httpWarning, installAgent, installAsks } from './addhost.ts';
+	import { agentCommand, composeAgent, httpWarning, installAgent, installAsks, reachWarning } from './addhost.ts';
 	import Dialog from './Dialog.svelte';
 	import { when } from './display.svelte.ts';
 	import Icon from './Icon.svelte';
@@ -19,14 +19,21 @@
 	let error = $state('');
 	let busy = $state(false);
 	let version = $state('');
+	let port = $state('');
+	let publicURL = $state('');
 	let now = $state(Date.now());
 
 	$effect(() => {
 		if (!open) return;
 		name = invite = expiresAt = error = '';
 		url = location.origin;
-		get<{ version: string }>('/version')
-			.then((r) => (version = r.version))
+		get<{ version: string; port?: string; publicURL?: string }>('/version')
+			.then((r) => {
+				version = r.version;
+				port = r.port ?? '';
+				publicURL = r.publicURL ?? '';
+				if (publicURL && url === location.origin) url = publicURL; // the configured address first (Q403)
+			})
 			.catch(() => {}); // the image is then :latest
 		const t = setInterval(() => (now = Date.now()), 1000);
 		return () => clearInterval(t);
@@ -34,7 +41,7 @@
 
 	let host = $derived(invite ? live.hosts[name] : undefined);
 	let expired = $derived(!!expiresAt && !host?.fingerprint && now > new Date(expiresAt).getTime());
-	let warning = $derived(httpWarning(url.trim()));
+	let warning = $derived(httpWarning(url.trim()) || reachWarning(url.trim(), port, publicURL));
 	let command = $derived(
 		tab === 'install' ? installAgent(url.trim(), invite, version) : tab === 'cli' ? agentCommand(url.trim(), invite) : composeAgent(url.trim(), invite, version)
 	);

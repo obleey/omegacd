@@ -185,3 +185,11 @@ func TestConfigExample(t *testing.T) {
 		t.Error("a write failing")
 	}
 }
+
+func TestListenPort(t *testing.T) {
+	for addr, want := range map[string]string{":8080": "8080", "127.0.0.1:18080": "18080", "[::1]:9": "9", "nonsense": ""} {
+		if got := listenPort(addr); got != want {
+			t.Errorf("%s: %q, want %q", addr, got, want)
+		}
+	}
+}

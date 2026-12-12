@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { agentCommand, composeAgent, httpWarning, imageTag, installAgent, installAsks } from './addhost.ts';
+import { agentCommand, composeAgent, httpWarning, imageTag, installAgent, installAsks, reachWarning } from './addhost.ts';
 
 test('the image is this version, a development build the latest release', () => {
 	assert.equal(imageTag('v0.2.0'), '0.2.0');
@@ -52,4 +52,15 @@ test('Agents connect over https, or plain http to their own machine', () => {
 	assert.equal(httpWarning('http://[::1]:8080'), '');
 	assert.match(httpWarning('http://cd.example.com'), /https only/);
 	assert.match(httpWarning('not a url'), /Not an address/);
+});
+
+test('Add Host warns of an address the Host can\'t reach: a tunnel on this computer, not the public one (Q403)', () => {
+	assert.match(reachWarning('http://localhost:8090', '8080', ''), /localhost:8090 looks like a tunnel or proxy on your computer/);
+	assert.match(reachWarning('http://127.0.0.1:80', '8080', ''), /tunnel or proxy/);
+	assert.equal(reachWarning('http://127.0.0.1:8080', '8080', ''), '', 'its own port: an Agent on its machine');
+	assert.equal(reachWarning('http://localhost:8090', '', ''), '', 'the port unknown');
+	assert.match(reachWarning('https://other.example.com', '8080', 'https://cd.example.com'), /public one is https:\/\/cd.example.com/);
+	assert.equal(reachWarning('https://cd.example.com/', '8080', 'https://cd.example.com'), '');
+	assert.equal(reachWarning('https://cd.example.com', '8080', ''), '');
+	assert.equal(reachWarning('not a url', '8080', ''), '');
 });

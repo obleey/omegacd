@@ -47,6 +47,25 @@ export function composeAgent(url: string, invite: string, version: string): stri
 	].join('\n');
 }
 
+/** Why the Host may not reach url (Q403): a loopback address on another port than the Control Plane's own is a
+ * tunnel or proxy on this browser's computer; an address other than the configured public one may be one too. "" when
+ * neither. port: the Control Plane's listen port; publicURL: controlPlane.publicURL, "" when not set. */
+export function reachWarning(url: string, port: string, publicURL: string): string {
+	let u: URL;
+	try {
+		u = new URL(url);
+	} catch {
+		return ''; // httpWarning says it
+	}
+	const loopback = u.hostname === 'localhost' || u.hostname === '[::1]' || /^127\./.test(u.hostname);
+	const p = u.port || (u.protocol === 'https:' ? '443' : '80');
+	if (loopback && port && p !== port)
+		return `The Host must reach this address: ${u.host} looks like a tunnel or proxy on your computer (OmegaCD listens on port ${port}).`;
+	if (publicURL && u.origin !== new URL(publicURL).origin)
+		return `The Host must reach this address; OmegaCD's public one is ${publicURL} (controlPlane.publicURL).`;
+	return '';
+}
+
 /** Why an Agent would refuse url (Q95, Q160): it connects over https only, except to its own machine; "" when fine. */
 export function httpWarning(url: string): string {
 	let u: URL;

@@ -41,6 +41,8 @@ type Section struct {
 var Sections = []Section{
 	{"controlPlane", "omegacd server, and omegacd reset-admin-password", []Setting{
 		{Key: "addr", Env: "OMEGACD_ADDR", Default: ":8080", Help: "listen address"},
+		{Key: "publicURL", Env: "OMEGACD_PUBLIC_URL", Unset: "the browser's address",
+			Help: "where Hosts and people reach OmegaCD, e.g. https://omegacd.example.com: Add Host's default"},
 		{Key: "data", Env: "OMEGACD_DATA", Default: "/data", Help: "database, Git cache and rendered files"},
 		{Key: "ageKeyFile", Env: "OMEGACD_AGE_KEY_FILE", Default: "/etc/omegacd/age.key",
 			Help: "the Master Key, made at the first start: back it up apart from the data"},

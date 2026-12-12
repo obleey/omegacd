@@ -285,6 +285,8 @@ func run(log *slog.Logger) error {
 			},
 			Source:              src,
 			SourceURL:           os.Getenv("OMEGACD_SOURCE_SERVER"),
+			PublicURL:           os.Getenv("OMEGACD_PUBLIC_URL"),
+			ListenPort:          listenPort(addr),
 			WebhookSecret:       os.Getenv("OMEGACD_WEBHOOK_SECRET"),
 			WebhookParse:        source.ParseWebhook,
 			TrustedProxies:      proxies,
@@ -478,6 +480,12 @@ func pollInterval(v string) (time.Duration, error) {
 		return 0, fmt.Errorf("OMEGACD_POLL_INTERVAL must be a duration like 3m, or 0 to turn polling off, not %q", v)
 	}
 	return d, nil
+}
+
+// listenPort is addr's port (":8080" → "8080"), for Add Host (Q403); "" when addr names none.
+func listenPort(addr string) string {
+	_, port, _ := net.SplitHostPort(addr)
+	return port
 }
 
 // warnPlatform says at the Agent's start that goos is for development only, on macOS (Q61, Q149).

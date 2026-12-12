@@ -1388,3 +1388,9 @@ and a delete with volumes would remove the other's data.
   the user reached from `SSH_CONNECTION` (`-p PORT` unless 22) and the login before sudo (`logname`, else `SUDO_USER`,
   else `id -un`): `ssh -p 4022 -L 8080:127.0.0.1:PORT USER@ADDRESS`; otherwise `YOUR_USER@THIS_SERVER`, saying what to
   fill in, with the default route's source address as a hint.
+- **Q403** (finding 34) Add Host's address field starts with `controlPlane.publicURL` (`OMEGACD_PUBLIC_URL`, new: no
+  earlier setting named the Control Plane's public address) where it is set, else the browser's origin; `install.sh`
+  sets it to `https://DOMAIN` with a domain (Q401). The dialog warns next to the field when the address is loopback on
+  another port than the Control Plane's own ("localhost:8090 looks like a tunnel or proxy on your computer"), or
+  differs from the configured public one. `/api/version` carries both, `publicURL` and `port`: a public address and a
+  port, nothing secret.

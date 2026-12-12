@@ -226,9 +226,10 @@ are dropped before v0.2.0, an older install's moved into the file once (Q395). `
 whole file commented (Q396), `omegacd config show` the settings in effect. With it, the Agent's Compose file becomes
 `deploy/compose.agent.yaml` (Q397), the .deb runs a standalone Source Server (Q398, finding 32), `install.sh`
 colors its output on a terminal (Q399), and the Control Plane listens on loopback only (Q400, finding 33): `install.sh`
-sets up HTTPS for a domain given, or prints the SSH tunnel to reach it (Q401, Q402).
+sets up HTTPS for a domain given, or prints the SSH tunnel to reach it (Q401, Q402); Add Host starts with the
+configured public address and warns of a tunnel's (Q403, finding 34).
 
-**Decisions:** Q389–Q402 (2026-12-12 – 2026-12-13).
+**Decisions:** Q389–Q403 (2026-12-12 – 2026-12-13).
 
 **Done when:** every process reads its section, with the environment overriding; the mode check, unknown keys,
 `config show` and `config example` tested, README → Configuration's tables checked against the code's; `install.sh`

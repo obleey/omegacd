@@ -203,6 +203,7 @@ install_compose() {
 	while IFS= read -r l; do [ -z "$l" ] || set -- "$@" --set "$l"; done <<EOF
 $old
 EOF
+	[ -z "$proxy" ] || set -- "$@" --default "OMEGACD_PUBLIC_URL=https://$OMEGACD_DOMAIN" # Add Host's default (Q403)
 	settings omegacd.yaml "$@"
 	gid=$(share omegacd.yaml)
 	# the Control Plane makes its Master Key at its first start, in the omegacd-keys volume, and keeps it (Q115); a rerun

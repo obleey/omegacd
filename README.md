@@ -407,7 +407,9 @@ OMEGACD_AGENT_CONTROL_PLANE=https://omegacd.example.com OMEGACD_AGENT_INVITE=ome
 omegacd host approve web-1 SHA256:…          # after comparing the fingerprint the Agent printed with host list's
 ```
 
-In the UI it is **Hosts → Add Host**: name the Host, copy the commands that run its Agent (`install.sh`'s one-liner,
+In the UI it is **Hosts → Add Host**: name the Host (its address field starts with `publicURL` from
+[`omegacd.yaml`](#configuration), else the browser's, and warns of one the Host can't reach, such as `localhost:8090`
+from an SSH tunnel), copy the commands that run its Agent (`install.sh`'s one-liner,
 in a container with [`deploy/agent.yaml`](#the-agent-in-a-container), or the command line with `omegacd` installed), and
 watch it connect; compare the fingerprint it shows with the one
 the Agent printed, and **Approve**. **Cancel** removes the Host with its invite (and the key of an Agent that enrolled
@@ -818,6 +820,7 @@ The keys, from the code's own table (`go test ./internal/config` checks this one
 | Key | Environment | Default | |
 | --- | --- | --- | --- |
 | `addr` | `OMEGACD_ADDR` | `:8080` | listen address |
+| `publicURL` | `OMEGACD_PUBLIC_URL` | *the browser's address* | where Hosts and people reach OmegaCD, e.g. https://omegacd.example.com: Add Host's default |
 | `data` | `OMEGACD_DATA` | `/data` | database, Git cache and rendered files |
 | `ageKeyFile` | `OMEGACD_AGE_KEY_FILE` | `/etc/omegacd/age.key` | the Master Key, made at the first start: back it up apart from the data |
 | `pollInterval` | `OMEGACD_POLL_INTERVAL` | `3m` | how often Git is polled (a Go duration); 0: webhooks only |

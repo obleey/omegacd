@@ -51,7 +51,7 @@ func TestUpdate(t *testing.T) {
 		map[string]string{"OMEGACD_POLL_INTERVAL": "9m", "OMEGACD_DATA": "/d"}, []string{"controlPlane"}, "v2")
 	s := string(b)
 	for _, want := range []string{"# mine\ncontrolPlane:\n  pollInterval: 1m # every minute\n  addr: :1 # listen address (OMEGACD_ADDR)\n  # logLevel: info\n  logLevel: debug ",
-		"  # new in v2\n  data: /d # database", "# the Agent\nagent:\n  invite: x\n  # new in v2\n  # controlPlane:", "\n# new in v2\n\nsourceServer: # omegacd source-server\n  # addr: :9090"} {
+		"  # new in v2\n  # publicURL: # ", "\n  data: /d # database", "# the Agent\nagent:\n  invite: x\n  # new in v2\n  # controlPlane:", "\n# new in v2\n\nsourceServer: # omegacd source-server\n  # addr: :9090"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("no %q in\n%s", want, s)
 		}
