@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"strings"
 	"testing"
@@ -45,10 +46,11 @@ func TestPullRefused(t *testing.T) {
 	if err == nil || err.Error() != want || !errors.Is(err, docker) {
 		t.Errorf("no credential (Docker):\n got %v\nwant %s", err, want)
 	}
-	creds := []domain.RegistryCredential{{Registry: "ghcr.io", Username: "u", Password: "s3cret-pw"}}
+	pw := rand.Text() // generated per run, never a literal
+	creds := []domain.RegistryCredential{{Registry: "ghcr.io", Username: "u", Password: pw}}
 	err = pullRefused(ctx, c, p, creds, podman)
 	if err == nil || !strings.HasPrefix(err.Error(), "pulling ghcr.io/obleey/omegacd-rw-probe:1: ghcr.io refused the credential for it: "+
-		"check it in Settings → Registry credentials: unable to copy from source") || strings.Contains(err.Error(), "s3cret-pw") {
+		"check it in Settings → Registry credentials: unable to copy from source") || strings.Contains(err.Error(), pw) {
 		t.Errorf("a credential sent (Podman): %v", err)
 	}
 	hub := &types.Project{Services: types.Services{"web": {Name: "web", ContainerSpec: types.ContainerSpec{Image: "acme/private:1"}}}}
