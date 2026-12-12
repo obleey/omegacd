@@ -48,7 +48,7 @@ check "the image builds from the Dockerfile" 'docker buildx build -q --load --bu
 printf 'tls:\n  stores:\n    default:\n      defaultCertificate: {certFile: /tls/fullchain.pem, keyFile: /tls/privkey.pem}\n' > "$T/tls/traefik.yaml"
 
 for p in $PROXIES; do
-  mkdir -p "$T/$p" && cp "$ROOT/deploy/compose.yaml" "$T/$p/" && cp -R "$ROOT/deploy/proxy" "$T/$p/"
+  mkdir -p "$T/$p" && cp "$ROOT/deploy/compose.yaml" "$T/$p/" && cp -R "$ROOT/deploy/proxy" "$T/$p/" && touch "$T/$p/known_hosts" # as install.sh's
   printf 'OMEGACD_IMAGE=%s\nOMEGACD_PORT=%s\nOMEGACD_DOMAIN=localhost\nOMEGACD_PROXY_NET=%s\nOMEGACD_TLS_DIR=%s\nOMEGACD_ACME_EMAIL=e2e@example.com\n' \
     $IMAGE ${PORT[$p]} ${NET[$p]} "$T/tls" > "$T/$p/.env"
   { printf 'services:\n  omegacd:\n    environment: {OMEGACD_LOG_LEVEL: debug}\n'
@@ -62,6 +62,11 @@ for p in $PROXIES; do
   dc $p up -d --quiet-pull > "$T/$p/up.log" 2>&1 &
 done
 wait
+out=$(docker run --rm -e OMEGACD_DOMAIN=omegacd.example.com -v "$ROOT/deploy/proxy/Caddyfile.cloudflare:/etc/caddy/Caddyfile:ro" \
+  caddy:2.10 caddy validate --config /etc/caddy/Caddyfile 2>&1)
+check "caddy: the Cloudflare variant is a valid Caddyfile (M7-04 row 1)" 'echo "$out" | grep -q "Valid configuration" || { echo "$out" | tail -5; false; }'
+check "caddy.yaml takes it from OMEGACD_CADDYFILE" \
+  'OMEGACD_CADDYFILE=Caddyfile.cloudflare dc caddy config 2>/dev/null | grep -q "source: .*/proxy/Caddyfile.cloudflare"'
 for p in $PROXIES; do
   CA[$p]=$T/tls/ca.pem
   if [ $p = caddy ]; then # Caddy's own CA for localhost, made at its start
