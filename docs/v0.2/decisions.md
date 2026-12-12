@@ -1288,3 +1288,12 @@ and a delete with volumes would remove the other's data.
 - **Q382** (row 12) Every delete shows "Deleting" live from its start: the Application's view carries how it is
   deleted while the delete runs (as well as while it waits for an offline Host, Q83), and an event goes out as it
   starts, so a stack slow to stop shows it; a removal that fails clears it, its error shown as before.
+- **Q383** (row 9) One Agent per machine. The Agent reads the machine's ID (`/etc/machine-id`, else
+  `/var/lib/dbus/machine-id`; `OMEGACD_AGENT_MACHINE_ID_FILE` instead, for tests) and sends its sha256 in its Hello
+  (field 11, `machine`; the ID itself never leaves the machine). `deploy/agent.yaml` mounts the Host's
+  `/etc/machine-id` read-only (`OMEGACD_MACHINE_ID_FILE` picks another). The Control Plane records each Host's machine
+  (that hash) and refuses an enrollment (before the invite is used, said on the invited Host) or a connection (said
+  on the Host's Agent) whose machine is another Host's: "this machine already runs the Agent of Host NAME: one Agent
+  per machine (Q383)". The same Host's Agent (reinstalled with its keys, a rotated key) is fine; a Host deleted frees
+  its machine. An Agent without a machine (macOS, an older Agent) isn't checked, said at Info once per Host; the hash
+  is logged at Debug only.
