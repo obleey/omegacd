@@ -85,7 +85,7 @@ From M6-06 (Q284): the Control Plane once through Cloudflare, proxied DNS in fro
 Agents connect and stay, the CLI with an API token works, and `host allow` sees real client addresses once the README's
 Cloudflare step is done.
 
-Found in the run so far (2026-12-12, `v0.2.0-rc.1`, issue #62; decisions Q350–Q376), fixed for rc.2 on
+Found in the run so far (2026-12-12, `v0.2.0-rc.1`, issue #62; decisions Q350–Q377), fixed for rc.2 on
 `fix/m7-04-install-folder`: `install.sh` full makes its folder in `/opt` with sudo (Q264), keeps `.env` on a rerun but
 the image and the port (Q267), names `http://127.0.0.1:PORT` and the proxy instead of a short hostname, and writes the
 `known_hosts` that `deploy/compose.yaml` now mounts into the Source Server, whose missing file is said in OmegaCD's
@@ -95,7 +95,8 @@ registry refused names the image, the registry and what to do (Q370); the Compos
 settings from `.env`, and `install.sh` makes a webhook secret there (Q371); a failed login and a refused webhook are
 logged (Q372, Q373: findings 9 and 18, first planned for M7-08, fixed in M7-04's rc.2 PR); a rollback on the Host says
 so in History (Q374); an App of Apps' Sync says what it did to its children, and its empty folder goes with its last
-child (Q376); `deploy/proxy/Caddyfile.cloudflare`; README: fetching `deploy/proxy`, `COMPOSE_FILE`, DNS caching,
+child (Q376); a copy of a Host's state that locks it no longer shows as the Host, and the lock shows both machines
+(Q377); `deploy/proxy/Caddyfile.cloudflare`; README: fetching `deploy/proxy`, `COMPOSE_FILE`, DNS caching,
 rootless engines' disks, sops' example content, `agent rollback` with the user unit (Q375).
 
 **Done when:** every row of that checklist is run and recorded in TESTING.md with what was found and fixed.

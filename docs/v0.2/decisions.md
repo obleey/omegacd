@@ -1264,3 +1264,10 @@ and a delete with volumes would remove the other's data.
   "synced to SHA; created a; updated b; c not in Git (Prune off)", or "…; pruned c (volumes kept)", names sorted;
   just "synced to SHA" when nothing changed. The Agent removes the App of Apps' folder in its work dir with its last
   child, only when empty.
+- **Q377** (row 9) A connection refused or locking the Host never overwrites the Host's recorded facts (hostname,
+  engine and version, OS/arch, work dir): the lock is decided before they are recorded, and an Agent refused for its
+  version records only its version and why. The lock records each connection's own facts beside its address and
+  since when, and the Hosts page shows them side by side, so whoever unlocks can tell the Host's Agent from a copy.
+  README → Security: the Agent's state dir (`signing.key`, `host.key`, the cache of deployed Revisions, secrets still
+  encrypted but readable with `host.key`) is as sensitive as the secrets; the lock only keeps a copy from the Control
+  Plane.
