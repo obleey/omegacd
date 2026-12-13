@@ -442,9 +442,12 @@ func runAgent(log *slog.Logger) error {
 		return fmt.Errorf("the Agent's database %s: %w", filepath.Join(cfg.StateDir, "agent.db"), err)
 	}
 	detected, err := agent.DetectEngine(ctx)
-	if err != nil {
+	switch {
+	case ctx.Err() != nil: // stopped while asking: the stopping line says so, not a missing engine (M7-04 finding 46, Q434)
+		return nil
+	case err != nil:
 		log.Warn("no container engine reachable (DOCKER_HOST or the default socket)", "err", err)
-	} else {
+	default:
 		log.Info("container engine", "engine", detected.Name, "version", detected.Version, "rootless", detected.Rootless,
 			"os", detected.OS, "arch", detected.Arch)
 	}

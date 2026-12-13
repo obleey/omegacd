@@ -188,6 +188,19 @@ func TestWatchAndRunCheckEveryApplication(t *testing.T) {
 	}
 }
 
+// A stop during the restore isn't its failure: nothing is logged, the stopping line says why (M7-04 finding 46, Q434).
+func TestRunStoppedDuringRestoreLogsNothing(t *testing.T) {
+	ag, _, logs := testRig(t, watchEngine{})
+	ctx, cancel := context.WithCancel(t.Context())
+	ag.db.SaveApp(ctx, App{Name: "web"})
+	ag.db.Close()
+	cancel()
+	ag.Run(ctx)
+	if strings.Contains(logs.String(), "restore failed") {
+		t.Fatalf("logs:\n%s", logs.String())
+	}
+}
+
 // A folder it can't delete fails the removal, which keeps the Application.
 func TestRemoveFolderFails(t *testing.T) {
 	if os.Getuid() == 0 {

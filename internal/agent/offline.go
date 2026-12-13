@@ -310,13 +310,13 @@ func (ag *Agent) Run(ctx context.Context) error {
 				mu.Lock()
 				delete(pending, app)
 				mu.Unlock()
-				if err := ag.selfHeal(ctx, app); err != nil {
+				if err := ag.selfHeal(ctx, app); err != nil && ctx.Err() == nil { // stopping: the stopping line says so (Q434)
 					ag.log.Error("self-heal failed; the next change to its containers tries again", "app", app, "err", err)
 				}
 			})
 		})
 	}()
-	if err := ag.Restore(ctx); err != nil {
+	if err := ag.Restore(ctx); err != nil && ctx.Err() == nil { // a stop during it isn't its failure (Q434)
 		ag.log.Error("restore failed; fix the cause, then restart the Agent to try again", "err", err)
 	}
 	return <-watching
