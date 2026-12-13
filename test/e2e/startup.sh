@@ -10,13 +10,14 @@ check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fail=1; fi; 
 cleanup() { kill $HOLD 2>/dev/null; wait $HOLD 2>/dev/null; rm -rf "$T"; }
 trap cleanup EXIT
 
-# refuses NAME WANT ENV... -- ARGS: omegacd, started with ENV and ARGS, exits non-zero with WANT in an Error line
+# refuses NAME WANT ENV... -- ARGS: omegacd, started with ENV and ARGS, exits non-zero with WANT in an Error line; one
+# that starts instead is stopped after a minute and fails (not a run waiting on it for ever)
 refuses() {
   local name=$1 want=$2 envs=() out rc
   shift 2
   while [ $# -gt 0 ] && [ "$1" != -- ]; do envs+=("$1"); shift; done
   shift
-  out=$(env "${envs[@]}" "$BIN" "$@" 2>&1); rc=$?
+  out=$(timeout 60 env "${envs[@]}" "$BIN" "$@" 2>&1); rc=$?
   if [ $rc -ne 0 ] && printf '%s\n' "$out" | grep "level=ERROR" | grep -qF -- "$want"; then
     echo "PASS  $name"
   else
@@ -73,6 +74,7 @@ check "the Agent without an engine to talk to says so, and runs" 'grep -q "level
 check "and stops cleanly when asked" '[ $rc -eq 0 ]'
 
 # omegacd.yaml (Q389–Q396): the settings file read, refused when others may read it, a key misspelt, an env file of before
+unset XDG_CONFIG_HOME # the user's folder from HOME below (GitHub's runners set it, and it wins over HOME)
 H=$T/home && mkdir -p "$H/.config/omegacd"
 "$BIN" config example > "$T/example.yaml" 2>"$T/example.err"
 check "config example prints the whole file, every key commented, setting nothing" \
