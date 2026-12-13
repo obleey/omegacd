@@ -9,7 +9,8 @@
 # failed on, while fixing. Before a push, the whole suite on every target. The whole suite ends with a real reboot of
 # the server (the Agent's systemd units, Q249); --reboot adds it after CMD too (make gate).
 # A target that fails is stopped (and cleaned) at its first failure; the others go on. Each run cleans up before and
-# after itself: everything but Forgejo and the image cache.
+# after itself: everything but Forgejo and the image cache. The suite runs on the server apart from the ssh session
+# (detached): a dropped connection reconnects and the run goes on.
 set -eu
 repo=$(cd "$(dirname "$0")/.." && pwd)
 infra=${OMEGACD_TESTINFRA:-$(dirname "$repo")/omegacd-testinfra}
@@ -57,8 +58,37 @@ run() {
   [ -n "$only" ] && cmd=$only
   echo "=== $t: $cmd"
   # a login shell: Go on the PATH; TMPDIR on the server's disk; the user's runtime dir for its rootless Podman
-  on "$t" bash -lc "export TMPDIR=/tmp XDG_RUNTIME_DIR=/run/user/\$(id -u) ENGINES='$engines'; cd ~/omegacd && $cmd" || return 1
+  detached "$t" "export TMPDIR=/tmp XDG_RUNTIME_DIR=/run/user/\$(id -u) ENGINES='$engines'; cd ~/omegacd && $cmd" || return 1
   [ -z "$reboot" ] || reboot "$t"
+}
+
+# detached TARGET CMD: runs CMD (in a login shell) on the server apart from this ssh session, and follows its output
+# here. A dropped connection (this Mac's network) doesn't end the run: it reconnects and goes on from the last byte it
+# got. ~/omegacd-run.rc holds the run's exit code once it has ended; stop's pkill ends it like any other run.
+detached() {
+  local t=$1 got=$logs/omegacd-test-$1.got rc s
+  : >"$got"
+  on "$t" bash -c 'cd ~ && rm -f omegacd-run.log omegacd-run.rc
+    setsid nohup bash -c '\''bash -lc "$1" >~/omegacd-run.log 2>&1; echo $? >~/omegacd-run.rc'\'' _ "$1" </dev/null >/dev/null 2>&1 &
+    echo $! >omegacd-run.pid' _ "$2" || return 1
+  while :; do
+    on "$t" bash -c 'cd ~; tail -c +$(($1 + 1)) -F omegacd-run.log 2>/dev/null & p=$!
+      while [ ! -f omegacd-run.rc ] && kill -0 "$(cat omegacd-run.pid)" 2>/dev/null; do sleep 2; done; sleep 2; kill $p' \
+      _ "$(wc -c <"$got")" | tee -a "$got"
+    # 0: it has ended (its exit code); 10: still running, only the connection dropped; 11: it died; 255: no connection
+    s=0 rc=$(on "$t" bash -c 'cd ~; [ -f omegacd-run.rc ] && { cat omegacd-run.rc; exit 0; }
+      kill -0 "$(cat omegacd-run.pid)" 2>/dev/null && exit 10; exit 11' 2>/dev/null) || s=$?
+    case $s in
+    0) break ;;
+    10) echo "=== $t: reconnected"; continue ;;
+    11) echo "=== $t: the run ended without an exit code"; return 1 ;;
+    esac
+    echo "=== $t: lost the connection, reconnecting"
+    for _ in $(seq 60); do sleep 10; on "$t" true 2>/dev/null && continue 2; done
+    echo "=== $t: no connection for 10 minutes"; return 1
+  done
+  rm -f "$got"
+  return "$rc"
 }
 
 # After the suite, one real reboot (Q249): the system unit and the rootless Docker user unit, an app each, must come
