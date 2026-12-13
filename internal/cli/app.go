@@ -51,7 +51,11 @@ func (c *CLI) appList(ctx context.Context, args []string) error {
 		if a.DeployedSHA != "" {
 			rev += " (" + shortSHA(a.DeployedSHA) + ")"
 		}
-		rows = append(rows, []string{indent + a.Name, a.Kind, hostsOf(a, ","), string(a.SyncStatus), string(a.Health), rev, lastOp})
+		health := string(a.Health)
+		if a.HostOffline { // its last known Health (Q185), not what runs now (Q428)
+			health += " (offline)"
+		}
+		rows = append(rows, []string{indent + a.Name, a.Kind, hostsOf(a, ","), string(a.SyncStatus), health, rev, lastOp})
 		for _, ch := range apps {
 			if ch.Parent == a.Name {
 				add(ch, indent+"  ")

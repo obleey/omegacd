@@ -130,7 +130,7 @@ func TestListAndGet(t *testing.T) {
 	apps := []domain.AppView{
 		{Application: domain.Application{Name: "web", Kind: "compose", Host: "local", Parent: "platform", TargetRevision: "main"}, SyncStatus: domain.Synced, Health: domain.Healthy, DeployedSHA: "abcdef123456"},
 		{Application: domain.Application{Name: "platform", Kind: "apps", Host: "local", TargetRevision: "main"}, SyncStatus: domain.OutOfSync, Health: domain.Progressing},
-		{Application: domain.Application{Name: "api", Kind: "compose", Host: "edge"}, SyncStatus: domain.Unknown, Health: domain.Missing,
+		{Application: domain.Application{Name: "api", Kind: "compose", Host: "edge"}, SyncStatus: domain.Unknown, Health: domain.Missing, HostOffline: true,
 			LastOperation: &domain.SyncOperation{ID: 3, Phase: domain.OpFailed, StartedAt: time.Now()}},
 	}
 	left, seen := time.Date(2026, 11, 18, 9, 0, 0, 0, time.UTC), time.Date(2026, 11, 18, 8, 59, 0, 0, time.UTC)
@@ -167,7 +167,9 @@ func TestListAndGet(t *testing.T) {
 		!strings.HasPrefix(lines[2], "platform ") || !strings.HasPrefix(lines[3], "  web ") {
 		t.Fatalf("list output:\n%s", r.stdout)
 	}
-	if !strings.Contains(lines[3], "main (abcdef1)") || !strings.Contains(lines[1], "Failed") {
+	// Q428: the last known Health of an offline Host's Application, said to be that
+	if !strings.Contains(lines[3], "main (abcdef1)") || !strings.Contains(lines[1], "Failed") || !strings.Contains(lines[1], "Missing (offline)") ||
+		strings.Contains(lines[3], "offline") {
 		t.Fatalf("list columns:\n%s", r.stdout)
 	}
 

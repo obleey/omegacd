@@ -1772,6 +1772,10 @@ func TestAgentViews(t *testing.T) {
 	ag.mu.Lock()
 	ag.offline = true
 	ag.mu.Unlock()
+	// M7-04 finding 41: read before its next reconcile, the view already says its Host is offline, its last known Health kept
+	if v, err := r.c.GetApp(ctx, a.Name); err != nil || !v.HostOffline || !v.HostOfflineSince.Equal(left) || v.Health != domain.Healthy {
+		t.Fatalf("offline before a reconcile: %v %v %s %v", v.HostOffline, v.HostOfflineSince, v.Health, err)
+	}
 	v = r.c.reconcile(ctx, a)
 	// Q184: since when and as of when, as times for the viewer to write; the last known Health kept (Q185)
 	if v.Health != domain.Healthy || !v.HostOffline || !v.HostOfflineSince.Equal(left) || !v.StateAt.Equal(reported) ||
@@ -1786,6 +1790,9 @@ func TestAgentViews(t *testing.T) {
 	ag.mu.Lock()
 	ag.offline = false
 	ag.mu.Unlock()
+	if v, err := r.c.GetApp(ctx, a.Name); err != nil || v.HostOffline || !v.HostOfflineSince.IsZero() {
+		t.Fatalf("back online before a reconcile: %v %v %v", v.HostOffline, v.HostOfflineSince, err)
+	}
 	hosts, _ = r.c.ListHosts(ctx)
 	if hs := hosts[i].Status; !hs.Connected || hs.Error != "" {
 		t.Fatalf("host card online: %+v", hs)
