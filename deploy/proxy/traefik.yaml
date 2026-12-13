@@ -6,8 +6,6 @@
 # clashes with a network you have, set another in .env: OMEGACD_PROXY_NET=172.30.254 (the first three numbers).
 services:
   omegacd:
-    ports: !override # this machine only: an Agent beside it (Q238); everyone else through Traefik
-      - "127.0.0.1:${OMEGACD_PORT:-8080}:8080"
     environment:
       OMEGACD_TRUSTED_PROXIES: ${OMEGACD_PROXY_NET:-172.30.255}.2
     networks:

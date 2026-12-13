@@ -3,6 +3,7 @@ package importer
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"math"
 	"os"
@@ -369,5 +370,36 @@ func TestParseInfo(t *testing.T) {
 	want := map[string]Info{"conf": {'d', 4096}, "app.ini": {'f', 120}, "secret dir": {'d', math.MaxInt64}, "gone": {'-', 0}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v", got)
+	}
+}
+
+// Q394: a Control Plane's stack: its omegacd.yaml becomes omegacd.sops.yaml with only the secret keys encrypted, the
+// rest readable in Git; a file of that name that isn't OmegaCD's settings is encrypted whole.
+func TestImportControlPlaneSettings(t *testing.T) {
+	id, _ := age.GenerateX25519Identity()
+	whs, other := rand.Text(), rand.Text()
+	d := "/opt/omegacd"
+	h := &fakeHost{stacks: []Stack{{Name: "omegacd", Dir: d, Files: []string{"compose.yaml"}}}, files: map[string]string{
+		d + "/compose.yaml": "services:\n  omegacd:\n    image: ghcr.io/obleey/omegacd:0.2.0\n    volumes:\n" +
+			"      - ./omegacd.yaml:/config/omegacd.yaml:ro\n      - ./app/omegacd.yaml:/etc/app.yaml:ro\n",
+		d + "/omegacd.yaml":     "controlPlane:\n  pollInterval: 1m\n  webhookSecret: " + whs + "\n",
+		d + "/app/omegacd.yaml": "db:\n  password: " + other + "\n",
+	}}
+	repo := t.TempDir()
+	report, err := run(t, h, opts{Repo: repo, HostName: "cp", Recipients: func() ([]string, error) { return []string{id.Recipient().String()}, nil }})
+	if err != nil {
+		t.Fatalf("%v\n%s", err, report)
+	}
+	app := filepath.Join(repo, "apps", "omegacd")
+	enc, _ := os.ReadFile(filepath.Join(app, "omegacd.sops.yaml"))
+	if s := string(enc); strings.Contains(s, whs) || !strings.Contains(s, "pollInterval: 1m") || !strings.Contains(s, "webhookSecret: ENC[") {
+		t.Errorf("omegacd.sops.yaml, its secret alone encrypted:\n%s\n%s", s, report)
+	}
+	whole, _ := os.ReadFile(filepath.Join(app, "app", "omegacd.sops.yaml"))
+	if s := string(whole); strings.Contains(s, other) || !strings.Contains(s, "password: ENC[") {
+		t.Errorf("another omegacd.yaml, encrypted whole:\n%s", s)
+	}
+	if !strings.Contains(report, "secret   omegacd.yaml → omegacd.sops.yaml") {
+		t.Errorf("report:\n%s", report)
 	}
 }

@@ -1310,3 +1310,87 @@ and a delete with volumes would remove the other's data.
 - **Q387** (row 10) The CLI says which server it talks to: `omegacd version` prints the server and its version; a
   table's output ends with "server URL (vX.Y.Z)" on stderr (JSON stays as it is); a v0.1 server answering a v0.2 call
   with 404 is named for what it is: "URL runs OmegaCD v0.1.x: this CLI is v0.2…".
+- **Q388** (issue #62) helion (production data) is converted only after the v0.2.0 release (M7-08's security review
+  done, a quiet week of use on an rc). Before it, without touching helion: a conversion runbook (read-only on helion;
+  each step with its way back), a rehearsal on rw-cp with one of helion's stacks and dummy data (onlyoffice: Postgres +
+  RabbitMQ), and a restic restore drill into a test volume.
+
+## Settings in one file (M7-10, 2026-12-12 – 2026-12-13)
+
+- **Q389** One `omegacd.yaml` with sections `controlPlane:`, `sourceServer:`, `agent:`; each process reads its own
+  (`omegacd server` and `reset-admin-password` the first, `omegacd source-server` the second, `omegacd agent` and its
+  `restore --files` and `rollback` the third). The .deb: `/etc/omegacd/omegacd.yaml`, root's, 0640 with the
+  `omegacd-config` group its users are in; Compose: next to `compose.yaml`, mounted read-only at
+  `/config/omegacd.yaml` (`OMEGACD_CONFIG`; beside the keys volume at `/etc/omegacd`, not in it), 0640 with the
+  user's group, which the containers join (`OMEGACD_CONFIG_GID` in `.env`; as root, the image's group 10001); a user's
+  Agent: `~/.config/omegacd/omegacd.yaml`, taken where it exists (a home the process can't look into counts as none),
+  else the system's. `OMEGACD_CONFIG` names another, which must then exist; a file there but unreadable or invalid
+  fails the start, naming it and why.
+- **Q390** An environment variable overrides the file (an empty one counts as unset, as the processes always read
+  them): a one-off override stays possible; `config show` names it as the source.
+- **Q391** Secrets may be in the file, but a process refuses to start when others than its owner and the owner's group
+  may read it, or the group may write it (allowed: 0600, 0640, 0400…), saying the path, its mode and the chmod; the
+  Agent's decrypted files (0640 with its secret group, Q58) pass. Docker's folder made for a missing bind-mount source
+  is refused naming the file to create.
+- **Q392** camelCase keys: the variable's name without `OMEGACD_` and the section's own `AGENT_` or `SOURCE_`
+  (`pollInterval` ↔ `OMEGACD_POLL_INTERVAL`; `workDir` ↔ `OMEGACD_AGENT_WORKDIR`, `dockerHost` ↔ `DOCKER_HOST`); a
+  list is a value, joined with commas. An unknown section or key, or one twice, fails the start, naming its line and the
+  nearest known one. `omegacd config show [--section NAME]` prints the settings in effect, secrets as `••••`, each with
+  where it comes from.
+- **Q393** Before v0.2.0 and before M7-05: the README documents the file only; `install.sh` writes `omegacd.yaml`
+  (Compose's own variables — image, port, domain, `COMPOSE_FILE`, `OMEGACD_CADDYFILE`, `OMEGACD_CONFIG_GID` — stay in
+  `.env`).
+- **Q394** A self-managed Control Plane (Q104) keeps it in Git as `omegacd.sops.yaml`, only the secret keys
+  (`webhookSecret`, `invite`) encrypted with SOPS's `encrypted_regex`, the MAC still covering every value; its Agent
+  decrypts it into the RAM work dir, and the Control Plane never decrypts. `omegacd import` converts a running Control
+  Plane's `omegacd.yaml` that way when the file holds known keys only (another file of that name is encrypted whole).
+  A broken file is undone with `omegacd agent rollback omegacd REVISION` on the Host.
+- **Q395** (changes Q390) The env files are dropped before v0.2.0: no `/etc/omegacd/omegacd.env`, `agent.env`,
+  `~/.config/omegacd/agent.env`, nor OmegaCD's settings in Compose's `.env`; the units lose `EnvironmentFile=`, the
+  .deb's paths move into its `omegacd.yaml`. Variables stay a deliberate override. `install.sh` (Compose's `.env`, a
+  user's `agent.env`) and the .deb's postinst (`/etc/omegacd/*.env`) move them into `omegacd.yaml` once, keeping the
+  values, saying which, then delete them (from `.env` only OmegaCD's keys). A process finding one of them in
+  `/etc/omegacd` or `~/.config/omegacd` refuses to start, naming it, so no setting is lost without a word.
+- **Q396** `omegacd config example` prints a whole commented `omegacd.yaml`: the three sections, every key with its
+  default, what it does and its variable, commented out unless set, so the file changes nothing until a line is
+  uncommented. `--update FILE` keeps FILE's lines and values and appends the keys new in this version, commented, under
+  "# new in VERSION"; `--set`/`--env-file` set values (replacing the key's line), `--default` sets one only where the
+  file doesn't, `--section` limits where. `install.sh` and the .deb write their files with it. The keys, defaults and
+  comments are one table in `internal/config`, from which the check, `config show`, `config example`, the Agent's
+  `--help` and README → Configuration's tables are made; a test fails when the README's differ.
+- **Q397** `deploy/agent.yaml` is `deploy/compose.agent.yaml`: beside `omegacd.yaml`, "agent.yaml" read as the Agent's
+  settings. `COMPOSE_FILE=compose.agent.yaml` in its folder's `.env`; `install.sh` removes an old `agent.yaml`.
+- **Q398** The .deb runs a standalone Source Server, as Compose does: `omegacd-source-server.service`, its own user
+  `omegacd-source` (in `omegacd-config`), data in `/var/lib/omegacd-source`, listening on 127.0.0.1:9090 only. The
+  postinst makes the mTLS pair once (`/etc/omegacd/source-tls/server` the Source Server's alone, `client` the Control
+  Plane's) and writes `controlPlane.sourceServer: https://127.0.0.1:9090` with its TLS dir into `omegacd.yaml` where
+  the file doesn't set them. The Control Plane's unit `Wants=` it, so it runs where the Control Plane does, not on every
+  Agent-only Host. An upgrade from an in-process install moves `source.key`, `credentials.age` and the Git cache
+  (`repos`, `blobs`, `staging`) from `/var/lib/omegacd` once, saying so; purge keeps them.
+- **Q399** `install.sh` colors its output on a terminal only (`[ -t 1 ]`, `[ -t 2 ]` for errors), never with
+  `NO_COLOR` or `TERM=dumb`: a green ✓ for a step done, a yellow ! for what to know, a red ✗ for an error, bold for the
+  address, the first password, the fingerprint and the next step; the texts stay as they were. `OMEGACD_COLOR=always`
+  forces colors, a test hook. The .deb's postinst marks its messages the same way.
+- **Q400** `deploy/compose.yaml` publishes the Control Plane's port on 127.0.0.1 only (`127.0.0.1:${OMEGACD_PORT}`):
+  bound to every address, OmegaCD was reachable over plain http on the public address without a proxy, the first login
+  unencrypted. The proxy overrides' own `ports: !override` went with it.
+  The .deb too (finding 33): its unit's `OMEGACD_ADDR=:8080` is gone, its `omegacd.yaml` says `addr: 127.0.0.1:8080`,
+  and its first install says to put a proxy in front or tunnel over SSH.
+- **Q401** `install.sh` full asks for a domain for HTTPS (`OMEGACD_DOMAIN`; empty: none for now) and, given one, whether
+  Cloudflare's proxy is in front (`OMEGACD_CLOUDFLARE=1`): it fetches `deploy/proxy`'s Caddy files of its release,
+  writes `OMEGACD_DOMAIN`, `OMEGACD_CADDYFILE` and `COMPOSE_FILE=compose.yaml:proxy/caddy.yaml` into `.env`, starts
+  everything and waits, two minutes at most, for `https://DOMAIN` to answer with a valid certificate; else it says the
+  likely causes (the name's address and this machine's, ports 80 and 443, Cloudflare's SSL mode Full (strict)) and
+  leaves it running. A rerun keeps the domain; a `COMPOSE_FILE` naming another proxy is kept, said. Done: "OmegaCD is
+  at https://DOMAIN" in bold. `OMEGACD_HTTPS_WAIT` shortens the wait for tests.
+- **Q402** Without a domain, `install.sh` prints how to reach OmegaCD safely from the user's computer: an SSH tunnel,
+  then http://localhost:8080, never an http:// address on the network. Run over SSH, it takes the address and port
+  the user reached from `SSH_CONNECTION` (`-p PORT` unless 22) and the login before sudo (`logname`, else `SUDO_USER`,
+  else `id -un`): `ssh -p 4022 -L 8080:127.0.0.1:PORT USER@ADDRESS`; otherwise `YOUR_USER@THIS_SERVER`, saying what to
+  fill in, with the default route's source address as a hint.
+- **Q403** (finding 34) Add Host's address field starts with `controlPlane.publicURL` (`OMEGACD_PUBLIC_URL`, new: no
+  earlier setting named the Control Plane's public address) where it is set, else the browser's origin; `install.sh`
+  sets it to `https://DOMAIN` with a domain (Q401). The dialog warns next to the field when the address is loopback on
+  another port than the Control Plane's own ("localhost:8090 looks like a tunnel or proxy on your computer"), or
+  differs from the configured public one. `/api/version` carries both, `publicURL` and `port`: a public address and a
+  port, nothing secret.

@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/obleey/omegacd/internal/config"
 )
 
 func env(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
@@ -118,6 +120,9 @@ func TestUsageDocumentsEverySetting(t *testing.T) {
 	for k := range read {
 		if (strings.HasPrefix(k, "OMEGACD_") || strings.HasPrefix(k, "DOCKER_")) && !strings.Contains(buf.String(), k) {
 			t.Errorf("%s is read but not in --help", k)
+		}
+		if (strings.HasPrefix(k, "OMEGACD_") || strings.HasPrefix(k, "DOCKER_")) && config.Key("agent", k) == "" {
+			t.Errorf("%s is read but has no key in omegacd.yaml's agent: section", k)
 		}
 	}
 	if !read["OMEGACD_AGENT_CACHE_REVISIONS"] {

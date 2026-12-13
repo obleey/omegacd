@@ -100,7 +100,7 @@ only the Control Plane, never Agents or users. A reverse proxy in between must p
   docker group, rootless Docker (`$XDG_RUNTIME_DIR/docker.sock`), Podman (rootless in v0.2's tests). Reports the
   engine, its version and rootless or not.
 - **Never root** unless forced. Native: systemd user unit (rootless) or system unit with a docker-group user.
-  Container: `deploy/agent.yaml` mounts the socket, the state volume and the **work dir at the same path inside and
+  Container: `deploy/compose.agent.yaml` mounts the socket, the state volume and the **work dir at the same path inside and
   outside** (the engine resolves bind mounts on the host); the Agent checks path parity at start and refuses
   otherwise.
 - **State dir** (`~/.local/share/omegacd-agent` or `/var/lib/omegacd-agent`): its signing key and age Host Key
@@ -193,7 +193,7 @@ only the Control Plane, never Agents or users. A reverse proxy in between must p
 
 - `install.sh` asks **full** (Control Plane, UI, Source Server; Q104) or **agent**
   (Control Plane URL + invite; container or systemd, rootless detected).
-- `deploy/compose.yaml` (full), `deploy/agent.yaml` (Agent; rootful and rootless variants), systemd units; no
+- `deploy/compose.yaml` (full), `deploy/compose.agent.yaml` (Agent; rootful and rootless variants), systemd units; no
   Kubernetes manifest in v0.2 (Q276).
 - An Agent on the Control Plane's machine is installed in **agent** mode and enrolled like any other (Q104).
 - Reverse proxy examples for Caddy, Traefik and nginx.

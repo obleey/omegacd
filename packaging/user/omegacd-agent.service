@@ -11,8 +11,8 @@ Type=simple
 ExecStart=/usr/bin/omegacd agent
 Restart=on-failure
 RestartSec=5
-# OMEGACD_AGENT_CONTROL_PLANE and OMEGACD_AGENT_INVITE; DOCKER_HOST for Podman (unix://%t/podman/podman.sock)
-EnvironmentFile=%h/.config/omegacd/agent.env
+# its settings: ~/.config/omegacd/omegacd.yaml's agent: section, owner-only (controlPlane, invite; dockerHost for
+# Podman: unix://%t/podman/podman.sock) (Q389, Q395)
 # the work dir, in RAM: $XDG_RUNTIME_DIR/omegacd, kept when the unit stops (Q243). Its keys and cache stay where the
 # command line keeps them, ~/.local/share/omegacd-agent, so omegacd agent rollback finds them
 RuntimeDirectory=omegacd

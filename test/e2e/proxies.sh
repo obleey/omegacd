@@ -49,8 +49,10 @@ printf 'tls:\n  stores:\n    default:\n      defaultCertificate: {certFile: /tls
 
 for p in $PROXIES; do
   mkdir -p "$T/$p" && cp "$ROOT/deploy/compose.yaml" "$T/$p/" && cp -R "$ROOT/deploy/proxy" "$T/$p/" && touch "$T/$p/known_hosts" # as install.sh's
-  printf 'OMEGACD_IMAGE=%s\nOMEGACD_PORT=%s\nOMEGACD_DOMAIN=localhost\nOMEGACD_PROXY_NET=%s\nOMEGACD_TLS_DIR=%s\nOMEGACD_ACME_EMAIL=e2e@example.com\n' \
-    $IMAGE ${PORT[$p]} ${NET[$p]} "$T/tls" > "$T/$p/.env"
+  # omegacd.yaml as install.sh writes it: config example's, 0640, its group the one the containers join (M7-10)
+  "$BIN" config example --section controlPlane,sourceServer > "$T/$p/omegacd.yaml" && chmod 0640 "$T/$p/omegacd.yaml"
+  printf 'OMEGACD_IMAGE=%s\nOMEGACD_PORT=%s\nOMEGACD_CONFIG_GID=%s\nOMEGACD_DOMAIN=localhost\nOMEGACD_PROXY_NET=%s\nOMEGACD_TLS_DIR=%s\nOMEGACD_ACME_EMAIL=e2e@example.com\n' \
+    $IMAGE ${PORT[$p]} "$(id -g)" ${NET[$p]} "$T/tls" > "$T/$p/.env"
   { printf 'services:\n  omegacd:\n    environment: {OMEGACD_LOG_LEVEL: debug}\n'
     printf '  %s:\n    ports: !override ["%s:443", "%s:80"]\n' $p ${HTTPS[$p]} ${HTTP[$p]}
   } > "$T/$p/test.yaml"

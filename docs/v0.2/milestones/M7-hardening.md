@@ -214,3 +214,26 @@ the matrix (the second refused; the first's containers and volume untouched by t
 with volumes; adopt taking over on purpose); an e2e test runs two OmegaCDs on one Docker with the same Application name
 and the first's app keeps running with its data; an Agent approved by one Control Plane refuses a second one, whose
 invite stays unused; the README says how two OmegaCDs share a Host and what binds an Agent to its OmegaCD.
+
+### M7-10 · Settings in one file
+**Status:** todo <!-- TODO(maintainer): done (date, PR #N) once merged -->
+**Depends on:** M7-04's rc.2 fixes (#183) · before M7-05 (Q393)
+
+OmegaCD's settings, about 25 `OMEGACD_*` variables across the Control Plane, the Source Server and the Agent, lived in
+`.env`, `agent.env`, `omegacd.env` or a systemd drop-in depending on the install; M7-04's finding 17 showed the Compose
+install couldn't even pass them. They move into one YAML file, `omegacd.yaml`, a section per process; the env files
+are dropped before v0.2.0, an older install's moved into the file once (Q395). `omegacd config example` prints the
+whole file commented (Q396), `omegacd config show` the settings in effect. With it, the Agent's Compose file becomes
+`deploy/compose.agent.yaml` (Q397), the .deb runs a standalone Source Server (Q398, finding 32), `install.sh`
+colors its output on a terminal (Q399), and the Control Plane listens on loopback only (Q400, finding 33): `install.sh`
+sets up HTTPS for a domain given, or prints the SSH tunnel to reach it (Q401, Q402); Add Host starts with the
+configured public address and warns of a tunnel's (Q403, finding 34).
+
+**Decisions:** Q389–Q403 (2026-12-12 – 2026-12-13).
+
+**Done when:** every process reads its section, with the environment overriding; the mode check, unknown keys,
+`config show` and `config example` tested, README → Configuration's tables checked against the code's; `install.sh`
+(full and agent, .deb and container) writes the file and moves an older install's env files into it; the .deb's
+Source Server runs standalone; nothing listens on a non-loopback port 8080 after a plain install, Compose's or the
+.deb's; `import` converts the file to `omegacd.sops.yaml`; unit, integration and e2e
+(deploy-compose, systemd, import) cover it; the gate is green.

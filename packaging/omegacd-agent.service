@@ -5,18 +5,19 @@ Description=OmegaCD Agent: deploys this Host's Applications
 Documentation=https://github.com/obleey/omegacd
 After=network-online.target docker.service omegacd-agent-restore.service
 Wants=network-online.target omegacd-agent-restore.service
-# enabled by the package (Q255): a machine without the file (a Podman Host, a Control Plane alone) skips it
-ConditionPathExists=/etc/omegacd/agent.env
 
 [Service]
 Type=simple
 User=omegacd-agent
 Group=omegacd-agent
+# enabled by the package (Q255): a machine without a Control Plane in its settings (a Podman Host, a Control Plane
+# alone) skips it
+ExecCondition=/bin/grep -qsE "^[[:space:]]+controlPlane:[[:space:]]*[^[:space:]#]" /etc/omegacd/omegacd.yaml
 ExecStart=/usr/bin/omegacd agent
 Restart=on-failure
 RestartSec=5
-# OMEGACD_AGENT_CONTROL_PLANE and OMEGACD_AGENT_INVITE, and any other setting (omegacd agent --help)
-EnvironmentFile=/etc/omegacd/agent.env
+# its settings: /etc/omegacd/omegacd.yaml's agent: section (controlPlane, invite, ...; omegacd agent --help), read
+# through the omegacd-config group (Q389, Q395)
 
 # its keys and cache: /var/lib/omegacd-agent (back up signing.key and host.key)
 StateDirectory=omegacd-agent

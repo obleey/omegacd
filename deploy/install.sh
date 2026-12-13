@@ -10,28 +10,40 @@
 #
 # It asks for what it needs; for unattended installs set it instead (Q263):
 #   OMEGACD_MODE                  full | agent
-#   full:   OMEGACD_DIR (/opt/omegacd), OMEGACD_PORT (8080)
+#   full:   OMEGACD_DIR (/opt/omegacd), OMEGACD_PORT (8080), OMEGACD_DOMAIN (none), OMEGACD_CLOUDFLARE (1: behind its proxy)
 #   agent:  OMEGACD_AGENT_CONTROL_PLANE, OMEGACD_AGENT_INVITE   (Add Host fills both in)
 #           OMEGACD_AGENT_INSTALL systemd (the default with apt) | container
 #           OMEGACD_AGENT_ENGINE  docker | rootless-docker | podman (default: the first found, in that order)
 #           container:            OMEGACD_AGENT_DIR (/opt/omegacd-agent; ~/omegacd-agent on a rootless engine), and
-#                                 any of deploy/agent.yaml's settings (OMEGACD_AGENT_WORKDIR, OMEGACD_DOCKER_GID, …)
+#                                 any of deploy/compose.agent.yaml's (OMEGACD_AGENT_WORKDIR, OMEGACD_DOCKER_GID, …)
 #   OMEGACD_VERSION, OMEGACD_IMAGE, OMEGACD_DOWNLOAD, OMEGACD_RAW: another version, image or place to fetch from
-# Running it again upgrades to its version and keeps the keys and settings (Q267).
+# Running it again upgrades to its version and keeps the keys and settings (Q267). OmegaCD's settings are in omegacd.yaml
+# (Q389, Q395, Q396): next to compose.yaml or compose.agent.yaml, /etc/omegacd/ with the .deb, ~/.config/omegacd/ as a
+# user; an older install's env files move into it once. On a terminal its output has colors; NO_COLOR turns them off
+# (Q399; OMEGACD_COLOR=always forces them, for tests).
 set -eu
+
+# colors on a terminal (FD) only, never with NO_COLOR or TERM=dumb (Q399)
+colors() {
+	[ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != dumb ] && { [ "${OMEGACD_COLOR:-}" = always ] || [ -t "$1" ]; }
+}
+if colors 1; then G=$(printf '\033[32m') Y=$(printf '\033[33m') B=$(printf '\033[1m') N=$(printf '\033[0m'); else G='' Y='' B='' N=''; fi
+if colors 2; then R=$(printf '\033[31m') RN=$(printf '\033[0m'); else R='' RN=''; fi
+say() { printf '%s\n' "$*"; }
+ok() { printf '%s✓%s %s\n' "$G" "$N" "$*"; }                    # a step done
+warn() { printf '%s!%s %s\n' "$Y" "$N" "$*"; }                  # worth knowing
+bold() { printf '%s%s%s\n' "$B" "$*" "$N"; }                    # what to note or do next
+die() { printf '%s✗ error:%s %s\n' "$R" "$RN" "$*" >&2; exit 1; }
 
 RELEASE=@VERSION@ # the release workflow fills it in (Q266)
 case ${OMEGACD_VERSION:-$RELEASE} in
-@*) printf 'error: %s\n' "this is the development copy: use the install.sh of a release (https://github.com/obleey/omegacd/releases), or set OMEGACD_VERSION" >&2
-	exit 1 ;;
+@*) die "this is the development copy: use the install.sh of a release (https://github.com/obleey/omegacd/releases), or set OMEGACD_VERSION" ;;
 esac
 VERSION=${OMEGACD_VERSION:-$RELEASE}
 DOWNLOAD=${OMEGACD_DOWNLOAD:-https://github.com/obleey/omegacd/releases/download/$VERSION}
 RAW=${OMEGACD_RAW:-https://raw.githubusercontent.com/obleey/omegacd/$VERSION/deploy}
 IMAGE=${OMEGACD_IMAGE:-ghcr.io/obleey/omegacd:${VERSION#v}}
 
-say() { printf '%s\n' "$*"; }
-die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 asroot() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; }
 # own DIR: DIR there and writable by this user, made with sudo and handed over where it can't be (a folder in /opt, Q264)
@@ -58,6 +70,77 @@ fetch() { # url file
 	if have curl; then curl -fsSL "$1" -o "$2"; elif have wget; then wget -qO "$2" "$1"; else die "need curl or wget"; fi
 }
 
+# settings FILE ARG...: omegacd.yaml FILE updated in place by oc config example --update - ARG... (Q396), its inode kept
+# for the containers' read-only mount of it, owner-only until shared; a new one is the whole commented example. oc is
+# the omegacd binary: the image's for a Compose install, the package's otherwise
+settings() {
+	f=$1
+	shift
+	[ -e "$f" ] || (umask 077 && : >"$f")
+	{ (umask 077 && oc config example --update - "$@" <"$f" >"$f.new") && cat "$f.new" >"$f" && rm -f "$f.new"; } ||
+		die "could not write $f"
+}
+oc_image() { docker run --rm -i "$IMAGE" "$@"; }
+
+# public_ip: this machine's address towards the internet (the default route's source); "" where it can't tell (Q402)
+public_ip() { ip route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p'; }
+
+# tunnel PORT: the SSH tunnel to OmegaCD on PORT from the computer of whoever runs this (Q402): over SSH, the address
+# and port they reached and their login (before sudo); otherwise what to fill in
+tunnel() {
+	if [ -n "${SSH_CONNECTION:-}" ]; then
+		# shellcheck disable=SC2086 # client address, its port, this server's address and port
+		set -- "$1" $SSH_CONNECTION
+		u=$(logname 2>/dev/null) || u=
+		u=${u:-${SUDO_USER:-$(id -un)}}
+		p=
+		[ "$5" = 22 ] || p="-p $5 "
+		bold "  ssh ${p}-L 8080:127.0.0.1:$1 $u@$4    then open http://localhost:8080"
+	else
+		bold "  ssh -L 8080:127.0.0.1:$1 YOUR_USER@THIS_SERVER    then open http://localhost:8080"
+		ip=$(public_ip)
+		say "  YOUR_USER: your login here; THIS_SERVER: this machine's address as you reach it${ip:+ (its public one looks like $ip)}"
+	fi
+}
+
+# https DOMAIN IP: waits, bounded, for Caddy's https://DOMAIN to answer with a valid certificate (Q401), else says the
+# likely causes and leaves everything running; OMEGACD_HTTPS_WAIT (seconds, 120) is for tests
+https() {
+	have curl || { warn "no curl to check https://$1 with: open it yourself"; return 0; }
+	say "Waiting for https://$1 (its certificate)…"
+	i=0
+	until curl -fsS -o /dev/null --max-time 5 "https://$1/api/version" 2>/dev/null; do
+		i=$((i + 5))
+		if [ $i -ge "${OMEGACD_HTTPS_WAIT:-120}" ]; then
+			res=$(getent ahostsv4 "$1" 2>/dev/null | awk 'NR == 1 { print $1 }')
+			warn "https://$1 doesn't answer with a valid certificate yet; Caddy keeps trying (cd $OMEGACD_DIR && docker compose logs caddy). Likely:"
+			warn "  $1 resolves to ${res:-nothing}, this machine's public address is ${2:-unknown}: they must be the same (or Cloudflare's, proxied);"
+			warn "  ports 80 and 443 must be open to the internet; behind Cloudflare, its SSL/TLS mode must be Full (strict)."
+			return 0
+		fi
+		sleep 5
+	done
+	bold "OmegaCD is at https://$1"
+}
+
+# share FILE: FILE 0640 for the containers, which join its group (OMEGACD_CONFIG_GID, printed); as root, the image's
+# own group (uid 10001)
+share() {
+	chmod 0640 "$1"
+	if [ "$(id -u)" = 0 ]; then chgrp 10001 "$1" && echo 10001; else id -g; fi
+}
+
+# moved FILE NAME...: --set NAME=VALUE for each NAME FILE has, the last line of it, one per line (moving them into
+# omegacd.yaml, Q395)
+moved() {
+	f=$1
+	shift
+	for n in "$@"; do grep "^$n=" "$f" 2>/dev/null | tail -1; done
+}
+
+# configured FILE: its agent: section names a Control Plane (only that section has the key)
+CONFIGURED='^[[:space:]]+controlPlane:[[:space:]]*[^[:space:]#]'
+
 # known_hosts: the published SSH host keys of the common Git hosts (Q368), checked 2026-12-12: GitHub's from
 # `gh api meta` (api.github.com/meta), GitLab's from docs.gitlab.com/user/gitlab_com/#ssh-known_hosts-entries,
 # Codeberg's by ssh-keyscan, matching the fingerprints on docs.codeberg.org/security/ssh-fingerprint/
@@ -76,33 +159,75 @@ EOF
 }
 
 install_compose() {
+	say "Checking Docker…"
 	have docker || die "Docker is not installed (https://docs.docker.com/engine/install/)"
 	docker compose version >/dev/null 2>&1 || die "the Docker Compose plugin is missing"
 	docker info >/dev/null 2>&1 || die "cannot reach the Docker engine (running? permission for this user?)"
 
-	ask OMEGACD_DIR "Install folder (compose.yaml, .env)" /opt/omegacd
+	ask OMEGACD_DIR "Install folder (compose.yaml, omegacd.yaml, .env)" /opt/omegacd
 	port=$(sed -n 's/^OMEGACD_PORT=//p' "$OMEGACD_DIR/.env" 2>/dev/null | tail -1) # a rerun's default: the port it has
 	ask OMEGACD_PORT "Port for the web UI" "${port:-8080}"
+	# HTTPS through Caddy with the domain given (Q401); a rerun keeps the one it has
+	dom=$(sed -n 's/^OMEGACD_DOMAIN=//p' "$OMEGACD_DIR/.env" 2>/dev/null | tail -1)
+	ask OMEGACD_DOMAIN "Domain for HTTPS (empty: none for now)" "$dom"
+	if [ -n "$OMEGACD_DOMAIN" ]; then
+		cf=N
+		grep -qs '^OMEGACD_CADDYFILE=Caddyfile.cloudflare' "$OMEGACD_DIR/.env" && cf=y
+		ask OMEGACD_CLOUDFLARE "Behind Cloudflare's proxy? [y/N]" "$cf"
+	fi
 	own "$OMEGACD_DIR"
 	cd "$OMEGACD_DIR"
 	fetch "$RAW/compose.yaml" compose.yaml
+	proxy=
+	if [ -n "$OMEGACD_DOMAIN" ]; then
+		cur=$(sed -n 's/^COMPOSE_FILE=//p' .env 2>/dev/null | tail -1)
+		case $cur in
+		*proxy/caddy.yaml* | "") proxy=caddy ;;
+		*) warn "COMPOSE_FILE in .env names a proxy of your own ($cur): kept, Caddy not set up for $OMEGACD_DOMAIN" ;;
+		esac
+	fi
+	if [ -n "$proxy" ]; then
+		mkdir -p proxy
+		for f in caddy.yaml Caddyfile Caddyfile.cloudflare; do fetch "$RAW/proxy/$f" "proxy/$f"; done
+		caddyfile=Caddyfile
+		case $OMEGACD_CLOUDFLARE in y* | Y* | 1) caddyfile=Caddyfile.cloudflare ;; esac
+	fi
+	# OmegaCD's settings are in omegacd.yaml, mounted read-only (Q389): a rerun keeps the file and its edits, adds the
+	# keys new in this version, commented (Q396), and moves the settings an older install kept in .env into it once
+	# (Q395); a webhook secret is made once, never printed (Q371). .env keeps Compose's own variables
+	oc() { oc_image "$@"; }
+	keys="OMEGACD_WEBHOOK_SECRET OMEGACD_POLL_INTERVAL OMEGACD_TRUSTED_PROXIES OMEGACD_HISTORY_KEEP OMEGACD_HISTORY_MAX_AGE OMEGACD_LOG_LEVEL OMEGACD_LOG_FORMAT"
+	set -- --section controlPlane,sourceServer --default "OMEGACD_WEBHOOK_SECRET=$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')"
+	# shellcheck disable=SC2086 # keys: one name each
+	old=$(moved .env $keys)
+	while IFS= read -r l; do [ -z "$l" ] || set -- "$@" --set "$l"; done <<EOF
+$old
+EOF
+	[ -z "$proxy" ] || set -- "$@" --default "OMEGACD_PUBLIC_URL=https://$OMEGACD_DOMAIN" # Add Host's default (Q403)
+	settings omegacd.yaml "$@"
+	gid=$(share omegacd.yaml)
 	# the Control Plane makes its Master Key at its first start, in the omegacd-keys volume, and keeps it (Q115); a rerun
-	# sets the image and the port and keeps the rest of .env, such as OMEGACD_DOMAIN and COMPOSE_FILE (Q267); a webhook
-	# secret is made once, never printed (Q371), so .env is the owner's alone
+	# sets the image, the port and the settings file's group and keeps the rest of .env, such as OMEGACD_DOMAIN and
+	# COMPOSE_FILE (Q267)
 	(
 		umask 077
 		{
-			[ ! -f .env ] || sed -e '/^OMEGACD_IMAGE=/d' -e '/^OMEGACD_PORT=/d' -e '/^OMEGACD_WEBHOOK_SECRET=$/d' .env
+			[ ! -f .env ] || grep -v -e '^OMEGACD_IMAGE=' -e '^OMEGACD_PORT=' -e '^OMEGACD_CONFIG_GID=' .env |
+				if [ -n "$proxy" ]; then grep -v -e '^OMEGACD_DOMAIN=' -e '^OMEGACD_CADDYFILE=' -e '^COMPOSE_FILE='; else cat; fi |
+				grep -v -e "^OMEGACD_WEBHOOK_SECRET=" -e "^OMEGACD_POLL_INTERVAL=" -e "^OMEGACD_TRUSTED_PROXIES=" -e "^OMEGACD_HISTORY_KEEP=" \
+					-e "^OMEGACD_HISTORY_MAX_AGE=" -e "^OMEGACD_LOG_LEVEL=" -e "^OMEGACD_LOG_FORMAT=" || true
 			echo "OMEGACD_IMAGE=$IMAGE"
 			echo "OMEGACD_PORT=$OMEGACD_PORT"
-			grep -qs '^OMEGACD_WEBHOOK_SECRET=.' .env || echo "OMEGACD_WEBHOOK_SECRET=$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')"
+			echo "OMEGACD_CONFIG_GID=$gid"
+			[ -z "$proxy" ] || printf 'OMEGACD_DOMAIN=%s\nOMEGACD_CADDYFILE=%s\nCOMPOSE_FILE=compose.yaml:proxy/caddy.yaml\n' "$OMEGACD_DOMAIN" "$caddyfile"
 		} >.env.new
 	) && chmod 0600 .env.new && mv .env.new .env
+	[ -z "$old" ] || ok "moved $(printf '%s\n' "$old" | cut -d= -f1 | tr '\n' ' ')from .env into omegacd.yaml (Q395)"
 	# Git over SSH checks the Git host's key here, mounted into the Source Server (Q368); one already there is kept
 	if [ ! -e known_hosts ]; then known_hosts >known_hosts.new && mv known_hosts.new known_hosts; fi
 	docker compose up -d --pull missing
 
-	say "Waiting for OmegaCD..."
+	say "Starting OmegaCD…"
 	i=0
 	until docker compose logs omegacd 2>&1 | grep -q "omegacd listening"; do
 		i=$((i + 1))
@@ -110,16 +235,25 @@ install_compose() {
 		sleep 2
 	done
 	# the first password, until it is changed at the first login (Q300); none on a rerun after that
-	pw=$(docker compose exec -T omegacd cat /data/initial-admin-password 2>/dev/null)
+	pw=$(docker compose exec -T omegacd cat /data/initial-admin-password 2>/dev/null) || pw= # none: changed at the first login
 
 	say ""
-	say "OmegaCD $VERSION is running. On this machine it listens on http://127.0.0.1:$OMEGACD_PORT"
+	ok "OmegaCD $VERSION is running."
+	bold "On this machine it listens on http://127.0.0.1:$OMEGACD_PORT"
 	say "Everyone else reaches it through a TLS reverse proxy: put one in front before exposing it; deploy/proxy has Caddy, Traefik and nginx (README -> Reverse proxy)."
-	if [ -n "$pw" ]; then say "Initial admin password: $pw   (log in as admin and change it; until then it is also in /data/initial-admin-password)"; fi
-	say "Back up its Master Key (age.key in the omegacd-keys volume) apart from your backups."
-	say "Its settings are in $OMEGACD_DIR/.env (README -> Configuration), the webhook secret too (OMEGACD_WEBHOOK_SECRET, README -> Webhooks)."
+	if [ -n "$proxy" ]; then
+		https "$OMEGACD_DOMAIN" "$(public_ip)"
+	elif [ -z "$OMEGACD_DOMAIN" ]; then
+		# Q402: no plain http over the network; an SSH tunnel from your computer until there is a domain
+		say "No domain yet, so only this machine reaches it. From your computer, through an SSH tunnel:"
+		tunnel "$OMEGACD_PORT"
+		say "For HTTPS, point a domain's DNS name at this machine and run install.sh again with it (OMEGACD_DOMAIN)."
+	fi
+	if [ -n "$pw" ]; then bold "Initial admin password: $pw   (log in as admin and change it; until then it is also in /data/initial-admin-password)"; fi
+	warn "Back up its Master Key (age.key in the omegacd-keys volume) apart from your backups."
+	say "Its settings are in $OMEGACD_DIR/omegacd.yaml (README -> Configuration), the webhook secret too (webhookSecret, README -> Webhooks); omegacd config show prints them: cd $OMEGACD_DIR && docker compose exec omegacd omegacd config show"
 	say "Git over SSH: $OMEGACD_DIR/known_hosts holds the Git hosts' keys (GitHub, GitLab, Codeberg); add yours there (README -> Git access)."
-	say "Next: open the UI and add a Host (Hosts -> Add Host), this machine too if Applications should run on it."
+	bold "Next: open the UI and add a Host (Hosts -> Add Host), this machine too if Applications should run on it."
 }
 
 # --- agent mode
@@ -151,14 +285,17 @@ deb() {
 	fetch "$DOWNLOAD/SHA256SUMS" "$tmp/SHA256SUMS"
 	(cd "$tmp" && grep " $name\$" SHA256SUMS | sha256sum -c - >/dev/null) || die "$name doesn't match the release's SHA256SUMS"
 	chmod 0755 "$tmp" && chmod 0644 "$tmp/$name" # apt reads it as its own user
-	say "Installing $name"
-	asroot env DEBIAN_FRONTEND=noninteractive apt-get install -y -q "$tmp/$name" >/dev/null || die "apt could not install $name"
+	say "Installing $name…"
+	asroot env DEBIAN_FRONTEND=noninteractive apt-get install -y -q "$tmp/$name" >"$tmp/apt.log" 2>&1 ||
+		{ tail -5 "$tmp/apt.log" >&2; die "apt could not install $name"; }
+	grep 'omegacd: ' "$tmp/apt.log" || true # what the package did: settings moved, certificates made (Q395, Q398)
+	ok "installed $name"
 }
 
-# settings FILE: the Agent's settings given, as an env file; nothing when none were given (a rerun keeps the file)
-settings() {
-	[ -n "${OMEGACD_AGENT_CONTROL_PLANE:-}" ] || return 0
-	printf 'OMEGACD_AGENT_CONTROL_PLANE=%s\nOMEGACD_AGENT_INVITE=%s\n' "$OMEGACD_AGENT_CONTROL_PLANE" "${OMEGACD_AGENT_INVITE:-}"
+# given: --set for the Agent's settings given, one per line; nothing when none were (a rerun keeps the file's)
+given() {
+	[ -z "${OMEGACD_AGENT_CONTROL_PLANE:-}" ] ||
+		printf 'OMEGACD_AGENT_CONTROL_PLANE=%s\nOMEGACD_AGENT_INVITE=%s\n' "$OMEGACD_AGENT_CONTROL_PLANE" "${OMEGACD_AGENT_INVITE:-}"
 }
 
 # fingerprint CMD...: the Agent's key fingerprint from the log CMD prints, waited for
@@ -170,27 +307,45 @@ fingerprint() {
 		sleep 1
 	done
 	say ""
-	say "The Agent runs. Approve it in OmegaCD's UI (Hosts) if its fingerprint is: $fp"
+	ok "The Agent runs."
+	bold "Next: approve it in OmegaCD's UI (Hosts) if its fingerprint is: $fp"
 }
 
 agent_systemd() {
 	have apt-get || die "no apt here: install the Agent in a container (OMEGACD_AGENT_INSTALL=container)"
 	deb
 	if [ "$ENGINE" = docker ]; then
-		if [ -n "${OMEGACD_AGENT_CONTROL_PLANE:-}" ]; then
-			settings | asroot install -m 0640 -g omegacd-agent /dev/stdin /etc/omegacd/agent.env
-		fi
-		asroot test -f /etc/omegacd/agent.env || die "no /etc/omegacd/agent.env: set OMEGACD_AGENT_CONTROL_PLANE and OMEGACD_AGENT_INVITE"
+		# /etc/omegacd/omegacd.yaml, root's, read through the omegacd-config group: the package made it, moving an older
+		# agent.env into it (Q395); the settings given go into its agent: section
+		f=/etc/omegacd/omegacd.yaml
+		set -- --section agent
+		while IFS= read -r l; do [ -z "$l" ] || set -- "$@" --set "$l"; done <<EOF
+$(given)
+EOF
+		# shellcheck disable=SC2016 # expanded by the root shell
+		asroot sh -c 'umask 077 && omegacd config example --update "$0" "$@" >"$0.new" && cat "$0.new" >"$0" && rm -f "$0.new"' "$f" "$@" ||
+			die "could not write $f"
+		asroot grep -qsE "$CONFIGURED" "$f" || die "no Control Plane in $f: set OMEGACD_AGENT_CONTROL_PLANE and OMEGACD_AGENT_INVITE"
 		asroot systemctl start omegacd-agent
 		fingerprint asroot journalctl -u omegacd-agent -o cat -n 200
 		return
 	fi
-	# a rootless engine: the package's user units, as this user, from boot without a login
+	# a rootless engine: the package's user units, as this user, from boot without a login; its settings in
+	# ~/.config/omegacd/omegacd.yaml, owner-only, an older agent.env moved into it once (Q395)
 	mkdir -p ~/.config/omegacd
-	if [ -n "${OMEGACD_AGENT_CONTROL_PLANE:-}" ]; then
-		(umask 077 && { settings; echo "DOCKER_HOST=unix://$(socket "$ENGINE")"; } >~/.config/omegacd/agent.env)
+	oc() { omegacd "$@"; }
+	set -- --section agent --default "DOCKER_HOST=unix://$(socket "$ENGINE")"
+	[ ! -f ~/.config/omegacd/agent.env ] || set -- "$@" --env-file ~/.config/omegacd/agent.env
+	while IFS= read -r l; do [ -z "$l" ] || set -- "$@" --set "$l"; done <<EOF
+$(given)
+EOF
+	settings ~/.config/omegacd/omegacd.yaml "$@"
+	if [ -f ~/.config/omegacd/agent.env ]; then
+		rm ~/.config/omegacd/agent.env
+		ok "moved ~/.config/omegacd/agent.env's settings into ~/.config/omegacd/omegacd.yaml (Q395)"
 	fi
-	[ -f ~/.config/omegacd/agent.env ] || die "no ~/.config/omegacd/agent.env: set OMEGACD_AGENT_CONTROL_PLANE and OMEGACD_AGENT_INVITE"
+	grep -qsE "$CONFIGURED" ~/.config/omegacd/omegacd.yaml ||
+		die "no Control Plane in ~/.config/omegacd/omegacd.yaml: set OMEGACD_AGENT_CONTROL_PLANE and OMEGACD_AGENT_INVITE"
 	loginctl enable-linger "$(id -un)" 2>/dev/null || sudo loginctl enable-linger "$(id -un)"
 	if [ "$ENGINE" = podman ]; then
 		# Self-Heal reads events from a file, and logs go to capped files (Q246); containers with restart: always come
@@ -209,12 +364,13 @@ agent_systemd() {
 }
 
 agent_container() {
+	say "Checking Docker…"
 	have docker || die "the docker command is missing"
 	sock=$(socket "$ENGINE")
 	export DOCKER_HOST="unix://$sock"
 	docker compose version >/dev/null 2>&1 || die "the Docker Compose plugin is missing"
 	if [ "$ENGINE" = docker ]; then
-		ask OMEGACD_AGENT_DIR "Install folder (agent.yaml, .env)" /opt/omegacd-agent
+		ask OMEGACD_AGENT_DIR "Install folder (compose.agent.yaml, omegacd.yaml, .env)" /opt/omegacd-agent
 		gid=${OMEGACD_DOCKER_GID:-$(stat -L -c %g "$sock")}
 	else
 		# Q252: rootless Docker's host network has a loopback of its own
@@ -222,30 +378,51 @@ agent_container() {
 		rootless-docker:http://127.* | rootless-docker:http://localhost*)
 			die "with rootless Docker the Agent's container can't reach $OMEGACD_AGENT_CONTROL_PLANE: give OmegaCD's https:// address, or install the Agent with systemd (OMEGACD_AGENT_INSTALL=systemd)" ;;
 		esac
-		ask OMEGACD_AGENT_DIR "Install folder (agent.yaml, .env)" "$HOME/omegacd-agent"
+		ask OMEGACD_AGENT_DIR "Install folder (compose.agent.yaml, omegacd.yaml, .env)" "$HOME/omegacd-agent"
 	fi
 	own "$OMEGACD_AGENT_DIR"
 	cd "$OMEGACD_AGENT_DIR"
-	fetch "$RAW/agent.yaml" agent.yaml
-	if [ -n "${OMEGACD_AGENT_CONTROL_PLANE:-}" ] || [ ! -f .env ]; then
-		{
-			settings
-			echo "OMEGACD_IMAGE=$IMAGE"
-			if [ "$ENGINE" = docker ]; then
-				echo "OMEGACD_DOCKER_GID=$gid"
-			else # the engine's root in a container is this user on the Host (Q240)
-				echo "OMEGACD_AGENT_USER=${OMEGACD_AGENT_USER:-0:0}"
-				echo "OMEGACD_DOCKER_GID=${OMEGACD_DOCKER_GID:-0}"
-				echo "OMEGACD_DOCKER_SOCK=$sock"
-				echo "OMEGACD_AGENT_WORKDIR=${OMEGACD_AGENT_WORKDIR:-$RT/omegacd}"
-			fi
-			[ "$ENGINE" != docker ] || [ -z "${OMEGACD_AGENT_WORKDIR:-}" ] || echo "OMEGACD_AGENT_WORKDIR=$OMEGACD_AGENT_WORKDIR"
-		} >.env.new
-		(umask 077 && mv .env.new .env)
-	else # a rerun: the new version's image, the rest kept
-		sed "s#^OMEGACD_IMAGE=.*#OMEGACD_IMAGE=$IMAGE#" .env >.env.new && mv .env.new .env
-	fi
-	grep -q '^OMEGACD_AGENT_CONTROL_PLANE=' .env || die "set OMEGACD_AGENT_CONTROL_PLANE and OMEGACD_AGENT_INVITE"
+	fetch "$RAW/compose.agent.yaml" compose.agent.yaml
+	rm -f agent.yaml # its name before (Q397)
+	# its settings in omegacd.yaml (Q389, mounted read-only), the ones an older install's .env had moved into it once
+	# (Q395), the given ones over them; .env keeps Compose's own variables
+	oc() { oc_image "$@"; }
+	set -- --section agent
+	old=$(moved .env OMEGACD_AGENT_CONTROL_PLANE OMEGACD_AGENT_INVITE OMEGACD_LOG_LEVEL)
+	while IFS= read -r l; do [ -z "$l" ] || set -- "$@" --set "$l"; done <<EOF
+$old
+$(given)
+EOF
+	settings omegacd.yaml "$@"
+	cgid=$(share omegacd.yaml)
+	(
+		umask 077
+		if [ -n "${OMEGACD_AGENT_CONTROL_PLANE:-}" ] || [ ! -f .env ]; then
+			{
+				echo "COMPOSE_FILE=compose.agent.yaml"
+				echo "OMEGACD_IMAGE=$IMAGE"
+				if [ "$ENGINE" = docker ]; then
+					echo "OMEGACD_DOCKER_GID=$gid"
+				else # the engine's root in a container is this user on the Host (Q240)
+					echo "OMEGACD_AGENT_USER=${OMEGACD_AGENT_USER:-0:0}"
+					echo "OMEGACD_DOCKER_GID=${OMEGACD_DOCKER_GID:-0}"
+					echo "OMEGACD_DOCKER_SOCK=$sock"
+					echo "OMEGACD_AGENT_WORKDIR=${OMEGACD_AGENT_WORKDIR:-$RT/omegacd}"
+				fi
+				[ "$ENGINE" != docker ] || [ -z "${OMEGACD_AGENT_WORKDIR:-}" ] || echo "OMEGACD_AGENT_WORKDIR=$OMEGACD_AGENT_WORKDIR"
+				echo "OMEGACD_CONFIG_GID=$cgid"
+			} >.env.new
+		else # a rerun: the new version's image, the rest kept
+			{
+				grep -v -e '^COMPOSE_FILE=' -e '^OMEGACD_IMAGE=' -e '^OMEGACD_CONFIG_GID=' -e '^OMEGACD_AGENT_CONTROL_PLANE=' \
+					-e '^OMEGACD_AGENT_INVITE=' -e '^OMEGACD_LOG_LEVEL=' .env || true
+				printf 'COMPOSE_FILE=compose.agent.yaml\nOMEGACD_IMAGE=%s\nOMEGACD_CONFIG_GID=%s\n' "$IMAGE" "$cgid"
+			} >.env.new
+		fi
+	) && mv .env.new .env
+	[ -z "$old" ] || ok "moved $(printf '%s\n' "$old" | cut -d= -f1 | tr '\n' ' ')from .env into omegacd.yaml (Q395)"
+	grep -qsE "$CONFIGURED" omegacd.yaml ||
+		die "no Control Plane in $OMEGACD_AGENT_DIR/omegacd.yaml: set OMEGACD_AGENT_CONTROL_PLANE and OMEGACD_AGENT_INVITE"
 	docker compose up -d --pull missing
 	fingerprint docker compose logs agent
 }
@@ -266,7 +443,7 @@ install_agent() {
 	def=container
 	have apt-get && def=systemd
 	ask OMEGACD_AGENT_INSTALL "Install the Agent with (systemd / container)" "$def"
-	say "Installing the Agent $VERSION for $ENGINE ($OMEGACD_AGENT_INSTALL)"
+	say "Installing the Agent $VERSION for $ENGINE ($OMEGACD_AGENT_INSTALL)…"
 	case $OMEGACD_AGENT_INSTALL in
 	systemd) agent_systemd ;;
 	container) agent_container ;;

@@ -1,19 +1,73 @@
 #!/bin/sh
-# configure [OLD-VERSION]: the users and folders, the Agent's system units enabled (an admin's disable kept), and on an
-# upgrade what ran restarted on the new binary, the lingering users' Agents too (Q255, Q256)
+# configure [OLD-VERSION]: the users and folders, the settings in /etc/omegacd/omegacd.yaml (Q389, Q395, Q398), the
+# Source Server's mTLS pair (Q398), the Agent's system units enabled (an admin's disable kept), and on an upgrade what
+# ran restarted on the new binary, the lingering users' Agents too (Q255, Q256)
 set -e
 [ "$1" = configure ] || exit 0
+old=${2:-} # the version upgraded from, empty on a first install; kept, as set -- below reuses the arguments
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != dumb ]; then G=$(printf '\033[32m') N=$(printf '\033[0m'); else G='' N=''; fi
+ok() { printf '%s✓%s omegacd: %s\n' "$G" "$N" "$*"; } # Q399
 systemd-sysusers omegacd.conf
 install -d -m 0755 /etc/omegacd
 install -d -m 0700 -o omegacd -g omegacd /etc/omegacd/keys
+install -d -m 0700 -o omegacd-source -g omegacd-source /var/lib/omegacd-source
+
+# the settings, root's and the omegacd-config group's: made once as the whole commented example (Q396), the package's
+# folders and its standalone Source Server on 127.0.0.1 set where the file doesn't set them (Q398); the env files of an
+# older install moved into it once (Q395); keys new in this version added, commented
+f=/etc/omegacd/omegacd.yaml
+[ -e $f ] || install -m 0640 -g omegacd-config /dev/null $f
+conf() { (umask 077 && /usr/bin/omegacd config example --update $f "$@" >$f.new) && cat $f.new >$f && rm -f $f.new; }
+set -- --section controlPlane --default OMEGACD_ADDR=127.0.0.1:8080 --default OMEGACD_DATA=/var/lib/omegacd --default OMEGACD_AGE_KEY_FILE=/etc/omegacd/keys/age.key \
+  --default OMEGACD_SOURCE_SERVER=https://127.0.0.1:9090 --default OMEGACD_SOURCE_TLS_DIR=/etc/omegacd/source-tls/client
+[ ! -f /etc/omegacd/omegacd.env ] || set -- "$@" --env-file /etc/omegacd/omegacd.env
+conf "$@"
+conf --section sourceServer --default OMEGACD_SOURCE_ADDR=127.0.0.1:9090 --default OMEGACD_DATA=/var/lib/omegacd-source \
+  --default OMEGACD_SOURCE_TLS_DIR=/etc/omegacd/source-tls/server
+set -- --section agent --default OMEGACD_AGENT_STATE_DIR=/var/lib/omegacd-agent --default OMEGACD_AGENT_WORKDIR=/run/omegacd
+[ ! -f /etc/omegacd/agent.env ] || set -- "$@" --env-file /etc/omegacd/agent.env
+conf "$@"
+for e in omegacd.env agent.env; do
+  if [ -f /etc/omegacd/$e ]; then rm /etc/omegacd/$e; ok "moved /etc/omegacd/$e's settings into $f (Q395)"; fi
+done
+chgrp omegacd-config $f && chmod 0640 $f
+if [ -z "$old" ]; then # a first install (Q400, Q402)
+  ok "its Control Plane, once enabled, listens on 127.0.0.1:8080 only: put a TLS proxy in front (README -> Reverse proxy), or reach it from your computer through an SSH tunnel: ssh -L 8080:127.0.0.1:8080 YOUR_USER@THIS_SERVER, then http://localhost:8080"
+fi
+
+# the Source Server's mTLS pair, made once (Q398): its half its user's alone, the Control Plane's half the Control Plane's
+if [ ! -s /etc/omegacd/source-tls/client/client.pem ]; then
+  t=$(mktemp -d)
+  /usr/bin/omegacd source-certs --out $t/c >/dev/null 2>&1
+  install -d -m 0700 -o omegacd-source -g omegacd-source /etc/omegacd/source-tls/server
+  install -d -m 0700 -o omegacd -g omegacd /etc/omegacd/source-tls/client
+  install -m 0600 -o omegacd-source -g omegacd-source $t/c/ca.pem $t/c/server.pem $t/c/server.key /etc/omegacd/source-tls/server/
+  install -m 0600 -o omegacd -g omegacd $t/c/ca.pem $t/c/client.pem $t/c/client.key /etc/omegacd/source-tls/client/
+  rm -rf $t
+  ok "made the Source Server's certificates in /etc/omegacd/source-tls"
+fi
+
 for u in omegacd-agent.service omegacd-agent-restore.service; do
   if deb-systemd-helper --quiet was-enabled $u; then deb-systemd-helper enable $u; else deb-systemd-helper update-state $u; fi
 done
 [ -d /run/systemd/system ] || exit 0 # no systemd running (a container, a chroot)
 systemctl daemon-reload
-systemctl try-restart omegacd.service omegacd-agent.service
-# a first install, or one after the admin wrote agent.env: start it, unless the admin disabled it
-if [ -f /etc/omegacd/agent.env ] && systemctl -q is-enabled omegacd-agent.service && ! systemctl -q is-active omegacd-agent.service; then
+
+# a Control Plane that ran its Source Server in-process (before Q398): its Git credentials, their key and the Git cache
+# move to the standalone one's folder once, the Control Plane stopped meanwhile; never left behind half-moved
+if [ -f /var/lib/omegacd/source.key ] && [ ! -e /var/lib/omegacd-source/source.key ]; then
+  if systemctl -q is-active omegacd.service; then systemctl stop omegacd.service; stopped=1; fi
+  for d in source.key credentials.age repos blobs staging; do
+    [ ! -e /var/lib/omegacd/$d ] || mv /var/lib/omegacd/$d /var/lib/omegacd-source/
+  done
+  chown -R omegacd-source:omegacd-source /var/lib/omegacd-source
+  ok "moved the Git credentials (credentials.age, source.key) and cache from /var/lib/omegacd to /var/lib/omegacd-source, the standalone Source Server's (Q398)"
+fi
+systemctl try-restart omegacd-source-server.service omegacd.service omegacd-agent.service
+[ -z "${stopped:-}" ] || systemctl start omegacd.service # with its standalone Source Server (Wants=)
+# a first install, or one after the admin wrote its settings: start it, unless the admin disabled it
+if grep -qsE '^[[:space:]]+controlPlane:[[:space:]]*[^[:space:]#]' $f && systemctl -q is-enabled omegacd-agent.service &&
+  ! systemctl -q is-active omegacd-agent.service; then
   systemctl start omegacd-agent.service
 fi
 for u in $(ls /var/lib/systemd/linger 2>/dev/null); do

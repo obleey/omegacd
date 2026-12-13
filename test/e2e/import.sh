@@ -39,7 +39,7 @@ mkdir -p "$T/repo" && gitc init -q -b main && gitc remote add origin "$T/repo" &
 export XDG_CONFIG_HOME=$T/me
 "$BIN" keygen >/dev/null 2>&1
 KEYS=$T/me/sops/age/keys.txt ME=$(grep -o 'age1[a-z0-9]*' "$KEYS" | head -1)
-SECRET=$(openssl rand -hex 12)
+SECRET=$(openssl rand -hex 12) WHS=$(openssl rand -hex 16)
 
 # imports ENGINE N SOCKET: the engine's Agent box$N and its stacks imp$N and imp-store$N
 imports() {
@@ -58,9 +58,11 @@ services:
     volumes:
       - ../shared/site.conf:/etc/nginx/conf.d/default.conf:ro
       - ./data:/data
+      - ./omegacd.yaml:/etc/omegacd.yaml:ro # a Control Plane's settings, as a self-managed one mounts them (Q394)
     restart: unless-stopped
 EOF
   printf 'API_TOKEN=%s\n' "$SECRET" > "$S/shared/app.env"
+  printf 'controlPlane:\n  pollInterval: 1m\n  webhookSecret: %s\n' "$WHS" > "$S/imp$n/omegacd.yaml"
   printf 'server { listen 80; location / { return 200 "imported\\n"; } }\n' > "$S/shared/site.conf"
   chmod -R a+rX "$S"
   (cd "$S/imp$n" && docker compose -p imp$n up -d --quiet-pull >/dev/null 2>&1)
@@ -92,6 +94,9 @@ EOF
   check "$engine: the secret encrypted on the Host, the person's key opening it (Q230, Q194)" \
     '! grep -q "$SECRET" "$A/shared/app.sops.env" && [ ! -e "$A/shared/app.env" ] &&
      SOPS_AGE_KEY_FILE=$KEYS sops --decrypt "$A/shared/app.sops.env" | grep -q "API_TOKEN=$SECRET"'
+  check "$engine: omegacd.yaml becomes omegacd.sops.yaml, only its secret encrypted (Q394)" \
+    'grep -q "pollInterval: 1m" "$A/omegacd.sops.yaml" && grep -q "webhookSecret: ENC\[" "$A/omegacd.sops.yaml" && ! grep -q "$WHS" "$A/omegacd.sops.yaml" &&
+     [ ! -e "$A/omegacd.yaml" ] && echo "$out" | grep -q "omegacd.yaml → omegacd.sops.yaml"'
   gitc add -A && gitc commit -qm "import imp$n"
 }
 
@@ -112,12 +117,14 @@ for e in $ENGINES; do
     '[ $rc -eq 0 ] && [ "$(DOCKER_HOST=$sock docker exec $(DOCKER_HOST=$sock docker ps -q --filter label=dev.omegacd.application=imp$n) wget -qO- http://127.0.0.1/ 2>&1)" = imported ] || { echo "$out" >&2; false; }'
   check "imp$n: with the secret, decrypted by its Agent" \
     'DOCKER_HOST=$sock docker exec $(DOCKER_HOST=$sock docker ps -q --filter label=dev.omegacd.application=imp$n) printenv API_TOKEN | grep -qx "$SECRET"'
+  check "imp$n: omegacd.yaml decrypted whole by its Agent (Q394)" \
+    'DOCKER_HOST=$sock docker exec $(DOCKER_HOST=$sock docker ps -q --filter label=dev.omegacd.application=imp$n) cat /etc/omegacd.yaml | grep -q "webhookSecret: $WHS"'
   check "imp$n: every container of it carries this OmegaCD's owner label after the takeover (Q384)" \
     '[ -z "$(DOCKER_HOST=$sock docker ps -aq --filter label=com.docker.compose.project=imp$n | while read -r c; do
        [ -n "$(DOCKER_HOST=$sock docker inspect -f "{{index .Config.Labels \"dev.omegacd.owner\"}}" "$c")" ] || echo "$c"; done)" ]'
 done
 check "no secret in the Control Plane's or the Agents' logs (Q62)" \
-  '! grep -qF -e "$SECRET" -e "$ADMIN_FIRST_PW" -e "$ADMIN_PW" "$T/server.log" "$T"/box*.log'
+  '! grep -qF -e "$SECRET" -e "$WHS" -e "$ADMIN_FIRST_PW" -e "$ADMIN_PW" "$T/server.log" "$T"/box*.log'
 
 [ $fail -eq 0 ] && echo "ALL PASSED" || { echo "--- server log"; tail -15 "$T/server.log"; for f in "$T"/box*.log; do echo "--- $f"; tail -15 "$f"; done; }
 exit $fail

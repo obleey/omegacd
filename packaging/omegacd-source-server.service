@@ -1,0 +1,31 @@
+# OmegaCD's standalone Source Server, in the .deb (Q398): the only part reading Git, as its own user, apart from the
+# Control Plane, which starts it (omegacd.service's Wants=). See README.md, "Binary + systemd".
+[Unit]
+Description=OmegaCD Source Server - reads Git for the Control Plane
+Documentation=https://github.com/obleey/omegacd
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=omegacd-source
+Group=omegacd-source
+ExecStart=/usr/bin/omegacd source-server
+Restart=on-failure
+RestartSec=5
+# its settings: /etc/omegacd/omegacd.yaml's sourceServer: section, which the package writes: 127.0.0.1:9090 only, data
+# /var/lib/omegacd-source (Git credentials, credentials.age and source.key: back them up together), its certificates
+# in /etc/omegacd/source-tls/server
+
+StateDirectory=omegacd-source
+StateDirectoryMode=0700
+
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes

@@ -6,10 +6,12 @@ import (
 	"context"
 	"crypto/ed25519"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -21,6 +23,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/compose-spec/compose-go/v2/dotenv"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 
@@ -29,6 +32,7 @@ import (
 	"github.com/obleey/omegacd/internal/api"
 	"github.com/obleey/omegacd/internal/blob"
 	"github.com/obleey/omegacd/internal/cli"
+	"github.com/obleey/omegacd/internal/config"
 	"github.com/obleey/omegacd/internal/controller"
 	"github.com/obleey/omegacd/internal/crypto"
 	"github.com/obleey/omegacd/internal/domain"
@@ -36,36 +40,146 @@ import (
 	"github.com/obleey/omegacd/internal/logging"
 	"github.com/obleey/omegacd/internal/source"
 	"github.com/obleey/omegacd/internal/store"
+	"github.com/obleey/omegacd/internal/version"
 	"github.com/obleey/omegacd/web"
 )
 
 func main() {
 	// no args or "server" runs the server, "source-server" the standalone Source Server, "agent" the Agent,
-	// "reset-admin-password" resets the server's admin password from its machine; anything else is a CLI command
-	run := run
+	// "reset-admin-password" resets the server's admin password from its machine, "config show" prints the settings
+	// in effect; anything else is a CLI command
+	run, section := run, "controlPlane" // the process's section of omegacd.yaml (Q389)
+	var cfg *config.File
 	switch {
 	case len(os.Args) > 1 && os.Args[1] == "reset-admin-password":
 		run = func(*slog.Logger) error { return resetAdminPassword(context.Background(), os.Stdout) }
 	case len(os.Args) > 1 && os.Args[1] == "source-server":
-		run = runSourceServer
+		run, section = runSourceServer, "sourceServer"
 	case len(os.Args) > 1 && os.Args[1] == "agent":
 		if len(os.Args) > 2 && slices.Contains([]string{"-h", "--help", "help"}, os.Args[2]) {
 			agent.Usage(os.Stdout)
 			return
 		}
-		run = runAgent
+		run, section = runAgent, "agent"
+	case len(os.Args) > 2 && os.Args[1] == "config" && os.Args[2] == "example": // reads no settings file
+		if err := configExample(os.Stdin, os.Stdout, os.Stderr, os.Args[3:]); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
+		return
+	case len(os.Args) > 1 && os.Args[1] == "config":
+		run, section = func(*slog.Logger) error { return showConfig(os.Stdout, cfg, os.Getenv, os.Args[2:]) }, ""
 	case len(os.Args) > 1 && os.Args[1] != "server":
 		os.Exit(cli.Main(os.Args[1:]))
+	}
+	cfg, cerr := config.Load(os.Getenv)
+	var set []string
+	if cerr == nil && section != "" {
+		set, cerr = cfg.Apply(section, os.Getenv, os.Setenv) // before anything reads the environment
 	}
 	log, err := logging.New(os.Stderr, os.Getenv("OMEGACD_LOG_LEVEL"), os.Getenv("OMEGACD_LOG_FORMAT"))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	if err := run(log); err != nil {
-		log.Error("fatal", "err", err)
+	if cerr == nil {
+		cerr = run(logSettings(log, cfg, section, set))
+	}
+	if cerr != nil {
+		log.Error("fatal", "err", cerr)
 		os.Exit(1)
 	}
+}
+
+// logSettings says which settings file the process read, and the keys it took from it (never a value), and returns log.
+func logSettings(log *slog.Logger, cfg *config.File, section string, set []string) *slog.Logger {
+	switch {
+	case section == "": // config show prints it
+	case cfg.Path != "":
+		log.Info("settings", "file", cfg.Path, "section", section, "fromFile", set)
+	default:
+		path, _ := config.Path(os.Getenv)
+		log.Debug("no settings file: defaults and environment", "looked", path)
+	}
+	return log
+}
+
+// configExample is omegacd config example [--update FILE|-] [--env-file FILE]... [--set NAME=VALUE]... [--default
+// NAME=VALUE]... [--section NAME,…] (Q396): a whole commented omegacd.yaml, or FILE with what it lacks added; the
+// values of the env files and --set (variable names) set in the sections named, --default's where FILE doesn't set them. install.sh writes and converts the files with it (Q395).
+func configExample(stdin io.Reader, stdout, stderr io.Writer, args []string) error {
+	flags := flag.NewFlagSet("config example", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	update := flags.String("update", "", "")
+	section := flags.String("section", "", "")
+	var envFiles []string
+	values, defaults := map[string]string{}, map[string]string{}
+	flags.Func("env-file", "", func(v string) error { envFiles = append(envFiles, v); return nil })
+	flags.Func("set", "", func(v string) error { return pair(values, v) })
+	flags.Func("default", "", func(v string) error { return pair(defaults, v) })
+	if err := flags.Parse(args); err != nil || flags.NArg() > 0 {
+		return fmt.Errorf("%v: usage: omegacd config example [--update FILE|-] [--env-file FILE]... [--set NAME=VALUE]... "+
+			"[--default NAME=VALUE]... [--section NAME,…]", cmp.Or(err, errors.New("too many arguments")))
+	}
+	env := map[string]string{} // the env files' values, under --set's
+	for _, f := range envFiles {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return err
+		}
+		m, err := dotenv.UnmarshalWithLookup(string(b), nil)
+		if err != nil {
+			return fmt.Errorf("%s: %w", f, err)
+		}
+		maps.Copy(env, m)
+	}
+	maps.Copy(env, values)
+	var old []byte
+	var err error
+	switch *update {
+	case "":
+	case "-":
+		old, err = io.ReadAll(stdin)
+	default:
+		if old, err = os.ReadFile(*update); errors.Is(err, fs.ErrNotExist) {
+			err = nil // a first install: the whole example
+		}
+	}
+	if err != nil {
+		return err
+	}
+	var only []string
+	if *section != "" {
+		only = strings.Split(*section, ",")
+	}
+	out, report := config.Update(old, env, defaults, only, cmp.Or(version.Version, "dev"))
+	for _, r := range report {
+		fmt.Fprintln(stderr, "omegacd.yaml:", r)
+	}
+	_, err = stdout.Write(out)
+	return err
+}
+
+// pair adds NAME=VALUE, a line of an env file (quoted as Compose's .env may be), to m.
+func pair(m map[string]string, kv string) error {
+	p, err := dotenv.UnmarshalWithLookup(kv, nil)
+	if err != nil || len(p) != 1 {
+		return errors.New("want NAME=VALUE")
+	}
+	maps.Copy(m, p)
+	return nil
+}
+
+// showConfig is omegacd config show [--section NAME]: the settings in effect, secrets as ••••, each with where it
+// comes from (Q392).
+func showConfig(w io.Writer, cfg *config.File, getenv func(string) string, args []string) error {
+	fs := flag.NewFlagSet("config show", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	section := fs.String("section", "", "")
+	if len(args) == 0 || args[0] != "show" || fs.Parse(args[1:]) != nil || fs.NArg() > 0 {
+		return errors.New("usage: omegacd config show [--section controlPlane|sourceServer|agent]")
+	}
+	return cfg.Show(w, getenv, *section)
 }
 
 func run(log *slog.Logger) error {
@@ -171,6 +285,8 @@ func run(log *slog.Logger) error {
 			},
 			Source:              src,
 			SourceURL:           os.Getenv("OMEGACD_SOURCE_SERVER"),
+			PublicURL:           os.Getenv("OMEGACD_PUBLIC_URL"),
+			ListenPort:          listenPort(addr),
 			WebhookSecret:       os.Getenv("OMEGACD_WEBHOOK_SECRET"),
 			WebhookParse:        source.ParseWebhook,
 			TrustedProxies:      proxies,
@@ -364,6 +480,12 @@ func pollInterval(v string) (time.Duration, error) {
 		return 0, fmt.Errorf("OMEGACD_POLL_INTERVAL must be a duration like 3m, or 0 to turn polling off, not %q", v)
 	}
 	return d, nil
+}
+
+// listenPort is addr's port (":8080" → "8080"), for Add Host (Q403); "" when addr names none.
+func listenPort(addr string) string {
+	_, port, _ := net.SplitHostPort(addr)
+	return port
 }
 
 // warnPlatform says at the Agent's start that goos is for development only, on macOS (Q61, Q149).

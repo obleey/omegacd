@@ -1,7 +1,13 @@
-# OmegaCD's Agent in a container (Q21), never root on the Host (Q236). Next to this file, a .env with:
-#   OMEGACD_AGENT_CONTROL_PLANE=https://omegacd.example.com   # http://127.0.0.1:8080 for one on this machine (Q238)
-#   OMEGACD_AGENT_INVITE=omegacd-invite-…                       # from Add Host; ignored once the Agent is enrolled
+# OmegaCD's Agent in a container (Q21), never root on the Host (Q236); COMPOSE_FILE=compose.agent.yaml in .env makes it
+# the folder's (Q397). Next to it, omegacd.yaml with its settings (README → Configuration), owner-only or 0640 with your
+# group, mounted read-only:
+#   agent:
+#     controlPlane: https://omegacd.example.com   # http://127.0.0.1:8080 for one on this machine (Q238)
+#     invite: omegacd-invite-…                    # from Add Host; ignored once the Agent is enrolled
+# and a .env with Compose's variables:
+#   COMPOSE_FILE=compose.agent.yaml
 #   OMEGACD_DOCKER_GID=…                                        # the socket's group: stat -c %g /var/run/docker.sock
+#   OMEGACD_CONFIG_GID=…                                        # omegacd.yaml's group: id -g
 # With rootless Docker or Podman, the engine's root in a container is your own user on the Host, so the Agent runs as
 # that (Q240), with your socket and a work dir under your runtime dir:
 #   OMEGACD_AGENT_USER=0:0
@@ -20,13 +26,13 @@ services:
     user: ${OMEGACD_AGENT_USER:-omegacd}
     group_add:
       - "${OMEGACD_DOCKER_GID:?set OMEGACD_DOCKER_GID to the socket's group: stat -c %g /var/run/docker.sock}"
+      - "${OMEGACD_CONFIG_GID:-10001}" # reads omegacd.yaml through its group
     network_mode: host # reaches a Control Plane on this machine over loopback (Q238), but with rootless Docker (Q252)
     environment:
-      OMEGACD_AGENT_CONTROL_PLANE: ${OMEGACD_AGENT_CONTROL_PLANE:?set OMEGACD_AGENT_CONTROL_PLANE to the Control Plane's URL}
-      OMEGACD_AGENT_INVITE: ${OMEGACD_AGENT_INVITE:-}
+      OMEGACD_CONFIG: /config/omegacd.yaml # its agent: section
+      # the container's own paths, whatever omegacd.yaml says
       OMEGACD_AGENT_STATE_DIR: /var/lib/omegacd-agent
       OMEGACD_AGENT_WORKDIR: ${OMEGACD_AGENT_WORKDIR:-/run/omegacd}
-      OMEGACD_LOG_LEVEL: ${OMEGACD_LOG_LEVEL:-info}
     volumes:
       - ${OMEGACD_DOCKER_SOCK:-/var/run/docker.sock}:/var/run/docker.sock
       - omegacd-agent:/var/lib/omegacd-agent # its keys: back up signing.key and host.key (Q127)
@@ -34,6 +40,7 @@ services:
       - ${OMEGACD_AGENT_WORKDIR:-/run/omegacd}:${OMEGACD_AGENT_WORKDIR:-/run/omegacd}
       # the Host's machine ID, read-only: one Agent per machine (Q383)
       - ${OMEGACD_MACHINE_ID_FILE:-/etc/machine-id}:/etc/machine-id:ro
+      - ./omegacd.yaml:/config/omegacd.yaml:ro
     restart: unless-stopped
 
 volumes:

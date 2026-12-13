@@ -69,22 +69,27 @@ OmegaCD (the Control Plane) makes an [age](https://github.com/FiloSottile/age) k
 curl -fsSL https://github.com/obleey/omegacd/releases/latest/download/install.sh | sh
 ```
 
-[`install.sh`](deploy/install.sh) asks **full** (OmegaCD itself) or **agent** (a [Host's](#hosts) Agent). Full mode asks for the folder and the port, starts OmegaCD with Docker Compose and prints its address on this machine (`http://127.0.0.1:PORT`; everyone else comes through a [reverse proxy](#reverse-proxy)) and the first admin password, which you change at the first login; then open the UI and add a Host. Its folder's `.env` (owner-only) gets a [webhook secret](#webhooks), never printed, and the folder a `known_hosts` with GitHub's, GitLab's and Codeberg's SSH keys, for [Git over SSH](#git-access). Agent mode takes OmegaCD's address and an invite (Hosts → Add Host shows the line with both filled in), asks how to install the Agent (systemd, the default where apt is, or container) and installs it for the engine it finds (install Docker or Podman first; on Debian with its recommended packages, as apt does by default: a minimal image without them lacks the `docker` command and Podman's networking): the [`.deb`](#option-2-binary--systemd)'s systemd service where apt is there (as its own user with rootful Docker, as you with rootless Docker or Podman), or [in a container](#the-agent-in-a-container). Run it as the user whose Docker or Podman the Agent uses; it asks for `sudo` where it needs root. Each release has its own `install.sh`, which installs that release; running it again upgrades to it and keeps the keys and settings (full mode sets `OMEGACD_IMAGE` and `OMEGACD_PORT` in `.env` and keeps the rest, and never overwrites `known_hosts`). It runs unattended with the settings listed at its top (`OMEGACD_MODE`, `OMEGACD_PORT`, `OMEGACD_AGENT_CONTROL_PLANE`, …). The options below do the same by hand.
+[`install.sh`](deploy/install.sh) asks **full** (OmegaCD itself) or **agent** (a [Host's](#hosts) Agent). Full mode asks for the folder, the port and a domain for HTTPS, starts OmegaCD with Docker Compose, its port on `127.0.0.1` only, and prints the first admin password, which you change at the first login; then open the UI and add a Host. With a domain (its DNS name pointing at this machine, ports 80 and 443 open; asked too: behind Cloudflare's proxy, whose SSL mode must then be Full (strict)) it puts [Caddy](#reverse-proxy) in front, waits up to two minutes for its certificate and prints `https://DOMAIN`, or what is likely in the way, leaving it running; a rerun keeps the domain. Without one it prints the SSH tunnel to reach it from your computer: over SSH, with the address, port and login you came in with. Its folder gets [`omegacd.yaml`](#configuration), OmegaCD's settings, with a [webhook secret](#webhooks), never printed, and a `known_hosts` with GitHub's, GitLab's and Codeberg's SSH keys, for [Git over SSH](#git-access). Agent mode takes OmegaCD's address and an invite (Hosts → Add Host shows the line with both filled in), asks how to install the Agent (systemd, the default where apt is, or container) and installs it for the engine it finds (install Docker or Podman first; on Debian with its recommended packages, as apt does by default: a minimal image without them lacks the `docker` command and Podman's networking): the [`.deb`](#option-2-binary--systemd)'s systemd service where apt is there (as its own user with rootful Docker, as you with rootless Docker or Podman), or [in a container](#the-agent-in-a-container). Run it as the user whose Docker or Podman the Agent uses; it asks for `sudo` where it needs root. Each release has its own `install.sh`, which installs that release; running it again upgrades to it and keeps the keys and settings (it keeps `omegacd.yaml` and your edits to it, adding the keys new in its version as commented lines; full mode sets `OMEGACD_IMAGE` and `OMEGACD_PORT` in `.env`, Compose's own variables, and keeps the rest, and never overwrites `known_hosts`). An older install's settings in `.env`, `agent.env` or `omegacd.env` move into `omegacd.yaml` once, and it says which. On a terminal its output has colors; `NO_COLOR` turns them off. It runs unattended with the settings listed at its top (`OMEGACD_MODE`, `OMEGACD_PORT`, `OMEGACD_AGENT_CONTROL_PLANE`, …). The options below do the same by hand.
 
 ### Option 1: Docker Compose (recommended)
 
-Download [`deploy/compose.yaml`](deploy/compose.yaml): OmegaCD and its [Source Server](#standalone-source-server) as two services, both as the image's `omegacd` user (uid 10001), never root, and no Docker socket: OmegaCD deploys through Agents. Their mTLS certificates are made at the first start and kept; the Master Key too, in the `omegacd-keys` volume. Every setting has a default you can override with environment variables or a `.env` file next to it: `OMEGACD_IMAGE` (pin a release), `OMEGACD_PORT`, `OMEGACD_DATA` (a folder owned by uid 10001 instead of the volume), and the Control Plane's own [settings](#configuration) such as `OMEGACD_WEBHOOK_SECRET`; after changing `.env`, run `docker compose up -d` again.
+Download [`deploy/compose.yaml`](deploy/compose.yaml): OmegaCD and its [Source Server](#standalone-source-server) as two services, both as the image's `omegacd` user (uid 10001), never root, and no Docker socket: OmegaCD deploys through Agents. Their mTLS certificates are made at the first start and kept; the Master Key too, in the `omegacd-keys` volume. OmegaCD's [settings](#configuration) are in `omegacd.yaml` next to it, mounted read-only into both, readable by their group (0640; they join yours, `OMEGACD_CONFIG_GID`); Compose's own variables go in a `.env` next to it: `OMEGACD_IMAGE` (pin a release), `OMEGACD_PORT`, `OMEGACD_DATA` (a folder owned by uid 10001 instead of the volume). After changing either, run `docker compose up -d --force-recreate`.
 
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/obleey/omegacd/main/deploy/compose.yaml
 touch known_hosts   # the Git hosts' SSH keys, mounted into the Source Server: see Git access
+docker run --rm ghcr.io/obleey/omegacd:latest config example > omegacd.yaml   # every setting, commented: change nothing yet
+chmod 0640 omegacd.yaml && echo "OMEGACD_CONFIG_GID=$(id -g)" >> .env
 docker compose up -d
 docker compose exec omegacd cat /data/initial-admin-password   # the first admin password: change it at the first login
 ```
 
 Back up the Master Key (`age.key` in the `omegacd-keys` volume) and the Source Server's `source.key` (in `source-data`) apart from [`omegacd backup`](#backup-and-recovery)'s files: without them, registry and Git credentials have to be entered again.
 
-Open http://localhost:8080, log in as `admin` with the password from the log, and set a new password (required on first login). Put OmegaCD behind a TLS-terminating [reverse proxy](#reverse-proxy) before exposing it.
+Its port is published on `127.0.0.1` only: no plain http from the network, the first login included. On the machine
+itself open http://localhost:8080; from your computer, through an SSH tunnel (`ssh -L 8080:127.0.0.1:8080 you@server`,
+then http://localhost:8080) until a [reverse proxy](#reverse-proxy) with TLS is in front. Log in as `admin` with the
+password from the log, and set a new password (required on first login).
 
 Then [add a Host](#hosts) — this machine too, if Applications should run on it.
 
@@ -108,11 +113,19 @@ sudo systemctl enable --now omegacd
 sudo cat /var/lib/omegacd/initial-admin-password   # the first admin password: change it at the first login
 ```
 
-It runs as the system user `omegacd`, with its data in `/var/lib/omegacd`. The Master Key, `/etc/omegacd/keys/age.key`,
-is created at the first start (logged with its path); keep a copy apart from your backups (see
-[Backup and recovery](#backup-and-recovery)). The unit is
-[`packaging/omegacd.service`](packaging/omegacd.service); further settings (webhook secret, trusted proxies, …) go into
-`/etc/omegacd/omegacd.env` (mode 0600).
+It runs as the system user `omegacd`, with its data in `/var/lib/omegacd`, and its [Source Server](#standalone-source-server)
+standalone beside it, as the user `omegacd-source` on `127.0.0.1:9090` only, started with it
+([`packaging/omegacd-source-server.service`](packaging/omegacd-source-server.service)): the Git credentials and the
+clones are in `/var/lib/omegacd-source`, and the package made their mutual TLS pair in `/etc/omegacd/source-tls`. The
+Master Key, `/etc/omegacd/keys/age.key`, is created at the first start (logged with its path); keep a copy apart from
+your backups (see [Backup and recovery](#backup-and-recovery)). The unit is
+[`packaging/omegacd.service`](packaging/omegacd.service); the settings are in `/etc/omegacd/omegacd.yaml`, which the
+package writes with its folders and Source Server set and every other setting commented (root's, 0640 with the
+`omegacd-config` group, which the package's users are in): edit it with `sudoedit`, then `sudo systemctl restart omegacd`.
+It listens on `127.0.0.1:8080` only (`addr:`): put a [reverse proxy](#reverse-proxy) with TLS in front, or reach it
+from your computer through an SSH tunnel (`ssh -L 8080:127.0.0.1:8080 you@server`, then http://localhost:8080).
+An upgrade from a version whose Control Plane ran its Source Server inside moves `credentials.age`, `source.key` and the
+Git cache from `/var/lib/omegacd` to `/var/lib/omegacd-source` once, saying so.
 
 **Upgrade:** `sudo apt install` the newer `.deb`; it restarts what runs. `apt remove` stops it and keeps everything;
 `apt purge` also removes the Agent's state, but never the Control Plane's data, its Master Key or the system users.
@@ -307,7 +320,7 @@ The migration runs on **every** Sync, and again when the Host restores the Appli
 
 ## Where your data lives
 
-Each Application has its own folder in its Host's work dir (the Agent's `OMEGACD_AGENT_WORKDIR`, or the Application's `workDir:`): `<work dir>/<name>`, or `<work dir>/<App of Apps>/<name>` for a Child Application (an App of Apps itself has no files). Its Agent makes that folder match Git on every Sync (files not in Git are deleted), so **data must not live there**. Only named volumes and absolute paths keep data:
+Each Application has its own folder in its Host's work dir (the Agent's `workDir`, or the Application's `workDir:`): `<work dir>/<name>`, or `<work dir>/<App of Apps>/<name>` for a Child Application (an App of Apps itself has no files). Its Agent makes that folder match Git on every Sync (files not in Git are deleted), so **data must not live there**. Only named volumes and absolute paths keep data:
 
 | In your compose file | Where the data is | Kept across reboots, Syncs and deletes? |
 |---|---|---|
@@ -324,7 +337,7 @@ Changes *inside* data folders and volumes never count as drift. Back up volumes 
 
 ## Backup and recovery
 
-**History** (every Sync Operation) is kept forever unless you set `OMEGACD_HISTORY_KEEP` (the newest N per Application) or `OMEGACD_HISTORY_MAX_AGE` (e.g. `720h`); pruning runs at start and hourly, and never deletes an Application's deployed Sync Operation. The files OmegaCD delivered go with the history: those no Sync Operation uses any more are deleted hourly.
+**History** (every Sync Operation) is kept forever unless you set `historyKeep` (the newest N per Application) or `historyMaxAge` (e.g. `720h`); pruning runs at start and hourly, and never deletes an Application's deployed Sync Operation. The files OmegaCD delivered go with the history: those no Sync Operation uses any more are deleted hourly.
 
 **Back up** the Control Plane while it runs:
 
@@ -336,10 +349,10 @@ The tar holds the database and, with the built-in Source Server, its encrypted G
 
 | Key | Seals | Lost? |
 |---|---|---|
-| the Master Key (`OMEGACD_AGE_KEY_FILE`) | the registry credentials' passwords | enter the registry credentials again |
+| the Master Key (`ageKeyFile`) | the registry credentials' passwords | enter the registry credentials again |
 | `source.key` (in the data dir, or the standalone Source Server's) | the Git credentials | enter the Git credentials again |
 
-Your Applications' secrets are not in either: each Host's Agent holds its own Host Key, on that Host. A standalone Source Server keeps its `credentials.age` and `source.key` in its own data dir: back those up the same way.
+Your Applications' secrets are not in either: each Host's Agent holds its own Host Key, on that Host. A standalone Source Server (Docker Compose's, the `.deb`'s) keeps its `credentials.age` and `source.key` in its own data dir, which the tar doesn't hold: back the two up together (Compose: the `source-data` volume; the `.deb`: `/var/lib/omegacd-source`).
 
 **Each Host's Agent keys**: back up `signing.key` and `host.key` from its state dir (e.g. `/var/lib/omegacd-agent`) once. A Host reinstalled with those two put back reconnects as itself, no enrollment: the Control Plane deploys its Applications again at their deployed Revisions, even with the Source Server down. Lost, the Agent can't get back on a Host that has Applications, and the Host Key can't decrypt the secrets in Git that were encrypted for it: re-encrypt them for the new one (`omegacd host key show HOST`).
 
@@ -371,7 +384,7 @@ Public repositories need no setup; the New Application form checks access as you
 
 ![New Application form reporting a public repository](assets/screenshots/new-app.png)
 
-SSH host keys are always verified against the `known_hosts` file (`OMEGACD_SSH_KNOWN_HOSTS`, default `/etc/omegacd/known_hosts`); without it, or without the Git host's key in it, the New Application form and the Sync say so. Where it is:
+SSH host keys are always verified against the `known_hosts` file (`sshKnownHosts`, default `/etc/omegacd/known_hosts`); without it, or without the Git host's key in it, the New Application form and the Sync say so. Where it is:
 
 - **Docker Compose**: `known_hosts` next to `compose.yaml`, mounted read-only into the Source Server. `install.sh` writes it with GitHub's, GitLab's and Codeberg's published keys and never overwrites it.
 - **`.deb`**: `/etc/omegacd/known_hosts`, readable by the `omegacd` user.
@@ -394,7 +407,9 @@ OMEGACD_AGENT_CONTROL_PLANE=https://omegacd.example.com OMEGACD_AGENT_INVITE=ome
 omegacd host approve web-1 SHA256:…          # after comparing the fingerprint the Agent printed with host list's
 ```
 
-In the UI it is **Hosts → Add Host**: name the Host, copy the commands that run its Agent (`install.sh`'s one-liner,
+In the UI it is **Hosts → Add Host**: name the Host (its address field starts with `publicURL` from
+[`omegacd.yaml`](#configuration), else the browser's, and warns of one the Host can't reach, such as `localhost:8090`
+from an SSH tunnel), copy the commands that run its Agent (`install.sh`'s one-liner,
 in a container with [`deploy/agent.yaml`](#the-agent-in-a-container), or the command line with `omegacd` installed), and
 watch it connect; compare the fingerprint it shows with the one
 the Agent printed, and **Approve**. **Cancel** removes the Host with its invite (and the key of an Agent that enrolled
@@ -448,14 +463,19 @@ recreating its containers as the new OmegaCD's.
 
 ### The Agent in a container
 
-[`deploy/agent.yaml`](deploy/agent.yaml) runs the Agent as the image's `omegacd` user in the engine socket's group,
-never root, on host networking, so an Agent beside its OmegaCD reaches it at `http://127.0.0.1:8080`. Next to it, a
-`.env` (Add Host fills it in):
+[`deploy/compose.agent.yaml`](deploy/compose.agent.yaml) runs the Agent as the image's `omegacd` user in the engine
+socket's group, never root, on host networking, so an Agent beside its OmegaCD reaches it at `http://127.0.0.1:8080`.
+Next to it, its settings in `omegacd.yaml` (mounted read-only, 0640 for its group) and Compose's variables in `.env`
+(Add Host fills both in):
 
 ```sh
-OMEGACD_AGENT_CONTROL_PLANE=https://omegacd.example.com
-OMEGACD_AGENT_INVITE=omegacd-invite-…               # ignored once the Agent is enrolled
+(umask 077; printf 'agent:\n  controlPlane: %s\n  invite: %s\n' https://omegacd.example.com omegacd-invite-… \
+  > omegacd.yaml) && chmod 0640 omegacd.yaml        # the invite is ignored once the Agent is enrolled
+cat > .env <<EOF
+COMPOSE_FILE=compose.agent.yaml
 OMEGACD_DOCKER_GID=$(stat -c %g /var/run/docker.sock)
+OMEGACD_CONFIG_GID=$(id -g)
+EOF
 ```
 
 `docker compose up -d`, then approve its fingerprint. Its work dir (`/run/omegacd`, in RAM) is mounted at the same path
@@ -466,7 +486,7 @@ the Host, so the Agent runs as that: `OMEGACD_AGENT_USER=0:0`, `OMEGACD_DOCKER_G
 `OMEGACD_DOCKER_SOCK` (`/run/user/1000/docker.sock`, Podman's `/run/user/1000/podman/podman.sock`) and a work dir under
 it in `OMEGACD_AGENT_WORKDIR` (`/run/user/1000/omegacd`). Anywhere else the Agent refuses to run as root. Rootless
 Docker's host network has a loopback of its own, so there the Agent takes OmegaCD's `https://` URL even on the same
-machine (a private CA: `OMEGACD_AGENT_CA_FILE`, with the file mounted); or run it as a
+machine (a private CA: `caFile:` in `omegacd.yaml`, with the file mounted); or run it as a
 [user unit](#the-agent-with-systemd) instead.
 
 ### The Agent with systemd
@@ -474,12 +494,11 @@ machine (a private CA: `OMEGACD_AGENT_CA_FILE`, with the file mounted); or run i
 `install.sh` in agent mode does what follows (see [Quick install](#install)). The `.deb` (see
 [Binary + systemd](#option-2-binary--systemd)) has the Agent's units. With **rootful Docker**, its system
 unit runs the Agent as its own user, `omegacd-agent`, in the `docker` group, never root. The package enables it; it
-starts once its settings are there:
+starts once `/etc/omegacd/omegacd.yaml` names its Control Plane:
 
 ```sh
 sudo apt install ./omegacd_${VERSION}_linux_${ARCH}.deb
-printf 'OMEGACD_AGENT_CONTROL_PLANE=%s\nOMEGACD_AGENT_INVITE=%s\n' https://omegacd.example.com omegacd-invite-… |
-  sudo install -m 0640 -g omegacd-agent /dev/stdin /etc/omegacd/agent.env
+sudoedit /etc/omegacd/omegacd.yaml   # in agent:, uncomment and fill in controlPlane: and invite:
 sudo systemctl start omegacd-agent
 journalctl -u omegacd-agent | grep fingerprint         # approve it in the UI
 ```
@@ -487,9 +506,9 @@ journalctl -u omegacd-agent | grep fingerprint         # approve it in the UI
 Its keys and cache are in `/var/lib/omegacd-agent` (back up `signing.key` and `host.key`), its work dir is
 `/run/omegacd`, in RAM, and stays while the Agent restarts or upgrades. After a reboot Docker restarts containers before
 the Agent runs, and would make their missing files root-owned folders: `omegacd-agent-restore` puts the files back
-first, decrypted from the Agent's cache, so every app comes back as it was, OmegaCD reachable or not. Further settings
-(`omegacd agent --help`) go into `agent.env`; `omegacd agent rollback` runs as the Agent's user with its settings:
-`sudo -u omegacd-agent sh -c 'set -a; . /etc/omegacd/agent.env; STATE_DIRECTORY=/var/lib/omegacd-agent omegacd agent rollback'`.
+first, decrypted from the Agent's cache, so every app comes back as it was, OmegaCD reachable or not. Its other
+settings (`omegacd agent --help`) are in the same `agent:` section; `omegacd agent rollback` runs as the Agent's user,
+which reads them too: `sudo -u omegacd-agent omegacd agent rollback`.
 Upgrading the package restarts the Agent; the apps run on. `apt purge` removes its keys and state too: the Host is then
 enrolled again.
 
@@ -497,9 +516,10 @@ With **rootless Docker or Podman**, the package's user units run it as you, ling
 
 ```sh
 mkdir -p ~/.config/omegacd
-(umask 077; printf 'OMEGACD_AGENT_CONTROL_PLANE=%s\nOMEGACD_AGENT_INVITE=%s\n' https://omegacd.example.com omegacd-invite-… \
-  > ~/.config/omegacd/agent.env)
-echo "DOCKER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock" >> ~/.config/omegacd/agent.env   # Podman only
+(umask 077; omegacd config example --section agent --set OMEGACD_AGENT_CONTROL_PLANE=https://omegacd.example.com \
+  --set OMEGACD_AGENT_INVITE=omegacd-invite-… \
+  --set DOCKER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock \
+  > ~/.config/omegacd/omegacd.yaml)   # DOCKER_HOST: Podman only
 sudo loginctl enable-linger "$USER"
 systemctl --user enable omegacd-agent-restore && systemctl --user enable --now omegacd-agent
 ```
@@ -510,9 +530,8 @@ before rootless Docker's `docker.service` and Podman's `podman-restart.service` 
 without a restart policy only created, and the Agent starts them (Degraded until then, never Progressing). **Podman** also needs its events and logs in files, which Self-Heal reads,
 with the logs capped: copy `/usr/share/omegacd/containers.conf.d/omegacd-agent.conf` (from
 [`packaging/containers.conf.d/`](packaging/containers.conf.d/omegacd-agent.conf)) into
-`~/.config/containers/containers.conf.d/`, then `systemctl --user restart podman.socket`. `omegacd agent rollback`
-runs as you with the unit's settings:
-`set -a; . ~/.config/omegacd/agent.env; set +a; omegacd agent rollback [APP [REVISION]]`.
+`~/.config/containers/containers.conf.d/`, then `systemctl --user restart podman.socket`. `omegacd agent rollback [APP [REVISION]]`
+runs as you, with the unit's settings from the same file.
 
 Without the package, the units are in [`packaging/`](packaging/): the system ones into `/etc/systemd/system/` with the
 user `omegacd-agent` made by hand, the user ones into `~/.config/systemd/user/`, and the binary at `/usr/bin/omegacd`.
@@ -596,7 +615,7 @@ For a secret that must stay off disk, use a Compose secret file and, where the i
 
 ## Webhooks
 
-Polling (`OMEGACD_POLL_INTERVAL`, default 3m) always works; webhooks make Syncs start within seconds of a push. Add a push webhook pointing to:
+Polling (`pollInterval`, default 3m) always works; webhooks make Syncs start within seconds of a push. Add a push webhook pointing to:
 
 | Provider | URL | Secret |
 | --- | --- | --- |
@@ -612,9 +631,9 @@ curl -fsS -H "Authorization: Bearer $OMEGACD_WEBHOOK_SECRET" -d '{"repoURL":"htt
   https://omegacd.example.com/api/webhooks/generic
 ```
 
-Set the same value in `OMEGACD_WEBHOOK_SECRET`: with Docker Compose in `.env` next to `compose.yaml`, where `install.sh` puts one it made (`grep OMEGACD_WEBHOOK_SECRET .env`), then `docker compose up -d`; with the `.deb` in `/etc/omegacd/omegacd.env`. A webhook only triggers a refresh of the Applications using that repository; without a secret anyone who can reach the URL can trigger refreshes, so set one (the server warns at start when it is unset). The log shows each webhook: a refused one at warn with its sender's address, an accepted one with the Applications it refreshes.
+Set the same value in `omegacd.yaml`'s `webhookSecret:` (see [Configuration](#configuration)): with Docker Compose next to `compose.yaml`, where `install.sh` puts one it made (`grep webhookSecret omegacd.yaml`), then `docker compose up -d --force-recreate`; with the `.deb` in `/etc/omegacd/omegacd.yaml`, then `sudo systemctl restart omegacd`. A webhook only triggers a refresh of the Applications using that repository; without a secret anyone who can reach the URL can trigger refreshes, so set one (the server warns at start when it is unset). The log shows each webhook: a refused one at warn with its sender's address, an accepted one with the Applications it refreshes.
 
-**Polling with webhooks.** Webhooks are always on; polling is the safety net for a push OmegaCD missed (it was down, or the Git host could not reach it). With webhooks set up, a long interval like `OMEGACD_POLL_INTERVAL=1h` is a good fit; `0` turns polling off entirely — changes then arrive only through webhooks, **Refresh**, or a restart of OmegaCD, which checks everything once.
+**Polling with webhooks.** Webhooks are always on; polling is the safety net for a push OmegaCD missed (it was down, or the Git host could not reach it). With webhooks set up, a long interval like `pollInterval: 1h` is a good fit; `0` turns polling off entirely — changes then arrive only through webhooks, **Refresh**, or a restart of OmegaCD, which checks everything once.
 
 ## CLI
 
@@ -744,29 +763,118 @@ Every command talking to a server takes `--server`, `--token` and `-o table|json
 
 ## Configuration
 
-All server settings are environment variables. With Docker Compose, put them into `.env` next to `compose.yaml` and run `docker compose up -d`: it passes the Control Plane's settings below on (`OMEGACD_WEBHOOK_SECRET`, `OMEGACD_POLL_INTERVAL`, `OMEGACD_TRUSTED_PROXIES`, `OMEGACD_HISTORY_KEEP`, `OMEGACD_HISTORY_MAX_AGE`, `OMEGACD_LOG_LEVEL`, `OMEGACD_LOG_FORMAT`; the rest it sets itself), empty meaning the default; a `deploy/proxy` override sets its own `OMEGACD_TRUSTED_PROXIES`. With the `.deb`, they go into `/etc/omegacd/omegacd.env`.
+OmegaCD's settings are in one file, **`omegacd.yaml`**, with a section per process; each reads its own:
 
-| Variable | Default | |
-| --- | --- | --- |
-| `OMEGACD_ADDR` | `:8080` | Listen address |
-| `OMEGACD_DATA` | `/data` | Database (`omegacd.db`), Git cache and rendered files |
-| `OMEGACD_AGE_KEY_FILE` | `/etc/omegacd/age.key` | age identity, the Master Key: seals the registry credentials' passwords. Created at the first start when missing; keep a copy apart from your backups |
-| `OMEGACD_HISTORY_KEEP` | *(all)* | Sync Operations kept per Application, the newest; an Application's deployed one is always kept |
-| `OMEGACD_HISTORY_MAX_AGE` | *(forever)* | Sync Operations older than this (Go duration, e.g. `720h`) are deleted, the deployed one kept |
-| `OMEGACD_SSH_KNOWN_HOSTS` | `/etc/omegacd/known_hosts` | Host keys of Git servers, for Git over SSH |
-| `OMEGACD_POLL_INTERVAL` | `3m` | How often Git is polled (Go duration); `0` turns polling off (webhooks only, see [Webhooks](#webhooks)) |
-| `OMEGACD_WEBHOOK_SECRET` | *(none)* | Shared secret for webhooks |
-| `OMEGACD_TRUSTED_PROXIES` | *(none)* | Comma-separated IPs/CIDRs of reverse proxies whose `X-Forwarded-For` is trusted |
-| `OMEGACD_SOURCE_SERVER` | *(in-process)* | `https://host:port` of a standalone Source Server (see below) |
-| `OMEGACD_SOURCE_TLS_DIR` | `/etc/omegacd/source-tls` | Certificates from `omegacd source-certs`: the Control Plane reads `ca.pem`, `client.pem`, `client.key`; the Source Server `ca.pem`, `server.pem`, `server.key` |
-| `OMEGACD_SOURCE_ADDR` | `:9090` | `omegacd source-server` only: its listen address |
-| `OMEGACD_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. `debug` logs why OmegaCD did what it did: each reconcile's verdict and Auto-Sync decision, the Compose options of a Sync, kept and pruned containers, renders and fetches. Secrets are never logged at any level. Every entry has a `component`, and the ones about an Application its `app`, and during a Sync its `op` (the Sync Operation), `revision` and `host`. The CLI reads it too (default `warn`; `debug` shows its API calls) |
-| `OMEGACD_LOG_FORMAT` | `text` | `text`, or `json`: one JSON object per line |
+| Install | The file |
+| --- | --- |
+| Docker Compose (`install.sh` full, [Option 1](#option-1-docker-compose-recommended)) | next to `compose.yaml`, mounted read-only into both containers |
+| The Agent in a container | next to `compose.agent.yaml`, mounted read-only |
+| The `.deb` ([Option 2](#option-2-binary--systemd)): the Control Plane, its Source Server, the Agent's system unit | `/etc/omegacd/omegacd.yaml` |
+| A user's Agent (rootless Docker, Podman), and `omegacd` run by a user | `~/.config/omegacd/omegacd.yaml` where there is one |
+
+`OMEGACD_CONFIG` names another. None there is fine: then the defaults apply. `omegacd config example` prints a whole one,
+every key commented out with its default, what it does and its environment variable, so it changes nothing until you
+uncomment a line; `install.sh` and the `.deb` write that file, with what they know filled in, and an upgrade adds the
+keys new in its version, commented, leaving your lines alone. `omegacd config show [--section NAME]` prints the
+settings in effect where it runs (`docker compose exec omegacd omegacd config show`), each with where it comes from
+(file, environment, default), secrets as `••••`.
+
+```yaml
+controlPlane:
+  # pollInterval: 3m # how often Git is polled (a Go duration); 0: webhooks only (OMEGACD_POLL_INTERVAL)
+  webhookSecret: 6f1c… # the webhooks' shared secret, the same in your Git host's (OMEGACD_WEBHOOK_SECRET)
+  trustedProxies: [10.0.0.2, 192.168.1.0/24]
+sourceServer:
+  # logLevel: info # debug, info, warn or error (OMEGACD_LOG_LEVEL)
+agent:
+  controlPlane: https://omegacd.example.com
+```
+
+- **The environment wins** over the file: each key's variable (in its comment, and the tables below) overrides it, for
+  one start or for good; `config show` says so. The env files of before (`.env`'s OmegaCD settings, `agent.env`,
+  `omegacd.env`) are no longer read: a process finding `agent.env` or `omegacd.env` in `/etc/omegacd` or
+  `~/.config/omegacd` refuses to start, naming it; `install.sh` and the `.deb`'s upgrade move them into `omegacd.yaml`
+  once.
+- **Secrets may be in it**, so a process refuses to start when others than its owner and the owner's group may read it,
+  or its group may write it: `chmod 600` (or 640: the Compose containers read it through your group,
+  `OMEGACD_CONFIG_GID` in `.env`; the `.deb`'s through `omegacd-config`). Docker makes a missing bind-mount source a
+  folder: that is refused too, naming the file to create.
+- **An unknown key is an error**, naming the nearest known one (`controlPlane.pollIntervall: no such setting; did you
+  mean pollInterval?`), and so is a key twice; a list is a value too, joined with commas as the variables take it.
+- **After a change**, restart what reads it: `docker compose up -d --force-recreate` (an editor saving a new file leaves
+  the running containers the old one), `sudo systemctl restart omegacd`, `systemctl --user restart omegacd-agent`.
+- **A self-managed Control Plane** (OmegaCD deploying its own Compose project through its Host's Agent) keeps the file
+  in Git as `omegacd.sops.yaml`, with only the secret keys (`webhookSecret`, `invite`) encrypted (SOPS's
+  `encrypted_regex`), the rest readable in diffs; `omegacd import` of the running stack converts it so. Edit it with
+  `sops edit omegacd.sops.yaml` (a plain edit of a readable value breaks SOPS's checksum); the Agent decrypts it into
+  its work dir, as `omegacd.yaml`, and the Control Plane never decrypts. The containers read it through the Agent's
+  secret group (`secretGroup:` in its `agent:` section, `OMEGACD_CONFIG_GID` in the stack's `.env`). A change that
+  keeps the Control Plane from starting is undone on the Host, without it: `omegacd agent rollback omegacd REVISION`
+  (`omegacd agent rollback omegacd` lists the Revisions it has).
+
+The keys, from the code's own table (`go test ./internal/config` checks this one against it):
+
+<!-- config tables: go test ./internal/config -update -->
+`controlPlane:` omegacd server, and omegacd reset-admin-password
+
+| Key | Environment | Default | |
+| --- | --- | --- | --- |
+| `addr` | `OMEGACD_ADDR` | `:8080` | listen address |
+| `publicURL` | `OMEGACD_PUBLIC_URL` | *the browser's address* | where Hosts and people reach OmegaCD, e.g. https://omegacd.example.com: Add Host's default |
+| `data` | `OMEGACD_DATA` | `/data` | database, Git cache and rendered files |
+| `ageKeyFile` | `OMEGACD_AGE_KEY_FILE` | `/etc/omegacd/age.key` | the Master Key, made at the first start: back it up apart from the data |
+| `pollInterval` | `OMEGACD_POLL_INTERVAL` | `3m` | how often Git is polled (a Go duration); 0: webhooks only |
+| `webhookSecret` | `OMEGACD_WEBHOOK_SECRET` | *none, anyone may call the webhooks* | the webhooks' shared secret, the same in your Git host's (a secret) |
+| `trustedProxies` | `OMEGACD_TRUSTED_PROXIES` | *none* | reverse proxies (IPs, CIDRs, a list) whose X-Forwarded-For is believed |
+| `historyKeep` | `OMEGACD_HISTORY_KEEP` | *all* | Sync Operations kept per Application, the deployed one always |
+| `historyMaxAge` | `OMEGACD_HISTORY_MAX_AGE` | *forever* | older Sync Operations are deleted (a Go duration, e.g. 720h) |
+| `sshKnownHosts` | `OMEGACD_SSH_KNOWN_HOSTS` | `/etc/omegacd/known_hosts` | Git servers' host keys, for Git over SSH (in-process Source Server) |
+| `sourceServer` | `OMEGACD_SOURCE_SERVER` | *in-process* | https://host:port of a standalone Source Server |
+| `sourceTlsDir` | `OMEGACD_SOURCE_TLS_DIR` | `/etc/omegacd/source-tls` | ca.pem, client.pem, client.key from omegacd source-certs |
+| `logLevel` | `OMEGACD_LOG_LEVEL` | `info` | debug, info, warn or error |
+| `logFormat` | `OMEGACD_LOG_FORMAT` | `text` | text, or json: one object per line |
+
+`sourceServer:` omegacd source-server
+
+| Key | Environment | Default | |
+| --- | --- | --- | --- |
+| `addr` | `OMEGACD_SOURCE_ADDR` | `:9090` | listen address |
+| `data` | `OMEGACD_DATA` | `/data` | Git credentials and clones |
+| `tlsDir` | `OMEGACD_SOURCE_TLS_DIR` | `/etc/omegacd/source-tls` | ca.pem, server.pem, server.key from omegacd source-certs |
+| `sshKnownHosts` | `OMEGACD_SSH_KNOWN_HOSTS` | `/etc/omegacd/known_hosts` | Git servers' host keys, for Git over SSH |
+| `logLevel` | `OMEGACD_LOG_LEVEL` | `info` | debug, info, warn or error |
+| `logFormat` | `OMEGACD_LOG_FORMAT` | `text` | text, or json: one object per line |
+
+`agent:` omegacd agent, its restore --files and rollback
+
+| Key | Environment | Default | |
+| --- | --- | --- | --- |
+| `controlPlane` | `OMEGACD_AGENT_CONTROL_PLANE` | *none, the Agent works on its own* | the Control Plane's URL, https:// (http:// on this machine only) |
+| `invite` | `OMEGACD_AGENT_INVITE` | *none* | single-use, from Add Host, for the first connection (a secret) |
+| `caFile` | `OMEGACD_AGENT_CA_FILE` | *the system's certificates* | PEM CA certificates to trust for the Control Plane, for a private one |
+| `stateDir` | `OMEGACD_AGENT_STATE_DIR` | *$STATE_DIRECTORY, else ~/.local/share/omegacd-agent* | keys, database and cache: back up its signing.key and host.key |
+| `workDir` | `OMEGACD_AGENT_WORKDIR` | *$XDG_RUNTIME_DIR/omegacd, else /run/omegacd* | the Applications' files, decrypted secrets too: keep it in RAM |
+| `workDirAllow` | `OMEGACD_AGENT_WORKDIR_ALLOW` | *none* | further absolute paths an Application may name as its workDir (a list) |
+| `cacheRevisions` | `OMEGACD_AGENT_CACHE_REVISIONS` | `10` | Revisions kept per Application for restore and rollback |
+| `secretGroup` | `OMEGACD_AGENT_SECRET_GROUP` | *none, decrypted files 0600* | a group (name or gid) decrypted files belong to, 0640, for containers joining it |
+| `allowRoot` | `OMEGACD_AGENT_ALLOW_ROOT` | `false` | true runs the Agent as root |
+| `dockerHost` | `DOCKER_HOST` | *the first engine socket found* | the Docker or Podman socket, e.g. unix:///run/user/1000/podman/podman.sock |
+| `machineIdFile` | `OMEGACD_AGENT_MACHINE_ID_FILE` | `/etc/machine-id` | the machine's ID: one Agent per machine |
+| `logLevel` | `OMEGACD_LOG_LEVEL` | `info` | debug, info, warn or error |
+| `logFormat` | `OMEGACD_LOG_FORMAT` | `text` | text, or json: one object per line |
+<!-- /config tables -->
+
+`logLevel: debug` logs why OmegaCD did what it did: each reconcile's verdict and Auto-Sync decision, the Compose options
+of a Sync, kept and pruned containers, renders and fetches. Secrets are never logged at any level. Every entry has a
+`component`, and the ones about an Application its `app`, and during a Sync its `op` (the Sync Operation), `revision`
+and `host`. With Docker Compose, `compose.yaml` sets the paths and the Source Server's address itself, and a
+`deploy/proxy` override sets `OMEGACD_TRUSTED_PROXIES`: as variables, they win over the file.
 
 ### Standalone Source Server
 
-The Source Server is the only part that reads Git. It runs inside the server by default; for production, run it
-on its own (`omegacd source-server`) so that a breach of one doesn't hand over the other. They talk gRPC with
+The Source Server is the only part that reads Git. Without `sourceServer:` it runs inside the server; Docker Compose and
+the `.deb` run it on its own (`omegacd source-server`), so that a breach of one doesn't hand over the other; do that
+too elsewhere in production. They talk gRPC with
 mutual TLS: the Source Server accepts nothing without the Control Plane's client certificate.
 
 ```sh
@@ -792,7 +900,8 @@ the files it delivered (`payloads` in its data dir), so Rollbacks, Syncs that wa
 work. A new Revision can't be rendered: Applications show "Source Server unreachable … the deployed Revision keeps
 running", a Sync is refused (HTTP 503), and once it is back (found within seconds) polling, webhooks and Auto-Sync carry on.
 
-CLI: `OMEGACD_SERVER`, `OMEGACD_TOKEN`, `NO_COLOR`.
+The CLI has no part in `omegacd.yaml`: `OMEGACD_SERVER`, `OMEGACD_TOKEN` and its login (`~/.config/omegacd/config.json`),
+`NO_COLOR`, and `OMEGACD_LOG_LEVEL` (default `warn`; `debug` shows its API calls).
 
 ## Metrics
 

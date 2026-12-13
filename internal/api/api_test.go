@@ -1060,7 +1060,7 @@ func TestVersionIsPublic(t *testing.T) {
 	e := newEnv(t, false)
 	version.Version = "v1.2.3"
 	t.Cleanup(func() { version.Version = "" })
-	if b := e.expect("GET", "/api/version", "", 200); !strings.Contains(b, `"version":"v1.2.3"`) {
+	if b := e.expect("GET", "/api/version", "", 200); !strings.Contains(b, `"version":"v1.2.3"`) || !strings.Contains(b, `"publicURL":""`) {
 		t.Fatal(b)
 	}
 }

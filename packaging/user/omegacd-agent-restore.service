@@ -9,7 +9,6 @@ ConditionPathExists=%h/.local/share/omegacd-agent/agent.db
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/omegacd agent restore --files
-EnvironmentFile=%h/.config/omegacd/agent.env
 RuntimeDirectory=omegacd
 RuntimeDirectoryMode=0750
 RuntimeDirectoryPreserve=yes

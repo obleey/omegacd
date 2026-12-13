@@ -26,7 +26,7 @@ help=$("$BIN" agent --help)
 for v in OMEGACD_AGENT_CONTROL_PLANE OMEGACD_AGENT_CA_FILE OMEGACD_AGENT_INVITE OMEGACD_AGENT_STATE_DIR OMEGACD_AGENT_WORKDIR DOCKER_HOST \
   OMEGACD_AGENT_CACHE_REVISIONS OMEGACD_AGENT_SECRET_GROUP OMEGACD_AGENT_ALLOW_ROOT OMEGACD_LOG_LEVEL OMEGACD_LOG_FORMAT \
   OMEGACD_AGENT_WORKDIR_ALLOW; do
-  check "--help documents $v" 'echo "$help" | grep -q "^  $v$"'
+  check "--help documents $v" 'echo "$help" | grep -qE "^  [a-zA-Z.]+ \($v\)$"'
 done
 
 out=$(agent XDG_RUNTIME_DIR="$T/run"); rc=$?

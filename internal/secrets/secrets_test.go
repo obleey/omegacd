@@ -408,3 +408,32 @@ func TestKeys(t *testing.T) {
 		t.Errorf("not SOPS: %v", err)
 	}
 }
+
+// Q394: omegacd.sops.yaml with only its secret keys encrypted, the rest readable; decrypted whole, as omegacd.yaml
+func TestEncryptKeys(t *testing.T) {
+	id := newID(t)
+	secret := rand.Text()
+	plain := "controlPlane:\n  pollInterval: 1m\n  webhookSecret: " + secret + "\n"
+	enc, err := EncryptKeys([]byte(plain), "omegacd.sops.yaml", []string{id.Recipient().String()}, "^(webhookSecret|invite)$")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := string(enc); strings.Contains(s, secret) || !strings.Contains(s, "pollInterval: 1m") || !strings.Contains(s, "webhookSecret: ENC[") ||
+		!strings.Contains(s, "encrypted_regex: ^(webhookSecret|invite)$") {
+		t.Fatalf("only the secret encrypted:\n%s", enc)
+	}
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "omegacd.sops.yaml"), enc, 0o644)
+	if _, err := (Decryptor{}).DecryptDir(dir, []string{id.String()}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "omegacd.yaml")); !strings.Contains(string(got), "pollInterval: 1m\n") ||
+		!strings.Contains(string(got), "webhookSecret: "+secret+"\n") { // SOPS re-indents, like its CLI
+		t.Fatalf("decrypted %q, want %q", got, plain)
+	}
+	// the readable values are covered by the MAC too: one changed in Git fails the decryption
+	os.WriteFile(filepath.Join(dir, "omegacd.sops.yaml"), []byte(strings.Replace(string(enc), "pollInterval: 1m", "pollInterval: 2m", 1)), 0o644)
+	if _, err := (Decryptor{}).DecryptDir(dir, []string{id.String()}); err == nil || !strings.Contains(err.Error(), "MAC mismatch") {
+		t.Fatalf("a changed plain value: %v", err)
+	}
+}

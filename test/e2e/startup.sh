@@ -10,13 +10,14 @@ check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fail=1; fi; 
 cleanup() { kill $HOLD 2>/dev/null; wait $HOLD 2>/dev/null; rm -rf "$T"; }
 trap cleanup EXIT
 
-# refuses NAME WANT ENV... -- ARGS: omegacd, started with ENV and ARGS, exits non-zero with WANT in an Error line
+# refuses NAME WANT ENV... -- ARGS: omegacd, started with ENV and ARGS, exits non-zero with WANT in an Error line; one
+# that starts instead is stopped after a minute and fails (not a run waiting on it for ever)
 refuses() {
   local name=$1 want=$2 envs=() out rc
   shift 2
   while [ $# -gt 0 ] && [ "$1" != -- ]; do envs+=("$1"); shift; done
   shift
-  out=$(env "${envs[@]}" "$BIN" "$@" 2>&1); rc=$?
+  out=$(timeout 60 env "${envs[@]}" "$BIN" "$@" 2>&1); rc=$?
   if [ $rc -ne 0 ] && printf '%s\n' "$out" | grep "level=ERROR" | grep -qF -- "$want"; then
     echo "PASS  $name"
   else
@@ -71,6 +72,27 @@ for _ in $(seq 50); do grep -q "omegacd agent running" "$T/agent.log" && break; 
 kill $pid; wait $pid; rc=$?
 check "the Agent without an engine to talk to says so, and runs" 'grep -q "level=WARN msg=\"no container engine reachable (DOCKER_HOST or the default socket)\"" "$T/agent.log" && grep -q "omegacd agent running" "$T/agent.log"'
 check "and stops cleanly when asked" '[ $rc -eq 0 ]'
+
+# omegacd.yaml (Q389–Q396): the settings file read, refused when others may read it, a key misspelt, an env file of before
+unset XDG_CONFIG_HOME # the user's folder from HOME below (GitHub's runners set it, and it wins over HOME)
+H=$T/home && mkdir -p "$H/.config/omegacd"
+"$BIN" config example > "$T/example.yaml" 2>"$T/example.err"
+check "config example prints the whole file, every key commented, setting nothing" \
+  'grep -q "^  # pollInterval: 3m # " "$T/example.yaml" && ! grep -q "^  [a-zA-Z]*:" "$T/example.yaml" && [ ! -s "$T/example.err" ]'
+"$BIN" config example --frobnicate > /dev/null 2>"$T/example.err"; rc=$?
+check "config example: an unknown flag refused, with its usage" \
+  '[ $rc -eq 1 ] && grep -q "^error: .*usage: omegacd config example" "$T/example.err"'
+"$BIN" config example --set OMEGACD_POLL_INTERVAL=often > "$H/.config/omegacd/omegacd.yaml" 2>/dev/null
+chmod 600 "$H/.config/omegacd/omegacd.yaml"
+refuses "the server: its file's poll interval that isn't one, from the user's own file (Q389)" "OMEGACD_POLL_INTERVAL must be a duration" HOME="$H" $(server) --
+out=$(HOME="$H" OMEGACD_POLL_INTERVAL=1m "$BIN" config show --section controlPlane 2>&1)
+check "config show: the environment over the file (Q390, Q392)" 'echo "$out" | grep -q "pollInterval: *1m *# environment OMEGACD_POLL_INTERVAL"'
+chmod 644 "$H/.config/omegacd/omegacd.yaml"
+refuses "the Source Server: a settings file others may read (Q391)" "is mode 0644" HOME="$H" -- source-server
+printf 'agent:\n  workdir: /w\n' > "$H/.config/omegacd/omegacd.yaml"; chmod 600 "$H/.config/omegacd/omegacd.yaml"
+refuses "the Agent: a key misspelt, the nearest named (Q392)" "agent.workdir: no such setting; did you mean workDir?" HOME="$H" -- agent
+rm "$H/.config/omegacd/omegacd.yaml" && touch "$H/.config/omegacd/agent.env"
+refuses "the Agent: an env file of before, no longer read (Q395)" "agent.env is no longer read (Q395)" HOME="$H" -- agent
 
 [ $fail -eq 0 ] && echo "ALL PASSED"
 exit $fail

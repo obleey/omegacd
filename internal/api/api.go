@@ -32,6 +32,8 @@ type Config struct {
 	Store         domain.Store
 	Source        domain.Source // holds the Repository credentials; the Control Plane keeps none (Q40)
 	SourceURL     string        // a standalone Source Server's address; empty: in-process
+	PublicURL     string        // where Hosts and people reach this Control Plane (controlPlane.publicURL); "": unknown
+	ListenPort    string        // the port it listens on, for Add Host to tell a tunnel's from its own (Q403)
 	WebhookSecret string
 	WebhookParse  func(provider string, h http.Header, body []byte, secret string) ([]string, error)
 	UI            fs.FS
@@ -122,7 +124,8 @@ func New(cfg Config) http.Handler {
 	// public, like /healthz: the version is printed on the login page and by `omegacd version`
 	mux.HandleFunc("GET /api/backup", s.backup)
 	mux.HandleFunc("GET /api/version", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"version": version.String()})
+		// with where Hosts reach it, for Add Host (Q403): nothing secret, a public address and a port
+		writeJSON(w, http.StatusOK, map[string]string{"version": version.String(), "publicURL": cfg.PublicURL, "port": cfg.ListenPort})
 	})
 	mux.Handle("GET /metrics", metricsHandler(cfg.Controller))
 	mux.Handle("/", uiHandler(cfg.UI))

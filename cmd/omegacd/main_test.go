@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/obleey/omegacd/internal/agent"
+	"github.com/obleey/omegacd/internal/config"
 )
 
 func TestPollInterval(t *testing.T) {
@@ -111,5 +113,83 @@ func TestListCached(t *testing.T) {
 	db.Close()
 	if err := listCached(ctx, &out, ag, db, nil); err == nil {
 		t.Error("listed from a closed database")
+	}
+}
+
+func TestShowConfig(t *testing.T) {
+	cfg := &config.File{Path: "/etc/omegacd/omegacd.yaml", Values: map[string]map[string]string{"agent": {"logLevel": "debug"}}}
+	var b strings.Builder
+	if err := showConfig(&b, cfg, func(string) string { return "" }, []string{"show", "--section", "agent"}); err != nil ||
+		!strings.Contains(b.String(), "logLevel:") || strings.Contains(b.String(), "controlPlane:\n") {
+		t.Errorf("%v\n%s", err, b.String())
+	}
+	for _, args := range [][]string{nil, {"list"}, {"show", "--x"}, {"show", "extra"}} {
+		if err := showConfig(&b, cfg, os.Getenv, args); err == nil || !strings.HasPrefix(err.Error(), "usage: omegacd config show") {
+			t.Errorf("%q: %v", args, err)
+		}
+	}
+}
+
+func TestLogSettings(t *testing.T) {
+	var b bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&b, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	logSettings(log, &config.File{Path: "/x/omegacd.yaml"}, "agent", []string{"invite"})
+	logSettings(log, &config.File{}, "agent", nil)
+	logSettings(log, &config.File{}, "", nil)
+	s := b.String()
+	if !strings.Contains(s, "msg=settings file=/x/omegacd.yaml section=agent fromFile=[invite]") ||
+		!strings.Contains(s, `msg="no settings file: defaults and environment" looked=`) || strings.Count(s, "\n") != 2 {
+		t.Error(s)
+	}
+}
+
+func TestConfigExample(t *testing.T) {
+	d := t.TempDir()
+	secret := rand.Text()
+	env := filepath.Join(d, "agent.env")
+	os.WriteFile(env, []byte("OMEGACD_AGENT_INVITE='"+secret+"'\nGOCOVERDIR=/x\n"), 0o600)
+	var out, errs strings.Builder
+	err := configExample(strings.NewReader("agent:\n  logLevel: warn\n"), &out, &errs,
+		[]string{"--update", "-", "--env-file", env, "--set", "OMEGACD_AGENT_CONTROL_PLANE=https://cp", "--default", "OMEGACD_LOG_LEVEL=debug", "--default", "OMEGACD_AGENT_CACHE_REVISIONS=3", "--section", "agent"})
+	v, perr := config.Parse([]byte(out.String()))
+	if err != nil || perr != nil || v["agent"]["invite"] != secret || v["agent"]["controlPlane"] != "https://cp" || v["agent"]["logLevel"] != "warn" || v["agent"]["cacheRevisions"] != "3" {
+		t.Fatalf("%v %v %v\n%s", err, perr, v, out.String())
+	}
+	if e := errs.String(); strings.Contains(e, secret) || !strings.Contains(e, "omegacd.yaml: agent.invite from OMEGACD_AGENT_INVITE\n") ||
+		!strings.Contains(e, "GOCOVERDIR left out: not a setting of agent") {
+		t.Errorf("stderr: %s", e)
+	}
+	out.Reset()
+	if err := configExample(nil, &out, &errs, []string{"--update", filepath.Join(d, "none.yaml")}); err != nil || !strings.HasPrefix(out.String(), "# OmegaCD's settings") {
+		t.Errorf("a file not there yet: the whole example: %v", err)
+	}
+	os.WriteFile(filepath.Join(d, "o.yaml"), []byte("agent:\n"), 0o600)
+	out.Reset()
+	if err := configExample(nil, &out, &errs, []string{"--update", filepath.Join(d, "o.yaml")}); err != nil || !strings.Contains(out.String(), "agent:\n  # new in ") {
+		t.Errorf("a file: %v\n%s", err, out.String())
+	}
+	for args, want := range map[string]string{
+		"x":                        "usage: omegacd config example",
+		"--update " + d:            "is a directory",
+		"--env-file " + d + "/no":  "no such file",
+		"--set NOEQUALS":           "want NAME=VALUE",
+		"a b":                      "too many arguments",
+		"--env-file " + d + "/bad": "bad:",
+	} {
+		os.WriteFile(filepath.Join(d, "bad"), []byte("A='unterminated\n"), 0o600)
+		if err := configExample(nil, &out, &errs, strings.Fields(args)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %s", args, err, want)
+		}
+	}
+	if err := configExample(nil, failingWriter{}, &errs, nil); err == nil {
+		t.Error("a write failing")
+	}
+}
+
+func TestListenPort(t *testing.T) {
+	for addr, want := range map[string]string{":8080": "8080", "127.0.0.1:18080": "18080", "[::1]:9": "9", "nonsense": ""} {
+		if got := listenPort(addr); got != want {
+			t.Errorf("%s: %q, want %q", addr, got, want)
+		}
 	}
 }

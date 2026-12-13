@@ -28,7 +28,7 @@ LABEL org.opencontainers.image.title="OmegaCD" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.version="${VERSION}"
 # Git over SSH goes through go-git: no ssh binary (Q106). Never root (Q236): its folders are the omegacd user's, so a new
-# named volume mounted on one is too; the Agent's container joins the engine socket's group (deploy/agent.yaml)
+# named volume mounted on one is too; the Agent's container joins the engine socket's group (deploy/compose.agent.yaml)
 RUN apk add --no-cache ca-certificates && \
     addgroup -S -g 10001 omegacd && adduser -S -D -H -u 10001 -G omegacd -h /data omegacd && \
     mkdir -p /data /etc/omegacd/source-tls /var/lib/omegacd-agent && \
