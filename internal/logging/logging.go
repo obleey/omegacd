@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/sirupsen/logrus"
+
 	"github.com/obleey/omegacd/internal/secretkey"
 )
 
@@ -23,13 +25,35 @@ func New(w io.Writer, level, format string) (*slog.Logger, error) {
 		return nil, fmt.Errorf("OMEGACD_LOG_LEVEL=%s: want debug, info, warn or error", level)
 	}
 	opts := &slog.HandlerOptions{Level: l, ReplaceAttr: redact}
+	var log *slog.Logger
 	switch strings.ToLower(cmp.Or(format, "text")) {
 	case "text":
-		return slog.New(handler{slog.NewTextHandler(w, opts)}), nil
+		log = slog.New(handler{slog.NewTextHandler(w, opts)})
 	case "json":
-		return slog.New(handler{slog.NewJSONHandler(w, opts)}), nil
+		log = slog.New(handler{slog.NewJSONHandler(w, opts)})
+	default:
+		return nil, fmt.Errorf("OMEGACD_LOG_FORMAT=%s: want text or json", format)
 	}
-	return nil, fmt.Errorf("OMEGACD_LOG_FORMAT=%s: want text or json", format)
+	composeLogs(log)
+	return log, nil
+}
+
+// composeLogs sends compose-go's own log lines (its global logrus, which knows no Application) into log, at DEBUG,
+// prefixed "compose:". Its warning that a variable is unset is the normal case wherever an encrypted .env can't be
+// decrypted, everywhere but on the Host (M7-04 finding 58, Q450). The process's last logger takes them.
+func composeLogs(log *slog.Logger) {
+	logrus.SetOutput(io.Discard)
+	logrus.StandardLogger().ReplaceHooks(logrus.LevelHooks{})
+	logrus.AddHook(composeHook{log})
+}
+
+type composeHook struct{ log *slog.Logger }
+
+func (composeHook) Levels() []logrus.Level { return logrus.AllLevels }
+
+func (h composeHook) Fire(e *logrus.Entry) error {
+	h.log.Debug("compose: " + e.Message)
+	return nil
 }
 
 // redact is the safety net under "never log a secret" (Q62): a value whose key names a secret (password, token, …) is

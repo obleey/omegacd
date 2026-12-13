@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+
+	"github.com/sirupsen/logrus"
 )
 
 func TestNew(t *testing.T) {
@@ -95,5 +97,26 @@ func TestValue(t *testing.T) {
 	}
 	if _, ok := Value(context.Background(), "app"); ok {
 		t.Error("an empty context")
+	}
+}
+
+// compose-go's own lines (an unset variable, M7-04 finding 58) land in OmegaCD's log at DEBUG, prefixed compose:, never
+// on stderr in logrus's format; above DEBUG they're left out (Q450).
+func TestComposeLogs(t *testing.T) {
+	var b strings.Builder
+	if _, err := New(&b, "info", "text"); err != nil {
+		t.Fatal(err)
+	}
+	logrus.Warnf("The %q variable is not set. Defaulting to a blank string.", "POSTGRES_PASSWORD")
+	if b.Len() != 0 {
+		t.Fatalf("at info: %q", b.String())
+	}
+	if _, err := New(&b, "debug", "text"); err != nil {
+		t.Fatal(err)
+	}
+	logrus.Warnf("The %q variable is not set. Defaulting to a blank string.", "POSTGRES_PASSWORD")
+	if s := b.String(); !strings.Contains(s, `level=DEBUG msg="compose: The \"POSTGRES_PASSWORD\" variable is not set. Defaulting to a blank string."`) ||
+		strings.Count(s, "\n") != 1 {
+		t.Fatalf("at debug, once: %q", s)
 	}
 }
