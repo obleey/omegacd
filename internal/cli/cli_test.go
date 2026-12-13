@@ -791,3 +791,47 @@ func newIdentity(t *testing.T) *age.X25519Identity {
 	}
 	return id
 }
+
+// Q439: an App of Apps' --wait waits for its children that sync with it, names those that won't (Auto-Sync off, never
+// synced, as import makes them) without waiting for them, and a timeout says what it still waited for.
+func TestSyncWaitAppOfApps(t *testing.T) {
+	done := time.Now()
+	aoa := func(children ...domain.AppView) *httptest.Server {
+		routes := map[string]any{
+			"POST /api/apps/platform/sync":   map[string]int64{"opID": 3},
+			"GET /api/apps/platform/history": []domain.SyncOperation{{ID: 3, Phase: domain.OpSucceeded, FinishedAt: done}},
+			"GET /api/apps/platform": domain.AppView{Application: domain.Application{Name: "platform", Kind: domain.KindApps},
+				Health: domain.HealthUnknown, ReconciledAt: done.Add(time.Second)},
+		}
+		if children != nil {
+			routes["GET /api/apps"] = children
+		}
+		_, srv := newAPI(t, routes)
+		return srv
+	}
+	child := func(name string, autoSync bool, h domain.HealthStatus, synced bool) domain.AppView {
+		v := domain.AppView{Application: domain.Application{Name: name, Parent: "platform", AutoSync: autoSync}, Health: h}
+		if synced {
+			v.LastOperation = &domain.SyncOperation{ID: 1, Phase: domain.OpSucceeded}
+		}
+		return v
+	}
+	other := domain.AppView{Application: domain.Application{Name: "hello"}, Health: domain.Degraded} // not its child
+	r := run(t, aoa(child("web", true, domain.Healthy, true), child("omegacd", false, domain.HealthUnknown, false), other), nil, "",
+		"app", "sync", "platform", "--wait")
+	if r.code != 0 || !strings.Contains(r.stdout, "omegacd: Auto-Sync off and never synced, not waited for") || !strings.Contains(r.stdout, "platform: Healthy") {
+		t.Fatalf("skipped child: %+v", r)
+	}
+	r = runWith(t, aoa(child("web", true, domain.Progressing, true), child("blog", false, domain.Healthy, true)), nil,
+		func(c *CLI) { c.Poll = 10 * time.Millisecond }, "app", "sync", "platform", "--wait", "--timeout", "50ms")
+	if r.code != 1 || !strings.Contains(r.stderr, "timed out after 50ms, waiting for web to be Healthy") {
+		t.Fatalf("timeout names what it waited for: %+v", r)
+	}
+	r = run(t, aoa(child("web", true, domain.Degraded, true), child("api", true, domain.Progressing, true)), nil, "", "app", "sync", "platform", "--wait")
+	if r.code != 1 || !strings.Contains(r.stderr, "platform is Degraded") {
+		t.Fatalf("degraded child: %+v", r)
+	}
+	if r = run(t, aoa(), nil, "", "app", "sync", "platform", "--wait"); r.code != 1 || !strings.Contains(r.stderr, "GET /api/apps: not found") {
+		t.Fatalf("apps failing: %+v", r)
+	}
+}

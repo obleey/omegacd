@@ -387,12 +387,45 @@ func (c *CLI) startOp(ctx context.Context, cl *client, name, action string, body
 	return c.timeout(ctx, w.timeout, c.waitOp(ctx, cl, name, res.OpID, !w.noHealth))
 }
 
-// timeout turns a deadline error into a readable one.
+// timeout turns a deadline error into a readable one, saying what was still waited for (Q439).
 func (c *CLI) timeout(ctx context.Context, d time.Duration, err error) error {
 	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		if w, ok := errors.AsType[waitingFor](err); ok {
+			return fmt.Errorf("timed out after %s, waiting for %s", d, w.what)
+		}
 		return fmt.Errorf("timed out after %s", d)
 	}
 	return err
+}
+
+// waitingFor is a wait cut short, with what it still waited for.
+type waitingFor struct {
+	what string
+	err  error
+}
+
+func (w waitingFor) Error() string { return w.err.Error() }
+func (w waitingFor) Unwrap() error { return w.err }
+
+// childrenHealth is how an App of Apps' children are, but those that won't sync by themselves (Auto-Sync off, never
+// synced: import makes them so), which are skipped (Q439); waiting are the others not Healthy yet.
+func childrenHealth(apps []domain.AppView, parent string) (h domain.HealthStatus, waiting, skipped []string) {
+	h = domain.Healthy
+	for _, a := range apps {
+		switch {
+		case a.Parent != parent:
+		case !a.AutoSync && a.LastOperation == nil:
+			skipped = append(skipped, a.Name)
+		case a.Health == domain.Degraded:
+			h, waiting = domain.Degraded, append(waiting, a.Name)
+		case a.Health != domain.Healthy:
+			waiting = append(waiting, a.Name)
+			if h != domain.Degraded {
+				h = domain.Progressing
+			}
+		}
+	}
+	return h, waiting, skipped
 }
 
 // waitOp waits until Sync Operation id is Succeeded or Failed, then (if health) until the Application,
@@ -416,7 +449,7 @@ func (c *CLI) waitOp(ctx context.Context, cl *client, name string, id int64, hea
 			}
 		}
 		if err := c.sleep(ctx); err != nil {
-			return err
+			return waitingFor{fmt.Sprintf("Sync Operation #%d to end", id), err}
 		}
 	}
 	switch op.Phase {
@@ -429,17 +462,35 @@ func (c *CLI) waitOp(ctx context.Context, cl *client, name string, id int64, hea
 		return nil
 	}
 	last = ""
+	what := name + " to be Healthy"
+	told := map[string]bool{}
 	for {
 		v, err := c.getApp(ctx, cl, name)
 		if err != nil {
 			return err
 		}
 		if !v.ReconciledAt.Before(op.FinishedAt) { // health computed after the sync, not before it
-			if h := string(v.Health); h != last {
+			health := v.Health
+			if v.Kind == domain.KindApps { // its children's, but those that won't sync by themselves (Q439)
+				var apps []domain.AppView
+				if err := cl.do(ctx, "GET", "/api/apps", nil, &apps); err != nil {
+					return err
+				}
+				var waiting, skipped []string
+				health, waiting, skipped = childrenHealth(apps, name)
+				for _, s := range skipped {
+					if !told[s] {
+						fmt.Fprintf(c.Stdout, "%s: Auto-Sync off and never synced, not waited for: Sync it yourself\n", s)
+						told[s] = true
+					}
+				}
+				what = strings.Join(waiting, ", ") + " to be Healthy"
+			}
+			if h := string(health); h != last {
 				fmt.Fprintf(c.Stdout, "%s: %s\n", name, c.paint(statusColor(h), h))
 				last = h
 			}
-			switch v.Health {
+			switch health {
 			case domain.Healthy:
 				return nil
 			case domain.Degraded:
@@ -447,7 +498,7 @@ func (c *CLI) waitOp(ctx context.Context, cl *client, name string, id int64, hea
 			}
 		}
 		if err := c.sleep(ctx); err != nil {
-			return err
+			return waitingFor{what, err}
 		}
 	}
 }
