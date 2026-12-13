@@ -77,6 +77,9 @@ H=$T/home && mkdir -p "$H/.config/omegacd"
 "$BIN" config example > "$T/example.yaml" 2>"$T/example.err"
 check "config example prints the whole file, every key commented, setting nothing" \
   'grep -q "^  # pollInterval: 3m # " "$T/example.yaml" && ! grep -q "^  [a-zA-Z]*:" "$T/example.yaml" && [ ! -s "$T/example.err" ]'
+"$BIN" config example --frobnicate > /dev/null 2>"$T/example.err"; rc=$?
+check "config example: an unknown flag refused, with its usage" \
+  '[ $rc -eq 1 ] && grep -q "^error: .*usage: omegacd config example" "$T/example.err"'
 "$BIN" config example --set OMEGACD_POLL_INTERVAL=often > "$H/.config/omegacd/omegacd.yaml" 2>/dev/null
 chmod 600 "$H/.config/omegacd/omegacd.yaml"
 refuses "the server: its file's poll interval that isn't one, from the user's own file (Q389)" "OMEGACD_POLL_INTERVAL must be a duration" HOME="$H" $(server) --
