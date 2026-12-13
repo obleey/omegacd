@@ -4,6 +4,7 @@
 # ran restarted on the new binary, the lingering users' Agents too (Q255, Q256)
 set -e
 [ "$1" = configure ] || exit 0
+old=${2:-} # the version upgraded from, empty on a first install; kept, as set -- below reuses the arguments
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != dumb ]; then G=$(printf '\033[32m') N=$(printf '\033[0m'); else G='' N=''; fi
 ok() { printf '%s✓%s omegacd: %s\n' "$G" "$N" "$*"; } # Q399
 systemd-sysusers omegacd.conf
@@ -30,7 +31,7 @@ for e in omegacd.env agent.env; do
   if [ -f /etc/omegacd/$e ]; then rm /etc/omegacd/$e; ok "moved /etc/omegacd/$e's settings into $f (Q395)"; fi
 done
 chgrp omegacd-config $f && chmod 0640 $f
-if [ -z "${2:-}" ]; then # a first install (Q400, Q402)
+if [ -z "$old" ]; then # a first install (Q400, Q402)
   ok "its Control Plane, once enabled, listens on 127.0.0.1:8080 only: put a TLS proxy in front (README -> Reverse proxy), or reach it from your computer through an SSH tunnel: ssh -L 8080:127.0.0.1:8080 YOUR_USER@THIS_SERVER, then http://localhost:8080"
 fi
 
