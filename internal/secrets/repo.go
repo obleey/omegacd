@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -35,6 +37,14 @@ type Rule struct {
 	Host       string
 	Path       string
 	Recipients []string
+}
+
+// PathRule is the rule for the secret files under dir, a folder of the repository ("" or ".": all of it).
+func PathRule(dir string) string {
+	if dir = path.Clean(strings.Trim(dir, "/")); dir == "." {
+		return `^.*\.sops\.`
+	}
+	return "^" + regexp.QuoteMeta(dir) + `/.*\.sops\.`
 }
 
 // Rekeyed is what Rekey did, each a path relative to the repository.

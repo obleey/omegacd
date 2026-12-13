@@ -79,7 +79,7 @@ func (c *CLI) importStacks(ctx context.Context, args []string) error {
 		return err
 	}
 	return importer.Write(importer.Options{Repo: root, AppsDir: *appsDir, Definitions: *defs, Force: *force, DryRun: *dryRun,
-		Out: c.Stdout}, results)
+		Out: c.Stdout, Host: *hostName, Recipients: req.Recipients}, results)
 }
 
 // importRepoURL is the repoURL the new definitions get (Q385): the one given, else the one the definitions file's

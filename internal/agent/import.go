@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 
 	"github.com/obleey/omegacd/internal/importer"
 	agentv1 "github.com/obleey/omegacd/internal/proto/agent/v1"
@@ -35,6 +36,9 @@ func (ag *Agent) importStacks(ctx context.Context, req *agentv1.ImportRequest, e
 	var r importer.Request
 	if err := json.Unmarshal(req.Request, &r); err != nil {
 		return err
+	}
+	if ag.secrets != nil && ag.secrets.group >= 0 { // this Agent's, for a Control Plane's settings (Q438)
+		r.SecretGroup = strconv.Itoa(ag.secrets.group)
 	}
 	h, err := ag.importHost()
 	if err != nil {

@@ -73,6 +73,9 @@ type Request struct {
 	// (a Host-only set without --host-only, Q201): a stack with secrets fails with it, one without imports (Q320).
 	Recipients []string
 	Refuse     string
+	// SecretGroup is the gid the Agent decrypts files for, "" when it has none: a Control Plane's containers read their
+	// decrypted omegacd.yaml through it (Q438). The Agent sets it, never the request.
+	SecretGroup string `json:"-"`
 }
 
 // Result is one stack's import, as the Agent returns it.
@@ -139,6 +142,10 @@ type Options struct {
 	Force       bool   // overwrite an existing apps/<name>
 	DryRun      bool   // report only
 	Out         io.Writer
+	// the Host the stacks run on and the keys their secrets were encrypted for: a stack with secrets gets a rule for
+	// that Host in .sops.yaml, so omegacd secrets rekey keeps them encrypted for its current keys (M7-04 finding 56)
+	Host       string
+	Recipients []string
 }
 
 // Write puts the stacks' results into the checkout and reports per stack what it did. A stack that can't be imported
@@ -158,6 +165,9 @@ func Write(o Options, results []Result) error {
 			failed = append(failed, r.Name)
 		default:
 			r.Report.print(o.Out, o.DryRun)
+			if len(r.Report.Encrypted) > 0 && o.Host != "" {
+				fmt.Fprintf(o.Out, "    rule     .sops.yaml: Host %s's secrets in %s, kept current by omegacd secrets rekey\n", o.Host, path.Join(o.AppsDir, r.Name))
+			}
 			done++
 		}
 	}
@@ -206,7 +216,13 @@ func write(o Options, r Result) error {
 			return err
 		}
 	}
-	return appendDefinition(filepath.Join(o.Repo, filepath.FromSlash(o.Definitions)), r.Definition)
+	if err := appendDefinition(filepath.Join(o.Repo, filepath.FromSlash(o.Definitions)), r.Definition); err != nil {
+		return err
+	}
+	if len(r.Report.Encrypted) == 0 || o.Host == "" {
+		return nil
+	}
+	return secrets.SOPS{}.WriteRules(o.Repo, []secrets.Rule{{Host: o.Host, Path: secrets.PathRule(dir), Recipients: o.Recipients}})
 }
 
 // ExistingNames are the Application names defined in file already, for Request.Defined.
@@ -259,6 +275,7 @@ type Report struct {
 	Moved           []string `json:",omitempty"` // "service: KEY"
 	Warnings        []string `json:",omitempty"`
 	Recreate        bool     // its containers mount files that now come from Git (every takeover recreates them, Q384)
+	From            string   // the stack's folder on the host, unused after the takeover but for its data folders (Q440)
 	RecipientsShort string   `json:",omitempty"`
 }
 
@@ -297,6 +314,17 @@ func (r Report) print(w io.Writer, dryRun bool) {
 	} else {
 		fmt.Fprintln(w, "    takeover recreates its containers once, to give them this OmegaCD's label; volumes and data stay")
 	}
+	// where it ran from: after the takeover it runs from the Agent's work dir (M7-04 finding 51, Q440)
+	if r.From == "" {
+		return
+	}
+	for _, d := range r.Data {
+		if _, abs, _ := strings.Cut(d, " → "); strings.HasPrefix(abs, r.From+"/") {
+			fmt.Fprintf(w, "    after the takeover %s is used only for the data folders above: keep those, the rest is a backup\n", r.From)
+			return
+		}
+	}
+	fmt.Fprintf(w, "    after the takeover %s is no longer used (it runs from the Agent's work dir): keep it as a backup, or remove it\n", r.From)
 }
 
 // splitMount splits a short-syntax volume at the colon after its source, a variable's ${NAME:-default} kept whole (Q386).
@@ -330,7 +358,7 @@ var enginePaths = []string{"/var/lib/docker/volumes/", "/var/lib/containers/stor
 
 // planStack imports one stack: its files, every secret encrypted, and its definition.
 func planStack(ctx context.Context, h Host, req Request, s Stack, storage map[string]string) (Report, map[string][]byte, []byte, error) {
-	r := Report{AppDir: path.Join(req.AppsDir, s.Name)}
+	r := Report{AppDir: path.Join(req.AppsDir, s.Name), From: s.Dir}
 	if !validName(s.Name) {
 		return r, nil, nil, fmt.Errorf("%q is not a valid Application name (lowercase letters, digits, - and _)", s.Name)
 	}
@@ -474,6 +502,17 @@ func planStack(ctx context.Context, h Host, req Request, s Stack, storage map[st
 
 	// 4. secrets written in the compose files move into .env (filled in again with ${KEY})
 	dotenvPlain := string(files[".env"])
+	// a Control Plane's settings, decrypted by this Agent: its containers read them through the Agent's secret group, so
+	// .env's OMEGACD_CONFIG_GID is that group; without one they couldn't, and the takeover would stop it (Q438)
+	if slices.ContainsFunc(slices.Collect(maps.Keys(out)), func(rel string) bool { return path.Base(rel) == "omegacd.yaml" && settings(out[rel]) }) {
+		if req.SecretGroup == "" {
+			return r, nil, nil, errors.New("its omegacd.yaml is a Control Plane's settings, which its containers would read decrypted by this " +
+				"Host's Agent, through the Agent's secret group, and the Agent has none: set secretGroup in its agent: section (the system " +
+				"unit: omegacd-agent, in /etc/omegacd/omegacd.yaml; a user unit: your own group), restart it, then import again (Q438)")
+		}
+		dotenvPlain = setEnv(dotenvPlain, "OMEGACD_CONFIG_GID", req.SecretGroup)
+		r.Warnings = append(r.Warnings, "OMEGACD_CONFIG_GID in .env is "+req.SecretGroup+", the Agent's secret group: the containers read the decrypted omegacd.yaml through it")
+	}
 	compose := map[string][]byte{}
 	for _, f := range s.Files {
 		b, moved, extra, warns, err := rewrite(files[f], absolute, relocated, envKeys(dotenvPlain))
@@ -525,7 +564,13 @@ func planStack(ctx context.Context, h Host, req Request, s Stack, storage map[st
 		}
 		delete(out, rel)
 		out[enc] = b
-		r.Encrypted = append(r.Encrypted, fmt.Sprintf("%s → %s", rel, enc))
+		// listed once, as the secret it now is, not also as the config file it was (M7-04 finding 48, Q437)
+		r.Config = slices.DeleteFunc(r.Config, func(c string) bool { return c == rel })
+		e := fmt.Sprintf("%s → %s", rel, enc)
+		if only != "" {
+			e += " (its secret keys only: " + strings.NewReplacer("^(", "", ")$", "", "|", ", ").Replace(only) + ")"
+		}
+		r.Encrypted = append(r.Encrypted, e)
 		return nil
 	}
 	for _, rel := range slices.Sorted(maps.Keys(out)) {
@@ -856,6 +901,27 @@ func secretContent(b []byte) bool {
 		}
 	}
 	return false
+}
+
+// setEnv is the env file text with KEY=value, in place of KEY's line or added after the rest.
+func setEnv(text, key, value string) string {
+	var b strings.Builder
+	set := false
+	for l := range strings.Lines(text) {
+		if !strings.HasPrefix(l, key+"=") {
+			b.WriteString(l)
+		} else if !set {
+			b.WriteString(key + "=" + value + "\n")
+			set = true
+		}
+	}
+	if !set {
+		if text != "" && !strings.HasSuffix(text, "\n") {
+			b.WriteString("\n")
+		}
+		b.WriteString(key + "=" + value + "\n")
+	}
+	return b.String()
 }
 
 // settings is whether b is OmegaCD's omegacd.yaml, keys known: only its secret keys are encrypted then.

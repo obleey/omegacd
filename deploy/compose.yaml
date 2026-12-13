@@ -47,7 +47,7 @@ services:
       OMEGACD_CONFIG: /config/omegacd.yaml # its controlPlane: section
       OMEGACD_SOURCE_SERVER: https://source-server:9090 # this file's Source Server, whatever omegacd.yaml says
     volumes:
-      - ${OMEGACD_DATA:-omegacd-data}:/data # a named volume, or a folder owned by uid 10001
+      - ${OMEGACD_DATA:-omegacd-data}:/data # a named volume, or an absolute path to a folder owned by uid 10001
       - omegacd-keys:/etc/omegacd # the Master Key, made at the first start
       - source-tls:/etc/omegacd/source-tls:ro
       - ./omegacd.yaml:/config/omegacd.yaml:ro # beside the keys volume, not in it
