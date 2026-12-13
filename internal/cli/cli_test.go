@@ -835,3 +835,38 @@ func TestSyncWaitAppOfApps(t *testing.T) {
 		t.Fatalf("apps failing: %+v", r)
 	}
 }
+
+// M7-04 finding 54: login URL takes OmegaCD's address as its argument and asks for the token, without echo on a
+// terminal, else from stdin, so it never sits in the shell's history.
+func TestLoginAsksForTheToken(t *testing.T) {
+	_, srv := newAPI(t, map[string]any{"GET /api/auth/me": map[string]any{"username": "admin"}})
+	env := func() map[string]string {
+		return map[string]string{"XDG_CONFIG_HOME": t.TempDir(), "OMEGACD_SERVER": "", "OMEGACD_TOKEN": ""}
+	}
+	saved := func(e map[string]string) string {
+		b, _ := os.ReadFile(filepath.Join(e["XDG_CONFIG_HOME"], "omegacd", "config.json"))
+		return string(b)
+	}
+	e := env()
+	if r := run(t, srv, e, "ocd_good\n", "login", srv.URL); r.code != 0 || !strings.Contains(saved(e), `"token": "ocd_good"`) {
+		t.Fatalf("from stdin: %+v", r)
+	}
+	e = env()
+	r := runCLI(t, srv, e, "", func(c *CLI) {
+		c.StdinTTY, c.ReadHidden = true, func() ([]byte, error) { return []byte("ocd_good\n"), nil }
+	}, "login", srv.URL)
+	if r.code != 0 || !strings.Contains(r.stderr, "API token (OmegaCD → Settings → API tokens): ") || !strings.Contains(saved(e), `"token": "ocd_good"`) {
+		t.Fatalf("on a terminal: %+v", r)
+	}
+	if r := run(t, srv, env(), "", "login", srv.URL); r.code != 1 || !strings.Contains(r.stderr, "no API token: type it when asked, or pipe it in") {
+		t.Fatalf("none: %+v", r)
+	}
+	if r := run(t, nil, env(), "", "login"); r.code != 1 || !strings.Contains(r.stderr, "login needs OmegaCD's URL") {
+		t.Fatalf("no URL: %+v", r)
+	}
+	f, _ := os.Open(os.DevNull) // not a terminal: reading without echo fails, it doesn't hang
+	defer f.Close()
+	if _, err := readHidden(f); err == nil {
+		t.Fatal("readHidden of a file that isn't a terminal")
+	}
+}

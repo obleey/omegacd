@@ -650,7 +650,7 @@ Set the same value in `omegacd.yaml`'s `webhookSecret:` (see [Configuration](#co
 The same binary is also the client: `omegacd` (or `omegacd server`) runs the server, any other command talks to one. On a laptop or in CI, get it from [Releases](https://github.com/obleey/omegacd/releases) (see [Option 3](#option-3-cli-only)). Create an API token under **Settings → API tokens**, then log in once:
 
 ```sh
-omegacd login --server https://omegacd.example.com --token ocd_...   # saved to ~/.config/omegacd/config.json (0600)
+omegacd login https://omegacd.example.com   # asks for the token (Settings → API tokens), not echoed; saved to ~/.config/omegacd/config.json (0600)
 ```
 
 ### Everyday use
@@ -742,7 +742,7 @@ omegacd secrets rekey                      # in your checkout: rules and secret 
 
 | Command | |
 | --- | --- |
-| `login --server URL --token TOKEN`, `logout`, `version` | |
+| `login URL`, `logout`, `version` | the token asked for on the terminal without echo, or read from stdin (`omegacd login URL < token-file`): never in your shell's history; `--token` too |
 | `app list`, `app get NAME` | `-o json` for the raw API object |
 | `app create NAME --repo URL --host H [--path P] [--revision R] [--file F]... [--profile P]... [--kind apps] [--auto-sync] [--self-heal] [--prune [--prune-volumes]] [--adopt]` | or `app create -f app.yaml`; an App of Apps (`--kind apps`) has no Host |
 | `app sync NAME [--prune] [--wait] [--no-health] [--timeout 10m]` | |
