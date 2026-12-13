@@ -150,7 +150,8 @@ check "the package installs: the Agent's user in the docker group, its units ena
 check "it writes omegacd.yaml, the whole commented example with its folders and Source Server set (Q396, Q398)" \
   '[ "$(sudo stat -c "%U:%G %a" /etc/omegacd/omegacd.yaml)" = "root:omegacd-config 640" ] && sudo grep -q "^  # pollInterval: 3m #" /etc/omegacd/omegacd.yaml &&
    sudo grep -q "^  sourceServer: https://127.0.0.1:9090 #" /etc/omegacd/omegacd.yaml && sudo grep -q "^  addr: 127.0.0.1:8080 #" /etc/omegacd/omegacd.yaml &&
-   grep -q "listens on 127.0.0.1:8080 only" "$T/apt.log" && sudo grep -q "^  data: /var/lib/omegacd-source #" /etc/omegacd/omegacd.yaml'
+   grep -q "listens on 127.0.0.1:8080 only" "$T/apt.log" && sudo grep -q "^  data: /var/lib/omegacd-source #" /etc/omegacd/omegacd.yaml ||
+   { sudo stat -c "%U:%G %a" /etc/omegacd/omegacd.yaml; grep -a "omegacd:" "$T/apt.log"; sudo grep -nE "pollInterval|sourceServer|^  addr|^  data" /etc/omegacd/omegacd.yaml; false; }'
 check "and the Source Server's certificates, each half its user's alone (Q398)" \
   '[ "$(sudo stat -c "%U %a" /etc/omegacd/source-tls/server/server.key /etc/omegacd/source-tls/client/client.key | tr "\n" " ")" = "omegacd-source 600 omegacd 600 " ]'
 INVITE=$("$BIN" host add sys | grep -o 'omegacd-invite-[0-9a-f]*' | head -1)
@@ -303,13 +304,14 @@ if [ "$REBOOT" != setup ]; then
 
   # Q398: a Control Plane that ran its Source Server in-process: the package moves its Git credentials' key and cache
   # to the standalone one's folder once, unchanged
-  K=$(sudo cksum < /var/lib/omegacd-source/source.key)
+  K=$(sudo cat /var/lib/omegacd-source/source.key | cksum)
   sudo systemctl stop omegacd omegacd-source-server
   sudo sh -c 'mv /var/lib/omegacd-source/source.key /var/lib/omegacd-source/repos /var/lib/omegacd/ 2>/dev/null; chown -R omegacd:omegacd /var/lib/omegacd'
-  sudo systemctl start omegacd
+  # as before Q398, no Source Server unit: masked, so the Control Plane's Wants= doesn't start one, which would make a key
+  sudo systemctl mask -q omegacd-source-server; sudo systemctl start omegacd; sudo systemctl unmask -q omegacd-source-server
   apt install --reinstall "$T/dl/omegacd_v0.0.1-e2e.2_linux_$ARCH.deb"
   check "an upgrade moves an in-process Source Server's key and cache to /var/lib/omegacd-source, saying so (Q398)" \
-    '[ "$(sudo cksum < /var/lib/omegacd-source/source.key)" = "$K" ] && sudo test ! -e /var/lib/omegacd/source.key &&
+    '[ "$(sudo cat /var/lib/omegacd-source/source.key | cksum)" = "$K" ] && sudo test ! -e /var/lib/omegacd/source.key &&
      [ "$(sudo stat -c %U /var/lib/omegacd-source/source.key)" = omegacd-source ] && grep -q "moved the Git credentials" "$T/apt.log" &&
      waitfor "curl -sf http://127.0.0.1:18081/api/version >/dev/null" && systemctl -q is-active omegacd-source-server || { tail -5 "$T/apt.log"; false; }'
 
