@@ -83,7 +83,7 @@ settings() {
 	{ (umask 077 && oc config example --update - "$@" <"$f" >"$f.new") && cat "$f.new" >"$f" && rm -f "$f.new"; } ||
 		die "could not write $f"
 }
-oc_image() { cli run --rm -i "$IMAGE" "$@"; }
+oc_image() { cli run -q --rm -i "$IMAGE" "$@"; } # -q: no pull progress (Q436)
 
 # public_ip: this machine's address towards the internet (the default route's source); "" where it can't tell (Q402)
 public_ip() { ip route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p'; }
@@ -166,6 +166,9 @@ install_compose() {
 	have docker || die "Docker is not installed (https://docs.docker.com/engine/install/)"
 	docker compose version >/dev/null 2>&1 || die "the Docker Compose plugin is missing"
 	docker info >/dev/null 2>&1 || die "cannot reach the Docker engine (running? permission for this user?)"
+	# a Control Plane imported into OmegaCD manages itself: upgraded through Git, never taken back here (Q440)
+	[ -z "$(docker ps -aq --filter label=managed-by=omegacd --filter "label=com.docker.compose.project=${COMPOSE_PROJECT_NAME:-omegacd}" --filter label=com.docker.compose.service=omegacd)" ] ||
+		die "OmegaCD manages this Control Plane itself (imported: its containers are labelled managed-by=omegacd): upgrade it through Git, its image in the stack's .env there (README -> Configuration), not with install.sh"
 
 	ask OMEGACD_DIR "Install folder (compose.yaml, omegacd.yaml, .env)" /opt/omegacd
 	port=$(sed -n 's/^OMEGACD_PORT=//p' "$OMEGACD_DIR/.env" 2>/dev/null | tail -1) # a rerun's default: the port it has
@@ -361,7 +364,9 @@ deb() {
 	say "Installing $name…"
 	asroot env DEBIAN_FRONTEND=noninteractive apt-get install -y -q "$tmp/$name" >"$tmp/apt.log" 2>&1 ||
 		{ tail -5 "$tmp/apt.log" >&2; die "apt could not install $name"; }
-	grep 'omegacd: ' "$tmp/apt.log" || true # what the package did: settings moved, certificates made (Q395, Q398)
+	# what the package did: settings moved, certificates made (Q395, Q398); its colors, as apt gave dpkg a terminal, only
+	# where this output has them (Q432)
+	grep 'omegacd: ' "$tmp/apt.log" | if colors 1; then cat; else sed "s/$(printf '\033')\[[0-9;]*m//g"; fi || true
 	ok "installed $name"
 }
 
@@ -369,6 +374,16 @@ deb() {
 given() {
 	[ -z "${OMEGACD_AGENT_CONTROL_PLANE:-}" ] ||
 		printf 'OMEGACD_AGENT_CONTROL_PLANE=%s\nOMEGACD_AGENT_INVITE=%s\n' "$OMEGACD_AGENT_CONTROL_PLANE" "${OMEGACD_AGENT_INVITE:-}"
+}
+
+# restart BEFORE AFTER SYSTEMCTL...: the Agent's unit restarted when its settings file changed (its checksums BEFORE
+# and AFTER) or it isn't running; left alone otherwise, as the package's upgrade restarted it on its new binary (M7-04
+# finding 35, Q435). since: when the running Agent started, for its fingerprint (finding 55)
+restart() {
+	b=$1 a=$2
+	shift 2
+	if [ "$b" != "$a" ] || ! "$@" -q is-active omegacd-agent.service; then "$@" restart omegacd-agent.service; fi
+	since=$("$@" show -p ExecMainStartTimestamp --value omegacd-agent.service | cut -d' ' -f2-)
 }
 
 # fingerprint CMD...: the Agent's key fingerprint from the log CMD prints, waited for
@@ -392,6 +407,7 @@ agent_systemd() {
 		# /etc/omegacd/omegacd.yaml, root's, read through the omegacd-config group: the package made it, moving an older
 		# agent.env into it (Q395); the settings given go into its agent: section
 		f=/etc/omegacd/omegacd.yaml
+		before=$(asroot cat "$f" 2>/dev/null | cksum)
 		set -- --section agent
 		while IFS= read -r l; do [ -z "$l" ] || set -- "$@" --set "$l"; done <<EOF
 $(given)
@@ -401,13 +417,14 @@ EOF
 			die "could not write $f"
 		asroot grep -qsE "$CONFIGURED" "$f" || die "no Control Plane in $f: set OMEGACD_AGENT_CONTROL_PLANE and OMEGACD_AGENT_INVITE"
 		asroot systemctl enable omegacd-agent.service omegacd-agent-restore.service >/dev/null 2>&1
-		asroot systemctl start omegacd-agent
-		fingerprint asroot journalctl -u omegacd-agent -o cat -n 200
+		restart "$before" "$(asroot cat "$f" | cksum)" asroot systemctl
+		fingerprint asroot journalctl -u omegacd-agent -o cat --since "$since"
 		return
 	fi
 	# a rootless engine: the package's user units, as this user, from boot without a login; its settings in
 	# ~/.config/omegacd/omegacd.yaml, owner-only, an older agent.env moved into it once (Q395)
 	mkdir -p ~/.config/omegacd
+	before=$(cat ~/.config/omegacd/omegacd.yaml 2>/dev/null | cksum)
 	oc() { omegacd "$@"; }
 	set -- --section agent --default "DOCKER_HOST=unix://$(socket "$ENGINE")"
 	[ ! -f ~/.config/omegacd/agent.env ] || set -- "$@" --env-file ~/.config/omegacd/agent.env
@@ -434,8 +451,8 @@ EOF
 	systemctl --user daemon-reload
 	systemctl --user enable omegacd-agent-restore.service >/dev/null 2>&1
 	systemctl --user enable omegacd-agent.service >/dev/null 2>&1
-	systemctl --user restart omegacd-agent.service
-	fingerprint journalctl --user -u omegacd-agent -o cat -n 200
+	restart "$before" "$(cksum <~/.config/omegacd/omegacd.yaml)" systemctl --user
+	fingerprint journalctl --user -u omegacd-agent -o cat --since "$since"
 }
 
 agent_container() {

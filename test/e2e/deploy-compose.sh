@@ -34,7 +34,7 @@ cleanup() {
   for p in web e2e-parity; do docker rm -f $(docker ps -aq --filter label=com.docker.compose.project=$p) >/dev/null 2>&1; done
   ag down -v >/dev/null 2>&1; docker rm -f $CP-caddy-1 >/dev/null 2>&1; cp_ down -v >/dev/null 2>&1
   docker volume rm ${CP}_caddy-data >/dev/null 2>&1; docker network rm ${CP}_omegacd-proxy >/dev/null 2>&1; docker rmi omegacd-e2e:compose2 >/dev/null 2>&1
-  "$BIN" app delete webd --yes >/dev/null 2>&1; docker rm -f e2e-tlsfront >/dev/null 2>&1
+  "$BIN" app delete webd --yes >/dev/null 2>&1; docker rm -f e2e-tlsfront e2e-selfmanaged >/dev/null 2>&1
   for sock in "$PODMAN" "$DOCKERR"; do # the rootless variants: the user's Podman (p) and Docker (d)
     [ -S "${sock#unix://}" ] || continue
     n=p; [ "$sock" = "$DOCKERR" ] && n=d
@@ -115,6 +115,16 @@ check "install.sh full writes known_hosts with the common Git hosts' keys (Q368)
 check "and compose.yaml mounts it read-only into the Source Server, where it reads it (Q368)" \
   '[ "$(docker inspect -f "{{range .Mounts}}{{if eq .Destination \"/etc/omegacd/known_hosts\"}}{{.RW}}{{end}}{{end}}" $CP-source-server-1)" = false ] &&
    docker exec $CP-source-server-1 grep -q "^github.com " /etc/omegacd/known_hosts'
+# Q440: a Control Plane imported into OmegaCD (its containers labelled managed-by=omegacd) is upgraded through Git, never
+# taken back by install.sh full; a stand-in container of its project carries the label
+was=$(docker inspect -f '{{.Id}}' $CP-omegacd-1)
+docker run -d --name e2e-selfmanaged --label managed-by=omegacd --label com.docker.compose.project=$CP \
+  --label com.docker.compose.service=omegacd busybox:1.38 sleep 120 >/dev/null
+out=$(env COMPOSE_PROJECT_NAME=$CP OMEGACD_VERSION=v0.0.0-e2e OMEGACD_RAW="file://$ROOT/deploy" OMEGACD_IMAGE=$IMAGE \
+  OMEGACD_MODE=full OMEGACD_DIR="$CPD" sh "$ROOT/deploy/install.sh" 2>&1 </dev/null); rc=$?
+docker rm -f e2e-selfmanaged >/dev/null
+check "install.sh full refuses a Control Plane OmegaCD manages itself, pointing at Git, leaving it running (Q440)" \
+  '[ $rc -ne 0 ] && echo "$out" | grep -q "OmegaCD manages this Control Plane itself.*upgrade it through Git" && [ "$(docker inspect -f "{{.Id}}" $CP-omegacd-1)" = "$was" ] || { echo "$out"; false; }'
 WHS=$(sed -n 's/^  webhookSecret: \([0-9a-f]*\) .*/\1/p' "$CPD/omegacd.yaml")
 show() { docker exec $CP-omegacd-1 omegacd config show --section controlPlane 2>&1; }
 check "install.sh full makes a webhook secret in omegacd.yaml (0640, the group the containers join), never printed (Q371, Q393)" \
