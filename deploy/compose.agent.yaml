@@ -16,7 +16,8 @@
 #   OMEGACD_AGENT_WORKDIR=/run/user/1000/omegacd
 # Rootless Docker's host network has a loopback of its own: there the Agent takes the Control Plane's https:// URL, even
 # beside it (or runs as a user unit instead, packaging/user/).
-# Then docker compose up -d, and approve the fingerprint in the UI (docker compose logs agent prints it too).
+# Then docker compose up -d (podman compose up -d, with podman-restart.service enabled and the work dir made at boot:
+# install.sh does both), and approve the fingerprint in the UI (docker compose logs agent prints it too).
 name: omegacd-agent
 
 services:
@@ -41,7 +42,8 @@ services:
       # the Host's machine ID, read-only: one Agent per machine (Q383)
       - ${OMEGACD_MACHINE_ID_FILE:-/etc/machine-id}:/etc/machine-id:ro
       - ./omegacd.yaml:/config/omegacd.yaml:ro
-    restart: unless-stopped
+    # always, not unless-stopped: Podman's podman-restart.service starts only these at boot (M7-04 finding 37)
+    restart: always
 
 volumes:
   omegacd-agent:
