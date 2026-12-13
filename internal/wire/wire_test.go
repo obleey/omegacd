@@ -189,7 +189,7 @@ func TestAssembler(t *testing.T) {
 }
 
 func TestBackoff(t *testing.T) {
-	for n, want := range map[int]time.Duration{0: time.Second, 3: 8 * time.Second, 6: time.Minute, 20: time.Minute} {
+	for n, want := range map[int]time.Duration{0: time.Second, 3: 8 * time.Second, 4: 15 * time.Second, 20: 15 * time.Second} {
 		for range 100 {
 			if d := Backoff(n); d < want*8/10 || d > want*12/10 {
 				t.Fatalf("Backoff(%d) = %v, want %v ±20%%", n, d, want)
