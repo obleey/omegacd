@@ -556,6 +556,26 @@ runs as you, with the unit's settings from the same file.
 Without the package, the units are in [`packaging/`](packaging/): the system ones into `/etc/systemd/system/` with the
 user `omegacd-agent` made by hand, the user ones into `~/.config/systemd/user/`, and the binary at `/usr/bin/omegacd`.
 
+### Rootless Docker
+
+An Agent on rootless Docker runs as you, with your own Docker; nothing of it runs as root. On Debian or Ubuntu, as root
+and then as yourself (elsewhere, [Docker's guide](https://docs.docker.com/engine/security/rootless/)):
+
+```sh
+# as root
+apt-get install docker.io docker-compose rootlesskit slirp4netns uidmap dbus-user-session   # Debian 13 / Ubuntu 24.04
+systemctl disable --now docker.service docker.socket   # the rootful Docker the package started
+usermod --add-subuids 100000-165535 --add-subgids 100000-165535 YOU                          # if /etc/subuid has none for YOU
+loginctl enable-linger YOU                             # your Docker and Agent start at boot, without a login
+# as YOU
+PATH=/usr/share/docker.io/contrib:$PATH dockerd-rootless-setuptool.sh install   # Debian's package keeps it there
+systemctl --user enable docker                          # if the tool stopped before it (it looks for docker beside itself)
+docker -H unix://$XDG_RUNTIME_DIR/docker.sock info --format '{{.SecurityOptions}}'  # name=rootless
+```
+
+Then `install.sh` agent mode as yourself; it finds rootless Docker (a rootful one only while its service runs) and
+installs the [user unit](#the-agent-with-systemd), or [the container](#the-agent-in-a-container).
+
 ## Secrets
 
 Commit secrets encrypted with [SOPS](https://github.com/getsops/sops) for the **Host Key** of the Host the Application deploys to, and for the **people's keys** allowed to open and edit them. Each Host's Agent makes its own age key when it enrolls and keeps it in its state dir; only its public half reaches OmegaCD, so OmegaCD can decrypt nothing, and a key leaked from one server exposes only that server's secrets. Back up each Agent's state dir: it holds the Host Key.

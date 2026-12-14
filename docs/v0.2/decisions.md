@@ -1493,6 +1493,16 @@ reboot: the Agent didn't come back (62).
 - **Q459** (finding 63) `podman compose`'s banner silenced (`PODMAN_COMPOSE_WARNING_LOGS=false`); after a move or an
   upgrade, an Agent the Control Plane approved already, `install.sh` says there's nothing to approve: it waits up to
   15 s for the Agent's log to say approved or waiting for an admin.
+- **Q464** (finding 64, found on rw-nat, Q463) Rootful Docker disabled for a rootless one leaves its socket file:
+  `install.sh` took it for an engine, installed the system unit and its Agent enrolled with no engine. Rootful Docker
+  counts only while `docker.service` or `docker.socket` is active (where systemd is).
+- **Q465** The README gets a "Rootless Docker" section: Debian's and Ubuntu's packages, rootful Docker disabled, the
+  user's subordinate IDs and lingering, Docker's setup tool with Debian's contrib folder on `PATH`, and its user unit
+  enabled where the tool stops before it.
+- **Q463** A Host behind NAT for real: an OrbStack machine on the maintainer's Mac (`omegacd-nat`, Debian 13 arm64,
+  rootless Docker), enrolled into rw-cp as `rw-nat`. On rc.4: the .deb user unit by `install.sh`, an app with a
+  secret and a bind-mounted file, and through a restart of the machine (the restore unit before Docker, the app back
+  with its files, the Agent reconnected): ✅ but for 64.
 - A restore with the files missing recreates the app's containers (`internal/agent/offline.go`), so bind mounts
   re-attach to the restored files: by design, not a finding.
 

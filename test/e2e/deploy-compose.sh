@@ -102,6 +102,16 @@ if [ "$(uname)" = Linux ] && [ -S /var/run/docker.sock ] && sudo -n true 2>/dev/
     check "and not chosen for it: Podman is (M7-04 finding 59)" 'echo "$out" | grep -q "Installing the Agent v0.0.0-e2e for podman (container)"'
   fi
 fi
+# rootful Docker stopped, its socket file left (disabled for a rootless one): not an engine (M7-04 finding 64); a
+# systemctl saying every unit is inactive stands in for it, and an install folder under a file (not even root can make
+# it) stops install.sh before it writes anything
+if [ "$(uname)" = Linux ] && [ -S /var/run/docker.sock ]; then
+  mkdir -p "$T/stopped" && printf '#!/bin/sh\nexit 3\n' > "$T/stopped/systemctl" && chmod +x "$T/stopped/systemctl" && touch "$T/afile"
+  out=$(env PATH="$T/stopped:$PATH" OMEGACD_AGENT_DIR="$T/afile/agent" OMEGACD_VERSION=v0.0.0-e2e OMEGACD_MODE=agent OMEGACD_AGENT_INSTALL=container \
+    OMEGACD_AGENT_CONTROL_PLANE=https://cp.example OMEGACD_AGENT_INVITE=x sh "$ROOT/deploy/install.sh" 2>&1 </dev/null)
+  check "install.sh: rootful Docker whose service is stopped isn't an engine, its socket file left (M7-04 finding 64)" \
+    '! echo "$out" | grep -q "for docker (" && echo "$out" | grep -qE "for (rootless-docker|podman) \(|no container engine found" || { echo "$out" | tail -5; false; }'
+fi
 
 # the Control Plane's folder: on Linux in one only root may write to, as /opt is (M7-04 row 1)
 if [ "$(uname)" = Linux ]; then docker run --rm -v "$T:$T" busybox:1.38 mkdir "$T/opt" && CPD=$T/opt/omegacd; fi

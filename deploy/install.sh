@@ -265,9 +265,12 @@ EOF
 # --- agent mode
 
 RT=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
-# engines: the ones found, in the Agent's own order (Q103); root has no rootless engine
+# engines: the ones found, in the Agent's own order (Q103); root has no rootless engine. Rootful Docker only while its
+# service or socket unit runs, where systemd says: its socket file outlives a Docker disabled for a rootless one
+# (M7-04 finding 64)
 engines() {
-	[ -S /var/run/docker.sock ] && printf 'docker '
+	[ -S /var/run/docker.sock ] && { ! have systemctl || systemctl is-active -q docker.service || systemctl is-active -q docker.socket; } &&
+		printf 'docker '
 	[ "$(id -u)" = 0 ] && return
 	[ -S "$RT/docker.sock" ] && printf 'rootless-docker '
 	{ [ -S "$RT/podman/podman.sock" ] || have podman; } && printf 'podman '
