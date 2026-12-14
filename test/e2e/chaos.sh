@@ -19,6 +19,11 @@ check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fail=1; fi; 
 gitc() { git -C "$REPO" -c user.name=e2e -c user.email=e2e@local "$@"; }
 waitfor() { local end=$((SECONDS + ${2:-60})); while [ $SECONDS -lt $end ]; do eval "$1" && return 0; sleep 0.3; done; return 1; }
 SRC= SRV= AGENT=
+# mark KILLED PID: the moment of a kill -9 in the logs, to read a failure against
+mark() { # and who listens on the Control Plane's and the Source Server's ports then
+  { echo "=== $(date -u +%FT%T.%3NZ) chaos.sh: kill -9 the $1 (pid $2)"; ss -Hltnp 'sport = :18080 or sport = :19090' 2>/dev/null; } |
+    tee -a "$T/server.log" "$T/edge.log" >/dev/null
+}
 cleanup() {
   exec 2>/dev/null # bash reports the Agent and servers killed with -9 here, after the verdict run.sh reads last
   for a in chaos-web chaos-still; do "$BIN" app delete $a --volumes --yes >/dev/null 2>&1; done
@@ -99,14 +104,14 @@ read -r BEFORE _ <<< "$(newest)"
 "$BIN" app sync chaos-web >/dev/null 2>&1
 waitfor 'read -r OP _ <<< "$(newest)"; [ "$OP" -gt "$BEFORE" ]'
 check "a Sync is deploying" '[ "$OP" -gt "$BEFORE" ] && waitfor "deploying $OP"'
-kill -9 $SRV; wait $SRV 2>/dev/null
+kill -9 $SRV; mark "Control Plane" $SRV; wait $SRV 2>/dev/null
 check "the Control Plane killed mid-Sync, the Agent finishes it" 'waitfor "serves \"web v2\""'
 start_control_plane
 check "restarted, it closes that Sync from the Agent's report: Succeeded (Q346)" 'waitfor "[ \"\$(newest)\" = \"$OP Succeeded\" ]"'
 check "web keeps its data, still its container" 'kept && "$BIN" app get chaos-web | grep -q "Synced"'
 
 # --- the Source Server killed (Q347)
-kill -9 $SRC; wait $SRC 2>/dev/null
+kill -9 $SRC; mark "Source Server" $SRC; wait $SRC 2>/dev/null
 next v3
 out=$("$BIN" app sync chaos-web --wait --timeout 1m 2>&1); rc=$?
 check "with the Source Server killed, a new Revision is refused, saying why" '[ $rc -ne 0 ] && echo "$out" | grep -qi "source server" || { echo "$out" >&2; false; }'
@@ -122,7 +127,7 @@ read -r BEFORE _ <<< "$(newest)"
 "$BIN" app sync chaos-web >/dev/null 2>&1
 waitfor 'read -r OP _ <<< "$(newest)"; [ "$OP" -gt "$BEFORE" ]'
 check "a new Sync is deploying" '[ "$OP" -gt "$BEFORE" ] && waitfor "deploying $OP"'
-kill -9 $AGENT; wait $AGENT 2>/dev/null
+kill -9 $AGENT; mark Agent $AGENT; wait $AGENT 2>/dev/null
 op() { "$BIN" app history chaos-web -o json | python3 -c "import json,sys; o=[o for o in json.load(sys.stdin) if o['id']==$1][0]; print(o['phase'], o['message'])"; }
 sleep 2
 check "the Agent killed mid-deploy: its Sync waits Running, as the Agent may yet report it" '[ "$(op $OP | cut -d" " -f1)" = Running ]'
@@ -144,5 +149,10 @@ check "with its repo cache overwritten, the next Sync works (fetched or cloned a
   '[ $rc -eq 0 ] && waitfor "serves \"web v5\"" && kept || { echo "$out" >&2; tail -5 "$T/source.log" >&2; false; }'
 
 check "no password in any log (Q62)" '! grep -qF -e "$ADMIN_FIRST_PW" -e "$ADMIN_PW" "$T"/*.log'
-[ $fail -eq 0 ] && echo "ALL PASSED" || for f in "$T"/*.log; do echo "--- $f"; tail -12 "$f"; done
+# a failure keeps every log whole on this machine (a timing one may not come again, M7-04 gate 2026-12-14), and shows
+# their lines above DEBUG
+[ $fail -eq 0 ] && echo "ALL PASSED" || {
+  keep=/var/tmp/omegacd-chaos-failed-$(date +%s) && mkdir -p "$keep" && cp "$T"/*.log "$keep"/ && echo "--- every log kept in $keep"
+  for f in "$T"/*.log; do echo "--- $f, above DEBUG"; grep -v "level=DEBUG" "$f" | tail -40; done
+}
 exit $fail
