@@ -1,7 +1,7 @@
 #!/bin/sh
 # OmegaCD installer (M6-01). Each GitHub Release has its own, which installs that release:
 #
-#   curl -fsSL https://github.com/obleey/omegacd/releases/latest/download/install.sh | sh
+#   curl -fsSL https://github.com/obleey/omegacd/releases/latest/download/install.sh | sh [-s full|agent]
 #
 # full:  the Control Plane with its Source Server, with Docker Compose (Q233; Kubernetes after v0.2, Q276).
 # agent: a Host's Agent (Q232): the .deb's systemd unit where apt is there, as the docker group's omegacd-agent with
@@ -9,15 +9,18 @@
 # Run it as the user whose container engine the Agent uses; it calls sudo only for what needs root (Q264).
 #
 # It asks for what it needs; for unattended installs set it instead (Q263):
-#   OMEGACD_MODE                  full | agent
+#   OMEGACD_MODE                  full | agent (or the first argument)
 #   full:   OMEGACD_DIR (/opt/omegacd), OMEGACD_PORT (8080), OMEGACD_DOMAIN (none), OMEGACD_CLOUDFLARE (1: behind its proxy)
 #   agent:  OMEGACD_AGENT_CONTROL_PLANE, OMEGACD_AGENT_INVITE   (Add Host fills both in)
 #           OMEGACD_AGENT_INSTALL systemd (the default with apt) | container
 #           OMEGACD_AGENT_ENGINE  docker | rootless-docker | podman (default: the first found, in that order)
 #           container:            OMEGACD_AGENT_DIR (/opt/omegacd-agent; ~/omegacd-agent on a rootless engine), and
 #                                 any of deploy/compose.agent.yaml's (OMEGACD_AGENT_WORKDIR, OMEGACD_DOCKER_GID, …)
+#           OMEGACD_AGENT_MOVE    yes (default) | no: an Agent installed the other way here (systemd or container)
+#                                 has its keys moved to this one, and is stopped; no refuses to install a second one
 #   OMEGACD_VERSION, OMEGACD_IMAGE, OMEGACD_DOWNLOAD, OMEGACD_RAW: another version, image or place to fetch from
-# Running it again upgrades to its version and keeps the keys and settings (Q267). OmegaCD's settings are in omegacd.yaml
+# Running it again upgrades to its version and keeps the keys and settings (Q267); with the Agent installed the other
+# way, it moves the Agent's keys and database over (M7-04 finding 40). OmegaCD's settings are in omegacd.yaml
 # (Q389, Q395, Q396): next to compose.yaml or compose.agent.yaml, /etc/omegacd/ with the .deb, ~/.config/omegacd/ as a
 # user; an older install's env files move into it once. On a terminal its output has colors; NO_COLOR turns them off
 # (Q399; OMEGACD_COLOR=always forces them, for tests).
@@ -80,7 +83,7 @@ settings() {
 	{ (umask 077 && oc config example --update - "$@" <"$f" >"$f.new") && cat "$f.new" >"$f" && rm -f "$f.new"; } ||
 		die "could not write $f"
 }
-oc_image() { docker run --rm -i "$IMAGE" "$@"; }
+oc_image() { cli run --rm -i "$IMAGE" "$@"; }
 
 # public_ip: this machine's address towards the internet (the default route's source); "" where it can't tell (Q402)
 public_ip() { ip route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p'; }
@@ -274,6 +277,76 @@ socket() { # ENGINE: its socket
 	podman) echo "$RT/podman/podman.sock" ;;
 	esac
 }
+# cli, compose: the Agent's engine's own commands, Docker's by default; a Podman Host needs no Docker CLI (M7-04
+# finding 36): podman compose runs a provider it finds (docker-compose or podman-compose)
+cli() {
+	case ${ENGINE:-docker} in
+	podman) podman "$@" ;;
+	*) DOCKER_HOST="unix://$(socket "${ENGINE:-docker}")" docker "$@" ;;
+	esac
+}
+compose() { if [ "${ENGINE:-}" = podman ]; then podman compose "$@"; else cli compose "$@"; fi; }
+
+# podman_restart: podman-restart.service starts the containers with restart: always at boot (M7-04 finding 37). One
+# that can't start yet, its files still to be restored by the Agent, mustn't fail it: systemd would kill what it
+# started, the Agent's container too (podman start exits 125)
+podman_restart() {
+	mkdir -p ~/.config/systemd/user/podman-restart.service.d
+	printf '[Service]\nSuccessExitStatus=125\n' >~/.config/systemd/user/podman-restart.service.d/omegacd.conf
+	systemctl --user daemon-reload 2>/dev/null || true
+	systemctl --user enable podman-restart.service >/dev/null 2>&1 || warn "podman-restart.service not enabled: containers won't start at boot"
+}
+
+# The Agent's state (its keys, database, cache): the system unit's on rootful Docker, the user unit's on a rootless
+# engine, or the container's volume; st runs a command with the rights the unit's state dir needs
+statedir() { if [ "$ENGINE" = docker ]; then echo /var/lib/omegacd-agent; else echo "${XDG_DATA_HOME:-$HOME/.local/share}/omegacd-agent"; fi; }
+st() { if [ "$ENGINE" = docker ]; then asroot "$@"; else "$@"; fi; }
+VOL=${COMPOSE_PROJECT_NAME:-omegacd-agent}_omegacd-agent
+# key DIR|VOLUME: the checksum of the signing key in the unit's state dir, or in the container's volume
+key() {
+	if [ "$1" = "$VOL" ]; then cli run --rm --user 0:0 -v "$VOL:/v:ro" --entrypoint cat "$IMAGE" /v/signing.key | cksum
+	else st cat "$1/signing.key" | cksum; fi
+}
+# move FROM: the Agent installed the other way on this machine, FROM systemd or container, with the same engine, has
+# keys, and the one being installed none: its state moves here, that Agent stopped first and its copy removed once the
+# keys match, so the Host keeps its identity: a new key on the same machine is refused (Q383, M7-04 finding 40)
+move() {
+	dir=$(statedir)
+	if [ "$1" = systemd ]; then
+		st test -f "$dir/signing.key" 2>/dev/null && ! cli volume inspect "$VOL" >/dev/null 2>&1 || return 0
+		was="the systemd unit's Agent, its state in $dir"
+	else
+		have "$([ "$ENGINE" = podman ] && echo podman || echo docker)" && cli volume inspect "$VOL" >/dev/null 2>&1 &&
+			! st test -f "$dir/signing.key" 2>/dev/null || return 0
+		was="the container's Agent, its state in volume $VOL"
+	fi
+	ask OMEGACD_AGENT_MOVE "This machine has an Agent installed another way ($was): move its keys to this one, stopping it (yes/no)" yes
+	[ "$OMEGACD_AGENT_MOVE" = yes ] ||
+		die "one Agent per machine (Q383): stop $was and remove its state, or move it (OMEGACD_AGENT_MOVE=yes)"
+	if [ "$1" = systemd ]; then
+		if [ "$ENGINE" = docker ]; then # not started again by a package upgrade either
+			asroot systemctl disable --now omegacd-agent.service omegacd-agent-restore.service >/dev/null 2>&1 || true
+			! have deb-systemd-helper || asroot deb-systemd-helper disable omegacd-agent.service omegacd-agent-restore.service >/dev/null 2>&1 || true
+		else
+			systemctl --user disable --now omegacd-agent.service omegacd-agent-restore.service >/dev/null 2>&1 || true
+		fi
+		owner=10001:10001 # the image's omegacd user; container root, the user on the Host, with a rootless engine (Q240)
+		[ "$ENGINE" = docker ] || owner=0:0
+		cli volume create --label "com.docker.compose.project=${VOL%_omegacd-agent}" --label com.docker.compose.volume=omegacd-agent "$VOL" >/dev/null &&
+			st tar -C "$dir" -cf - . | cli run --rm -i --user 0:0 -v "$VOL:/v" --entrypoint sh "$IMAGE" -c "tar -xf - -C /v && chown -R $owner /v && chmod 700 /v" &&
+			[ "$(key "$dir")" = "$(key "$VOL")" ] || die "could not move $dir into volume $VOL: both kept, the old Agent stopped"
+		st rm -rf "$dir"
+	else
+		ids=$(cli ps -aq --filter "label=com.docker.compose.project=${VOL%_omegacd-agent}" --filter label=com.docker.compose.service=agent)
+		# shellcheck disable=SC2086 # one ID per word
+		[ -z "$ids" ] || cli rm -f $ids >/dev/null
+		st mkdir -p "$dir" && cli run --rm --user 0:0 -v "$VOL:/v:ro" --entrypoint tar "$IMAGE" -C /v -cf - . | st tar -xf - -C "$dir" &&
+			{ [ "$ENGINE" != docker ] || asroot chown -R omegacd-agent:omegacd-agent "$dir"; } && st chmod 700 "$dir" &&
+			[ "$(key "$dir")" = "$(key "$VOL")" ] || die "could not move volume $VOL into $dir: both kept, the old Agent stopped"
+		cli volume rm "$VOL" >/dev/null
+	fi
+	ok "moved the Agent's keys and database from $was, which is stopped: the Host keeps its identity (M7-04 finding 40)"
+}
 
 # deb: the release's package for this machine, checked against the release's SHA256SUMS, installed or upgraded
 deb() {
@@ -314,6 +387,7 @@ fingerprint() {
 agent_systemd() {
 	have apt-get || die "no apt here: install the Agent in a container (OMEGACD_AGENT_INSTALL=container)"
 	deb
+	move container
 	if [ "$ENGINE" = docker ]; then
 		# /etc/omegacd/omegacd.yaml, root's, read through the omegacd-config group: the package made it, moving an older
 		# agent.env into it (Q395); the settings given go into its agent: section
@@ -326,6 +400,7 @@ EOF
 		asroot sh -c 'umask 077 && omegacd config example --update "$0" "$@" >"$0.new" && cat "$0.new" >"$0" && rm -f "$0.new"' "$f" "$@" ||
 			die "could not write $f"
 		asroot grep -qsE "$CONFIGURED" "$f" || die "no Control Plane in $f: set OMEGACD_AGENT_CONTROL_PLANE and OMEGACD_AGENT_INVITE"
+		asroot systemctl enable omegacd-agent.service omegacd-agent-restore.service >/dev/null 2>&1
 		asroot systemctl start omegacd-agent
 		fingerprint asroot journalctl -u omegacd-agent -o cat -n 200
 		return
@@ -354,7 +429,7 @@ EOF
 		cp /usr/share/omegacd/containers.conf.d/omegacd-agent.conf ~/.config/containers/containers.conf.d/
 		systemctl --user stop podman.service 2>/dev/null || true
 		systemctl --user enable --now podman.socket >/dev/null 2>&1
-		systemctl --user enable podman-restart.service >/dev/null 2>&1
+		podman_restart
 	fi
 	systemctl --user daemon-reload
 	systemctl --user enable omegacd-agent-restore.service >/dev/null 2>&1
@@ -364,11 +439,18 @@ EOF
 }
 
 agent_container() {
-	say "Checking Docker…"
-	have docker || die "the docker command is missing"
 	sock=$(socket "$ENGINE")
 	export DOCKER_HOST="unix://$sock"
-	docker compose version >/dev/null 2>&1 || die "the Docker Compose plugin is missing"
+	if [ "$ENGINE" = podman ]; then
+		say "Checking Podman…"
+		systemctl --user enable --now podman.socket >/dev/null 2>&1 || true # the API the provider and the Agent use
+		podman compose version >/dev/null 2>&1 ||
+			die "podman compose finds no provider: install docker-compose-v2 (Ubuntu), docker-compose (Debian) or podman-compose"
+	else
+		say "Checking Docker…"
+		have docker || die "the docker command is missing"
+		docker compose version >/dev/null 2>&1 || die "the Docker Compose plugin is missing"
+	fi
 	if [ "$ENGINE" = docker ]; then
 		ask OMEGACD_AGENT_DIR "Install folder (compose.agent.yaml, omegacd.yaml, .env)" /opt/omegacd-agent
 		gid=${OMEGACD_DOCKER_GID:-$(stat -L -c %g "$sock")}
@@ -423,8 +505,28 @@ EOF
 	[ -z "$old" ] || ok "moved $(printf '%s\n' "$old" | cut -d= -f1 | tr '\n' ' ')from .env into omegacd.yaml (Q395)"
 	grep -qsE "$CONFIGURED" omegacd.yaml ||
 		die "no Control Plane in $OMEGACD_AGENT_DIR/omegacd.yaml: set OMEGACD_AGENT_CONTROL_PLANE and OMEGACD_AGENT_INVITE"
-	docker compose up -d --pull missing
-	fingerprint docker compose logs agent
+	if [ "$ENGINE" != docker ]; then
+		# a rootless engine runs at boot only with lingering; its runtime dir is RAM, the work dir in it gone after a
+		# reboot, and Podman doesn't make a bind mount's source as Docker does: the user's systemd makes it at boot
+		# (M7-04 finding 38)
+		loginctl enable-linger "$(id -un)" 2>/dev/null || sudo loginctl enable-linger "$(id -un)" ||
+			warn "lingering is off for $(id -un): the Agent starts only once $(id -un) logs in"
+		w=$(sed -n 's/^OMEGACD_AGENT_WORKDIR=//p' .env | tail -1)
+		w=${w:-$RT/omegacd}
+		mkdir -p ~/.config/user-tmpfiles.d "$w"
+		printf '# the OmegaCD Agent work dir, made at boot (install.sh)\nd %s 0750 - - -\n' "$w" >~/.config/user-tmpfiles.d/omegacd-agent.conf
+	fi
+	if [ "$ENGINE" = podman ]; then
+		# Self-Heal reads events from a file, logs go to capped files (Q246); podman-restart starts the containers with
+		# restart: always at boot (M7-04 finding 37)
+		mkdir -p ~/.config/containers/containers.conf.d
+		fetch "${RAW%/deploy}/packaging/containers.conf.d/omegacd-agent.conf" ~/.config/containers/containers.conf.d/omegacd-agent.conf
+		systemctl --user stop podman.service 2>/dev/null || true # its next start reads it
+		podman_restart
+	fi
+	move systemd
+	compose up -d --pull missing
+	fingerprint compose logs agent
 }
 
 install_agent() {
@@ -451,6 +553,12 @@ install_agent() {
 	esac
 }
 
+# the mode as the first argument too (sh -s agent after a pipe), nothing else (M7-04 finding 39)
+case $#:${1:-} in
+0:) ;;
+1:full | 1:agent) OMEGACD_MODE=$1 ;;
+*) die "usage: install.sh [full|agent] (other settings come from the environment, see its top)" ;;
+esac
 ask OMEGACD_MODE "Install (full: OmegaCD itself / agent: a Host's Agent)" full
 case $OMEGACD_MODE in
 full) install_compose ;;

@@ -71,7 +71,8 @@ env $(agent "$T/s7") "$BIN" agent > "$T/agent.log" 2>&1 & pid=$!
 for _ in $(seq 50); do grep -q "omegacd agent running" "$T/agent.log" && break; sleep 0.2; done
 kill $pid; wait $pid; rc=$?
 check "the Agent without an engine to talk to says so, and runs" 'grep -q "level=WARN msg=\"no container engine reachable (DOCKER_HOST or the default socket)\"" "$T/agent.log" && grep -q "omegacd agent running" "$T/agent.log"'
-check "and stops cleanly when asked" '[ $rc -eq 0 ]'
+check "and stops cleanly when asked, saying why (M7-04 finding 42)" \
+  '[ $rc -eq 0 ] && grep -q "level=INFO msg=stopping reason=\"terminated signal received\"" "$T/agent.log"'
 
 # omegacd.yaml (Q389–Q396): the settings file read, refused when others may read it, a key misspelt, an env file of before
 unset XDG_CONFIG_HOME # the user's folder from HOME below (GitHub's runners set it, and it wins over HOME)

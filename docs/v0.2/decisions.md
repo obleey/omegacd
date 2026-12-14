@@ -1395,14 +1395,28 @@ and a delete with volumes would remove the other's data.
   differs from the configured public one. `/api/version` carries both, `publicURL` and `port`: a public address and a
   port, nothing secret.
 
-## The gate's lost targets (Q448, 2026-12-14)
+## Real-world run, findings 36–43 (M7-04, 2026-12-13)
 
-The gate on `62b9ab3` failed three targets with "exited with 1" and no failing test: the Mac slept with its lid closed
-(`Clamshell Sleep` at 00:06, which `caffeinate -i` doesn't prevent), woke only for a minute now and then, and
-`test/linux.sh` gave up on each target after 10 minutes without a connection while the servers ran on.
+The container Agent tried on `omegacd-rw-host` (rootless Podman, rc.2) didn't come back after a reboot (36–38); fixed
+for rc.4 with what the run found beside it (39–42), and one more found while testing the fixes (43).
 
-- **Q453** `test/linux.sh` waits for a lost connection however long it takes, saying so every 10 minutes (Ctrl-C stops
-  it), then picks up the rest of the run's output and its exit code. The real reboot's setup and check run detached
-  too, so a connection lost during either doesn't fail them.
-- **Q454** Overnight, the gate runs as `caffeinate -s make gate` with the lid open: `-s` keeps the Mac awake on AC
-  with the display off; a closed lid sleeps anyway without an external display.
+- (finding 36) With Podman, `install.sh` runs the container Agent with `podman compose` and `podman run`, no Docker CLI
+  needed; with no Compose provider it names the package (`docker-compose-v2` on Ubuntu, `docker-compose` on Debian, or
+  `podman-compose`). No `podman run` path of its own.
+- (finding 37) `deploy/compose.agent.yaml` has `restart: always`: Podman's `podman-restart.service` starts only those
+  at boot. `install.sh` enables it, lingering and the events-in-files drop-in for the container Agent too.
+- (finding 38) A rootless engine's work dir is in RAM: `install.sh` writes `~/.config/user-tmpfiles.d/omegacd-agent.conf`,
+  so the user's systemd makes it at boot (Podman doesn't make a bind mount's missing source; Docker does).
+- (finding 39) `install.sh full` / `install.sh agent` (`sh -s agent` after a pipe) pick the mode; any other argument is
+  refused with the usage.
+- (finding 40) With an Agent installed the other way on the machine (systemd ↔ container, the same engine) holding
+  keys and the new one none, `install.sh` offers to move its state (default yes, `OMEGACD_AGENT_MOVE=no` refuses):
+  that Agent is stopped and disabled, its keys, database and cache copied, and its copy removed once the signing keys
+  match, so the Host keeps its identity (Q383). The work dirs are the same path both ways. A disabled system unit
+  stays off through a package upgrade.
+- **Q428** (finding 41) While its Host is offline an Application keeps its last known Health (Q185), as decided; the
+  views say the Host is offline as of the read, not of the last reconcile, and `app list` shows `Healthy (offline)`.
+- (finding 42) The server, the Source Server and the Agent log `stopping` with the signal when one stops them.
+- (finding 43) A container `podman-restart.service` can't start (an app whose files the Agent hasn't restored yet)
+  fails the unit, and systemd then kills the containers it did start, the Agent's too: `install.sh` adds the drop-in
+  `SuccessExitStatus=125` (`podman start`'s exit code), for the user units and the container Agent alike.

@@ -7,7 +7,9 @@
 # simulated reboot: the Agent and engine stopped, the RAM work dir emptied, the engine started, which runs the restore
 # unit first, so the container starts again with its files (Q59, Q248). Then the
 # package: an upgrade restarts the Agents under the running app (Q256), remove keeps the state, a reinstall starts the
-# Agent again, the Control Plane's unit runs, and purge leaves nothing of the Agent's (Q257, Q260). Linux with systemd,
+# Agent again, the Control Plane's unit runs, and purge leaves nothing of the Agent's (Q257, Q260). install.sh moves
+# an Agent between its unit and a container, keys and all, and back (M7-04 finding 40), on rootful Docker and rootless
+# Podman, the container there through a simulated reboot (findings 36–38). Linux with systemd,
 # apt and passwordless sudo; it changes the machine (a package, users), so it runs on the test servers and CI's runners.
 #
 # OMEGACD_E2E_REBOOT=clean removes what an aborted run left. =setup leaves the system unit and the rootless Docker user unit installed with an app each, for a
@@ -30,7 +32,7 @@ T=/var/tmp/omegacd-e2ey # one path, on disk, which a real reboot's check finds a
 [ "$REBOOT" = check ] || { sudo rm -rf "$T"; mkdir -p "$T/repo" "$T/data"; }
 REPO=$T/repo API=http://127.0.0.1:18080/api
 COV=/var/lib/omegacd-e2e-cov # where the units' processes write coverage: the Control Plane's has its own /var/tmp
-SD=/etc/systemd/system UD=$HOME/.config/systemd/user USTATE=$HOME/.local/share/omegacd-agent
+SD=/etc/systemd/system UD=$HOME/.config/systemd/user USTATE=$HOME/.local/share/omegacd-agent MIMG=omegacd-e2e:move
 DSOCK=$XDG_RUNTIME_DIR/docker.sock PSOCK=$XDG_RUNTIME_DIR/podman/podman.sock
 fail=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fail=1; fi; }
@@ -68,6 +70,11 @@ uninstall() {
     done
   done
   sudo rm -f /usr/local/bin/omegacd-e2e # M6-03's
+  for s in "" "unix://$PSOCK"; do # the Agent moved into a container (M7-04 finding 40)
+    DOCKER_HOST=$s docker rm -f e2e-move-agent-1 >/dev/null 2>&1; DOCKER_HOST=$s docker volume rm e2e-move_omegacd-agent >/dev/null 2>&1
+    DOCKER_HOST=$s docker rmi $MIMG >/dev/null 2>&1
+  done
+  rm -rf "$HOME/.config/user-tmpfiles.d/omegacd-agent.conf" "$UD/podman-restart.service.d"; systemctl --user daemon-reload 2>/dev/null
 }
 uunits() { # the user unit gone, and its state, before the next engine's
   systemctl --user disable --now omegacd-agent.service omegacd-agent-restore.service >/dev/null 2>&1
@@ -106,6 +113,21 @@ for v in 1 2; do
     { echo "FAIL  make deb"; tail -5 "$T/apt.log"; exit 1; }
 done
 (cd "$T/dl" && sha256sum *.deb > SHA256SUMS)
+# and as an image, for the Agent moved into a container (M7-04 finding 40): the Dockerfile's last stage around it
+if [ "$REBOOT" != setup ]; then
+  mkdir -p "$T/bc" && cp "$BIN" "$T/bc/omegacd"
+  docker buildx build -q --load --build-context go="$T/bc" -t $MIMG "$ROOT" >> "$T/apt.log" 2>&1 || { echo "FAIL  the image"; tail -5 "$T/apt.log"; exit 1; }
+  printf 'services:\n  agent:\n    environment: {OMEGACD_LOG_LEVEL: debug, OMEGACD_AGENT_MACHINE_ID_FILE: /nonexistent, GOCOVERDIR: %s}\n    volumes: ["%s:%s"]\n' \
+    $COV $COV $COV > "$T/move-cover.yaml"
+fi
+# move_in ENGINE: install.sh's Agent in a container (this checkout's image), where the systemd one runs
+move_in() {
+  env OMEGACD_VERSION=v0.0.0-e2e OMEGACD_RAW="file://$ROOT/deploy" OMEGACD_IMAGE=$MIMG OMEGACD_MODE=agent OMEGACD_AGENT_INSTALL=container \
+    OMEGACD_AGENT_ENGINE="$1" OMEGACD_AGENT_DIR="$T/agentc" COMPOSE_PROJECT_NAME=e2e-move COMPOSE_FILE="$T/agentc/compose.agent.yaml:$T/move-cover.yaml" \
+    OMEGACD_AGENT_CONTROL_PLANE=http://127.0.0.1:18080 OMEGACD_AGENT_INVITE=omegacd-invite-used sh "$ROOT/deploy/install.sh" > "$T/install.out" 2>&1 </dev/null
+}
+mlog() { DOCKER_HOST=$1 docker logs e2e-move-agent-1 2>&1; } # ENGINE: the moved Agent's log
+fpr() { grep -o 'fingerprint=SHA256:[A-Za-z0-9+/]*' | tail -1; } # the last fingerprint in a log
 # inst VERSION ENGINE [SETTING=VALUE…]: install.sh's agent mode with systemd, this checkout's copy (Q269)
 inst() {
   local v=$1 engine=$2; shift 2
@@ -188,6 +210,24 @@ if [ "$REBOOT" = setup ]; then :; else
     '[ "$(mono systemctl show -p ExecMainExitTimestampMonotonic --value omegacd-agent-restore)" -lt "$(mono systemctl show -p ExecMainStartTimestampMonotonic --value docker)" ] && [ "$(systemctl show -p Result --value omegacd-agent-restore)" = success ]'
   sudo systemctl start omegacd-agent
   check "and the Agent, started, reconnects" 'waitfor "[ \$(connected syslog) -gt $n ]" 90'
+
+  # M7-04 finding 40: install.sh moves the Agent into a container, its keys and database with it, and back
+  fp=$(syslog | fpr) n=$(connected syslog)
+  move_in docker
+  check "install.sh agent in a container moves the system unit's state into its volume, the unit stopped and disabled (M7-04 finding 40)" \
+    'grep -q "moved the Agent.s keys and database from the systemd unit.s Agent" "$T/install.out" && ! systemctl -q is-active omegacd-agent &&
+     ! systemctl -q is-enabled omegacd-agent && sudo test ! -e /var/lib/omegacd-agent || { cat "$T/install.out"; false; }'
+  check "the container's Agent is the same Host: its key, approved, the app running on; restart: always (M7-04 finding 37)" \
+    'waitfor "mlog \"\" | grep -q \"connected to the Control Plane, approved\"" 90 && [ "$(mlog "" | fpr)" = "$fp" ] && shows e2e-sys "" &&
+     [ "$(docker inspect -f "{{.HostConfig.RestartPolicy.Name}}" e2e-move-agent-1)" = always ] || { mlog "" | tail -10; false; }'
+  sudo dpkg -i "$T/dl/omegacd_v0.0.1-e2e.1_linux_$ARCH.deb" >> "$T/apt.log" 2>&1
+  check "a package upgrade doesn't start the system unit again" '! systemctl -q is-active omegacd-agent && ! systemctl -q is-enabled omegacd-agent'
+  inst 1 docker COMPOSE_PROJECT_NAME=e2e-move OMEGACD_IMAGE=$MIMG
+  check "install.sh agent with systemd moves it back, the container and its volume removed" \
+    'grep -q "moved the Agent.s keys and database from the container.s Agent" "$T/install.out" && [ -z "$(docker ps -aq --filter name=e2e-move-agent)" ] &&
+     ! docker volume inspect e2e-move_omegacd-agent >/dev/null 2>&1 && [ "$(sudo stat -c "%U %a" /var/lib/omegacd-agent)" = "omegacd-agent 700" ] || { cat "$T/install.out"; false; }'
+  check "the system unit's Agent, enabled again, is the same Host, the app running on" \
+    'systemctl -q is-enabled omegacd-agent && waitfor "[ \$(connected syslog) -gt $n ]" 90 && [ "$(syslog | fpr)" = "$fp" ] && shows e2e-sys "" || { syslog | tail -10; false; }'
 fi
 
 # --- the user unit, ENGINE NAME SOCKET INSTALL-ENGINE VERSION: rootless Docker or Podman (Q244)
@@ -262,6 +302,28 @@ if [ "$REBOOT" != setup ] && usersd "$PSOCK"; then
     'waitfor "shows e2e-pm unix://$PSOCK" 60 && [ "$(mono systemctl --user show -p ExecMainExitTimestampMonotonic --value omegacd-agent-restore)" -lt "$(mono systemctl --user show -p ExecMainStartTimestampMonotonic --value podman-restart)" ]'
   systemctl --user start omegacd-agent
   check "rootless Podman: the Agent reconnects" 'waitfor "[ \$(connected ulog) -gt $n ]" 90'
+
+  # M7-04 findings 36–38, 40: into a container with podman compose, its keys moved; through a reboot; and back
+  fp=$(ulog | fpr) n=$(connected ulog)
+  docker save $MIMG | DOCKER_HOST=unix://$PSOCK docker load >/dev/null 2>&1
+  move_in podman
+  check "rootless Podman: install.sh's container Agent, by podman compose, takes the user unit's state, the unit disabled (M7-04 findings 36, 40)" \
+    'grep -q "moved the Agent.s keys and database from the systemd unit.s Agent" "$T/install.out" && ! systemctl --user -q is-enabled omegacd-agent && [ ! -e "$USTATE" ] &&
+     waitfor "mlog unix://$PSOCK | grep -q \"connected to the Control Plane, approved\"" 90 && [ "$(mlog unix://$PSOCK | fpr)" = "$fp" ] || { cat "$T/install.out"; mlog unix://$PSOCK | tail -10; false; }'
+  # a reboot, simulated: the containers stopped, the RAM work dir gone; the user's systemd makes it (tmpfiles), then
+  # podman-restart.service starts the containers with restart: always
+  DOCKER_HOST=unix://$PSOCK docker stop -t 1 e2e-move-agent-1 "$(ctr e2e-pm unix://$PSOCK)" >/dev/null
+  rm -rf "$XDG_RUNTIME_DIR/omegacd"
+  systemd-tmpfiles --user --create
+  systemctl --user restart podman-restart.service
+  check "rootless Podman, after a reboot: the work dir made at boot, the Agent started by podman-restart, the app restored (M7-04 findings 37, 38)" \
+    '[ -d "$XDG_RUNTIME_DIR/omegacd" ] && waitfor "shows e2e-pm unix://$PSOCK" 90 || { mlog unix://$PSOCK | tail -10; false; }'
+  check "rootless Podman: the app that couldn't start before its files were back didn't fail podman-restart, which would kill the Agent's container" \
+    'systemctl --user -q is-active podman-restart.service && DOCKER_HOST=unix://$PSOCK docker stop -t 1 e2e-move-agent-1 >/dev/null 2>&1 '
+  inst 2 podman COMPOSE_PROJECT_NAME=e2e-move OMEGACD_IMAGE=$MIMG
+  check "rootless Podman: and back to the user unit, the same Host, the container and its volume removed" \
+    'grep -q "moved the Agent.s keys and database from the container.s Agent" "$T/install.out" && [ -z "$(DOCKER_HOST=unix://$PSOCK docker ps -aq --filter name=e2e-move-agent)" ] &&
+     ! DOCKER_HOST=unix://$PSOCK docker volume inspect e2e-move_omegacd-agent >/dev/null 2>&1 && waitfor "[ \$(connected ulog) -gt $n ]" 90 && [ "$(ulog | fpr)" = "$fp" ] || { cat "$T/install.out"; ulog | tail -10; false; }'
   "$BIN" app delete e2e-pm --yes >/dev/null 2>&1
   systemctl --user stop podman-restart.service
 fi

@@ -683,6 +683,13 @@ func (c *Controller) cachedView(ctx context.Context, a domain.Application) domai
 		return c.reconcile(ctx, a)
 	}
 	v.Application = a
+	// its Host on- or offline as of now, not of the last reconcile, minutes ago (M7-04 finding 41, Q428)
+	if a.Kind == domain.KindCompose && v.HostOffline == c.cfg.Agents.Online(a.Host) {
+		v.HostOffline, v.HostOfflineSince = !v.HostOffline, time.Time{}
+		if v.HostOffline {
+			v.HostOfflineSince = c.offlineSince(ctx, a.Host)
+		}
+	}
 	return v
 }
 

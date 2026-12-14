@@ -200,7 +200,7 @@ func run(log *slog.Logger) error {
 		return fmt.Errorf("data dir: %w (set OMEGACD_DATA to a folder this user owns or can create)", err)
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := stopOnSignal(log)
 	defer stop()
 
 	id, created, err := crypto.LoadOrCreateIdentity(ageKeyFile)
@@ -341,7 +341,7 @@ func runSourceServer(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := stopOnSignal(log)
 	defer stop()
 	go src.CollectBlobs(ctx)
 	go func() {
@@ -380,7 +380,7 @@ func runAgent(log *slog.Logger) error {
 		return fmt.Errorf("work dir: %w (set OMEGACD_AGENT_WORKDIR to a folder the Agent's user owns, "+
 			"or give it this one, e.g. RuntimeDirectory=omegacd in its systemd unit)", err)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := stopOnSignal(log)
 	defer stop()
 	if !filesOnly && !(rollback && len(args) < 3) { // listing touches no container
 		for _, root := range append([]string{cfg.WorkDir}, cfg.WorkDirAllow...) { // every root: Docker resolves binds there (Q57)
@@ -553,4 +553,19 @@ func useDockerHost(log *slog.Logger, getenv func(string) string, isSocket func(s
 func isSocket(path string) bool {
 	fi, err := os.Stat(path)
 	return err == nil && fi.Mode()&fs.ModeSocket != 0
+}
+
+// stopOnSignal is a context cancelled by SIGINT or SIGTERM, saying so in the log first: a process stopped is never
+// silent (M7-04 finding 42). stop cancels it without a word, and returns once the line is written.
+func stopOnSignal(log *slog.Logger) (context.Context, context.CancelFunc) {
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	logged := make(chan struct{})
+	go func() {
+		<-ctx.Done()
+		if err := context.Cause(ctx); err != context.Canceled {
+			log.Info("stopping", "reason", err.Error())
+		}
+		close(logged)
+	}()
+	return ctx, func() { cancel(); <-logged }
 }
