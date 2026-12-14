@@ -879,3 +879,20 @@ func TestWaitCancelled(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+// The deadline hitting during a request, not during the poll's sleep, still says what was waited for (Q439; it did
+// only by the timing of the gate's debian13-amd64).
+func TestSyncWaitTimesOutMidRequest(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" {
+			json.NewEncoder(w).Encode(map[string]int64{"opID": 3})
+			return
+		}
+		<-r.Context().Done() // the history never answers before the deadline
+	}))
+	t.Cleanup(srv.Close)
+	if r := run(t, srv, nil, "", "app", "sync", "web", "--wait", "--timeout", "50ms"); r.code != 1 ||
+		!strings.Contains(r.stderr, "timed out after 50ms, waiting for Sync Operation #3 to end") {
+		t.Fatalf("%+v", r)
+	}
+}

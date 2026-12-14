@@ -432,10 +432,12 @@ func childrenHealth(apps []domain.AppView, parent string) (h domain.HealthStatus
 func (c *CLI) waitOp(ctx context.Context, cl *client, name string, id int64, health bool) error {
 	var op domain.SyncOperation
 	var last string
+	// what it waits for goes with any error, the deadline hitting during a request as during the sleep (Q439)
+	what := fmt.Sprintf("Sync Operation #%d to end", id)
 	for {
 		var ops []domain.SyncOperation
 		if err := cl.do(ctx, "GET", appPath(name, "history"), nil, &ops); err != nil {
-			return err
+			return waitingFor{what, err}
 		}
 		if i := slices.IndexFunc(ops, func(o domain.SyncOperation) bool { return o.ID == id }); i >= 0 {
 			op = ops[i]
@@ -448,7 +450,7 @@ func (c *CLI) waitOp(ctx context.Context, cl *client, name string, id int64, hea
 			}
 		}
 		if err := c.sleep(ctx); err != nil {
-			return waitingFor{fmt.Sprintf("Sync Operation #%d to end", id), err}
+			return waitingFor{what, err}
 		}
 	}
 	switch op.Phase {
@@ -461,19 +463,19 @@ func (c *CLI) waitOp(ctx context.Context, cl *client, name string, id int64, hea
 		return nil
 	}
 	last = ""
-	what := name + " to be Healthy"
+	what = name + " to be Healthy"
 	told := map[string]bool{}
 	for {
 		v, err := c.getApp(ctx, cl, name)
 		if err != nil {
-			return err
+			return waitingFor{what, err}
 		}
 		if !v.ReconciledAt.Before(op.FinishedAt) { // health computed after the sync, not before it
 			health := v.Health
 			if v.Kind == domain.KindApps { // its children's, but those that won't sync by themselves (Q439)
 				var apps []domain.AppView
 				if err := cl.do(ctx, "GET", "/api/apps", nil, &apps); err != nil {
-					return err
+					return waitingFor{what, err}
 				}
 				var waiting, skipped []string
 				health, waiting, skipped = childrenHealth(apps, name)
