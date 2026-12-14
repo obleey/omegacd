@@ -1460,3 +1460,15 @@ taking itself over included; **Q445** run on rc.3.
   Application, so the lines can't name one.
 - **Q446**, **Q447** Toasts only for the viewer's own actions, only when they go wrong, like Argo CD's: #191 (M8).
 - **Q429**, **Q430** UI sessions end after 30 minutes idle and 12 hours at most: #190 (M7-13).
+
+## The gate's lost targets (Q448, 2026-12-14)
+
+The gate on `62b9ab3` failed three targets with "exited with 1" and no failing test: the Mac slept with its lid closed
+(`Clamshell Sleep` at 00:06, which `caffeinate -i` doesn't prevent), woke only for a minute now and then, and
+`test/linux.sh` gave up on each target after 10 minutes without a connection while the servers ran on.
+
+- **Q453** `test/linux.sh` waits for a lost connection however long it takes, saying so every 10 minutes (Ctrl-C stops
+  it), then picks up the rest of the run's output and its exit code. The real reboot's setup and check run detached
+  too, so a connection lost during either doesn't fail them.
+- **Q454** Overnight, the gate runs as `caffeinate -s make gate` with the lid open: `-s` keeps the Mac awake on AC
+  with the display off; a closed lid sleeps anyway without an external display.
