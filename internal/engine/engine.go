@@ -816,7 +816,7 @@ func (e *Engine) Project(ctx context.Context, name string) (domain.ProjectState,
 		if o != "" && !slices.Contains(st.Owners, o) {
 			st.Owners = append(st.Owners, o)
 		}
-		if d := c.Labels[api.WorkingDirLabel]; o != "" && d != "" && !slices.Contains(st.Dirs[o], d) {
+		if d := c.Labels[api.WorkingDirLabel]; d != "" && !slices.Contains(st.Dirs[o], d) { // "": containers without an owner
 			if st.Dirs == nil {
 				st.Dirs = map[string][]string{}
 			}
