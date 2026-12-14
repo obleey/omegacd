@@ -870,3 +870,12 @@ func TestLoginAsksForTheToken(t *testing.T) {
 		t.Fatal("readHidden of a file that isn't a terminal")
 	}
 }
+
+// A wait stopped by Ctrl-C, not timed out, is the cancellation as it is (Q439).
+func TestWaitCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := (&CLI{}).timeout(ctx, time.Minute, waitingFor{"Sync Operation #1 to end", ctx.Err()}); err == nil || err.Error() != "context canceled" {
+		t.Fatalf("%v", err)
+	}
+}

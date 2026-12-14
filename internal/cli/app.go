@@ -405,7 +405,6 @@ type waitingFor struct {
 }
 
 func (w waitingFor) Error() string { return w.err.Error() }
-func (w waitingFor) Unwrap() error { return w.err }
 
 // childrenHealth is how an App of Apps' children are, but those that won't sync by themselves (Auto-Sync off, never
 // synced: import makes them so), which are skipped (Q439); waiting are the others not Healthy yet.

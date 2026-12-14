@@ -184,3 +184,26 @@ func TestWithin(t *testing.T) {
 		}
 	}
 }
+
+// The definitions file can't be written (a folder in its place): the stack is reported as not imported.
+func TestWriteDefinitionsUnwritable(t *testing.T) {
+	repo := t.TempDir()
+	os.MkdirAll(filepath.Join(repo, "platform", "apps.yaml"), 0o755)
+	var out bytes.Buffer
+	err := Write(Options{Repo: repo, AppsDir: "apps", Definitions: "platform/apps.yaml", Out: &out},
+		[]Result{{Name: "x", Files: map[string][]byte{"compose.yaml": []byte("services: {}\n")}, Definition: []byte("name: x\n")}})
+	if err == nil || !strings.Contains(out.String(), "✗ x: ") {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+}
+
+// A stack whose folder the Agent didn't say (an older Agent's answer) is written without the "ran from" note (Q440).
+func TestWriteWithoutFrom(t *testing.T) {
+	repo := t.TempDir()
+	var out bytes.Buffer
+	err := Write(Options{Repo: repo, AppsDir: "apps", Definitions: "platform/apps.yaml", Out: &out},
+		[]Result{{Name: "x", Report: Report{AppDir: "apps/x"}, Files: map[string][]byte{"compose.yaml": []byte("services: {}\n")}, Definition: []byte("name: x\n")}})
+	if err != nil || strings.Contains(out.String(), "after the takeover") {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+}
