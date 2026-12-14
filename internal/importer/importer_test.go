@@ -138,6 +138,7 @@ type opts struct {
 	Recipients     func() ([]string, error) // nil: none; an error: they are refused with it (Q320)
 	Only           []string
 	Force, DryRun  bool
+	SecretGroup    string // the Agent's (Q438)
 }
 
 // run imports as omegacd import does: Plan on the Host (the Agent's half), then Write into the checkout (the CLI's).
@@ -146,7 +147,8 @@ func run(t *testing.T, h Host, o opts) (string, error) {
 	if o.Repo == "" {
 		o.Repo = t.TempDir()
 	}
-	req := Request{AppsDir: "apps", RepoURL: "git@github.com:acme/server.git", Revision: "main", HostName: o.HostName, Only: o.Only}
+	req := Request{AppsDir: "apps", RepoURL: "git@github.com:acme/server.git", Revision: "main", HostName: o.HostName, Only: o.Only,
+		SecretGroup: o.SecretGroup}
 	if o.Recipients != nil {
 		r, err := o.Recipients()
 		if err != nil {
@@ -164,7 +166,8 @@ func run(t *testing.T, h Host, o opts) (string, error) {
 		return "", err
 	}
 	var out bytes.Buffer
-	err = Write(Options{Repo: o.Repo, AppsDir: "apps", Definitions: "platform/apps.yaml", Force: o.Force, DryRun: o.DryRun, Out: &out}, results)
+	err = Write(Options{Repo: o.Repo, AppsDir: "apps", Definitions: "platform/apps.yaml", Force: o.Force, DryRun: o.DryRun, Out: &out,
+		Host: o.HostName, Recipients: req.Recipients}, results)
 	return out.String(), err
 }
 
@@ -264,6 +267,7 @@ func TestImport(t *testing.T) {
 		"✓ shop → apps/shop (2 services)", "config   nginx.conf", "data     uploads → /opt/stacks/shop/uploads (stays on the host)",
 		"secret   web.env → web.sops.env", "moved    web: DB_PASSWORD", "builder uses build:", "secret   tls/server.pem → tls/server.sops.pem", "secret   config.yaml → config.sops.yaml", "id_ed25519 holds secrets but has no file extension",
 		"takeover recreates its containers once", "managed: already managed by OmegaCD, skipped",
+		"after the takeover /opt/stacks/shop is used only for the data folders above", // Q440
 	} {
 		if !strings.Contains(report, want) {
 			t.Errorf("report lacks %q:\n%s", want, report)
@@ -385,12 +389,31 @@ func TestImportControlPlaneSettings(t *testing.T) {
 		d + "/omegacd.yaml":     "controlPlane:\n  pollInterval: 1m\n  webhookSecret: " + whs + "\n",
 		d + "/app/omegacd.yaml": "db:\n  password: " + other + "\n",
 	}}
+	keys := func() ([]string, error) { return []string{id.Recipient().String()}, nil }
+	// Q438: an Agent without a secret group: the Control Plane couldn't read its decrypted settings after the takeover
+	report, err := run(t, h, opts{HostName: "cp", Recipients: keys})
+	if err == nil || !strings.Contains(report, "the Agent has none: set secretGroup in its agent: section") {
+		t.Fatalf("no secret group: %v\n%s", err, report)
+	}
 	repo := t.TempDir()
-	report, err := run(t, h, opts{Repo: repo, HostName: "cp", Recipients: func() ([]string, error) { return []string{id.Recipient().String()}, nil }})
+	report, err = run(t, h, opts{Repo: repo, HostName: "cp", Recipients: keys, SecretGroup: "987"})
 	if err != nil {
 		t.Fatalf("%v\n%s", err, report)
 	}
 	app := filepath.Join(repo, "apps", "omegacd")
+	if env, _ := os.ReadFile(filepath.Join(app, ".env")); string(env) != "OMEGACD_CONFIG_GID=987\n" ||
+		!strings.Contains(report, "OMEGACD_CONFIG_GID in .env is 987, the Agent's secret group") {
+		t.Errorf("the containers' group, the Agent's secret group (Q438): %q\n%s", env, report)
+	}
+	// M7-04 finding 56: a rule for its Host, so secrets rekey keeps the files encrypted for the Host's current keys
+	if rules, err := (secrets.SOPS{}).Rules(repo); err != nil || len(rules) != 1 || rules[0].Host != "cp" || rules[0].Path != `^apps/omegacd/.*\.sops\.` ||
+		!strings.Contains(report, "rule     .sops.yaml: Host cp's secrets in apps/omegacd") {
+		t.Errorf("the Host's rule: %+v %v\n%s", rules, err, report)
+	}
+	// Q440: the folder it ran from, unused after the takeover
+	if !strings.Contains(report, "after the takeover /opt/omegacd is no longer used (it runs from the Agent's work dir)") {
+		t.Errorf("where it ran from:\n%s", report)
+	}
 	enc, _ := os.ReadFile(filepath.Join(app, "omegacd.sops.yaml"))
 	if s := string(enc); strings.Contains(s, whs) || !strings.Contains(s, "pollInterval: 1m") || !strings.Contains(s, "webhookSecret: ENC[") {
 		t.Errorf("omegacd.sops.yaml, its secret alone encrypted:\n%s\n%s", s, report)
@@ -399,7 +422,22 @@ func TestImportControlPlaneSettings(t *testing.T) {
 	if s := string(whole); strings.Contains(s, other) || !strings.Contains(s, "password: ENC[") {
 		t.Errorf("another omegacd.yaml, encrypted whole:\n%s", s)
 	}
-	if !strings.Contains(report, "secret   omegacd.yaml → omegacd.sops.yaml") {
+	// listed once each, as secrets (Q437)
+	if !strings.Contains(report, "secret   omegacd.yaml → omegacd.sops.yaml (its secret keys only: webhookSecret, invite), encrypted for") ||
+		strings.Contains(report, "config   omegacd.yaml") || strings.Contains(report, "config   app/omegacd.yaml") {
 		t.Errorf("report:\n%s", report)
+	}
+}
+
+// setEnv sets a key in an env file's text: in place of its line (a second one dropped), or added after the rest.
+func TestSetEnv(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                     "K=1\n",
+		"A=a":                  "A=a\nK=1\n",
+		"A=a\nK=0\nB=b\nK=2\n": "A=a\nK=1\nB=b\n",
+	} {
+		if got := setEnv(in, "K", "1"); got != want {
+			t.Errorf("setEnv(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

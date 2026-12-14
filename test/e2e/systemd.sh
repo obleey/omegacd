@@ -187,6 +187,12 @@ check "the system unit starts the Agent as omegacd-agent, not root, with that fi
   'waitfor "syslog | grep -q \"waiting for an admin to approve\"" && syslog | grep -q "msg=settings file=/etc/omegacd/omegacd.yaml section=agent" && [ "$(ps -o uid= -p "$(systemctl show -p MainPID --value omegacd-agent)" | tr -d " ")" = "$(id -u omegacd-agent)" ]'
 approve sys syslog
 check "and is approved" 'waitfor "syslog | grep -q \"connected to the Control Plane, approved\""'
+check "install.sh printed the running Agent's fingerprint, not an earlier one's from the journal (M7-04 finding 55)" \
+  'grep -q "fingerprint is: $(syslog | fpr | cut -d= -f2)\$" "$T/install.out" || { grep "fingerprint is" "$T/install.out"; syslog | fpr; false; }'
+p0=$(systemctl show -p MainPID --value omegacd-agent)
+inst 1 docker # again, nothing changed: the same version, the same settings
+check "run again with nothing changed, install.sh leaves the running Agent alone, its fingerprint still printed (Q435)" \
+  '[ "$(systemctl show -p MainPID --value omegacd-agent)" = "$p0" ] && grep -q "fingerprint is: $(syslog | fpr | cut -d= -f2)\$" "$T/install.out" || { cat "$T/install.out"; false; }'
 deploy e2e-sys sys
 check "it deploys an app with a restart policy and a decrypted file into /run/omegacd" 'waitfor "shows e2e-sys \"\"" || { cat "$T/sync-e2e-sys.out"; syslog | tail -20; false; }'
 check "its keys in /var/lib/omegacd-agent, owner-only" '[ "$(sudo stat -c "%U %a" /var/lib/omegacd-agent)" = "omegacd-agent 700" ] && sudo test -f /var/lib/omegacd-agent/host.key'
@@ -274,6 +280,8 @@ if [ "$REBOOT" != setup ]; then
   usersd "$DSOCK" && un=$(connected ulog)
   # an older install's agent.env: the package's upgrade moves it into omegacd.yaml (Q395)
   echo OMEGACD_AGENT_CACHE_REVISIONS=7 | sudo install -m 0640 -g omegacd-agent /dev/stdin /etc/omegacd/agent.env
+  # and the lingering user's: the package moves it too, as that user, before restarting that Agent (M7-04 finding 45, Q433)
+  ! usersd "$DSOCK" || echo OMEGACD_AGENT_CACHE_REVISIONS=6 > "$HOME/.config/omegacd/agent.env"
   inst 2 docker # a rerun, with no settings: the new version, the settings kept (Q267)
   check "install.sh run again upgrades the package, keeping omegacd.yaml" \
     'sudo grep -q "^  invite: $INVITE #" /etc/omegacd/omegacd.yaml || { cat "$T/install.out"; false; }'
@@ -281,8 +289,12 @@ if [ "$REBOOT" != setup ]; then
     'sudo grep -q "^  cacheRevisions: \"\?7\"\? #" /etc/omegacd/omegacd.yaml && sudo test ! -e /etc/omegacd/agent.env && grep -q "moved /etc/omegacd/agent.env.s settings" "$T/install.out" "$T/apt.log" && waitfor "syslog | grep -q cacheRevisions=7" 90'
   check "an upgrade restarts the system Agent, which reconnects with its key, while the app's container runs on" \
     '[ "$(dpkg-query -W -f "\${Version}" omegacd)" = 0.0.1~e2e.2 ] && [ "$(pid systemctl)" != "$sp" ] && waitfor "[ \$(connected syslog) -gt $n ]" 90 && [ "$(ctr e2e-sys "")" = "$app" ] && shows e2e-sys ""'
+  check "install.sh shows the package's lines without its colors where its output isn't a terminal (Q432)" '! grep -q "$(printf "\033")" "$T/install.out"'
   if usersd "$DSOCK"; then
     check "and the lingering user's Agent" '[ "$(pid "systemctl --user")" != "$up" ] && waitfor "[ \$(connected ulog) -gt $un ]" 90'
+    check "the package moved the lingering user's agent.env into their omegacd.yaml first, saying so; the Agent took it, never refusing (Q433)" \
+      'grep -q "^  cacheRevisions: \"\?6\"\? #" "$HOME/.config/omegacd/omegacd.yaml" && [ ! -e "$HOME/.config/omegacd/agent.env" ] &&
+       grep -q "moved $HOME/.config/omegacd/agent.env.s settings" "$T/install.out" && waitfor "ulog | grep -q cacheRevisions=6" 90 && ! ulog | grep -q "is no longer read" || { cat "$T/install.out"; ulog | tail -5; false; }'
     "$BIN" app delete e2e-rl --yes >/dev/null 2>&1
     uunits
   fi

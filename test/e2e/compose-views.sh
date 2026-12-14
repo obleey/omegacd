@@ -62,6 +62,16 @@ printf '      API_TOKEN: abc123\n' >> "$REPO/sec/compose.yaml"; gitc commit -qam
 D=$(diffjson)
 check "a literal API_TOKEN is warned about" 'echo "$D" | python3 -c "import json,sys; w=json.load(sys.stdin).get(\"warnings\") or []; sys.exit(0 if len(w)==1 and w[0].startswith(\"web: API_TOKEN is in plain text in compose.yaml\") else 1)"'
 
+# login on a terminal (M7-04 finding 54): the token asked for without echo, typed into a pseudo-terminal (util-linux's
+# script), kept for the next command
+if script --version 2>/dev/null | grep -q util-linux; then
+  H=$T/tty-home && mkdir -p "$H"
+  out=$( (sleep 1; printf '%s\n' "$OMEGACD_TOKEN") | env -u OMEGACD_TOKEN -u OMEGACD_SERVER -u XDG_CONFIG_HOME HOME="$H" \
+    script -qec "$BIN login $OMEGACD_SERVER" /dev/null 2>&1)
+  check "login on a terminal asks for the token without echoing it, and keeps it (M7-04 finding 54)" \
+    '! echo "$out" | grep -qF "$OMEGACD_TOKEN" && env -u OMEGACD_TOKEN -u OMEGACD_SERVER -u XDG_CONFIG_HOME HOME="$H" "$BIN" app list >/dev/null || { echo "$out" | tail -3; false; }'
+fi
+
 check "the logs are at debug and hold no secret (Q62)" 'grep -q level=DEBUG "$T/server.log" && ! grep -qF -e sup3r-s3cret-value -e "$ADMIN_FIRST_PW" -e "$ADMIN_PW" -e "$OMEGACD_TOKEN" "$T/server.log" "$AGENT_LOG"'
 
 check "deployed by the Agent of the Control Plane's machine, as its log says (Q104)" 'grep -q "msg=deploy" "$AGENT_LOG"'

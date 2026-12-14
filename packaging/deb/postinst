@@ -70,7 +70,19 @@ if grep -qsE '^[[:space:]]+controlPlane:[[:space:]]*[^[:space:]#]' $f && systemc
   ! systemctl -q is-active omegacd-agent.service; then
   systemctl start omegacd-agent.service
 fi
+# a lingering user's Agent: an older ~/.config/omegacd/agent.env moved into that user's omegacd.yaml, as that user,
+# before the restart, which would refuse it (M7-04 finding 45, Q433); one it can't move leaves that Agent as it was
 for u in $(ls /var/lib/systemd/linger 2>/dev/null); do
   systemctl --user -M "$u@" daemon-reload 2>/dev/null || continue
+  d=$(getent passwd "$u" | cut -d: -f6)/.config/omegacd
+  if [ -f "$d/agent.env" ]; then
+    # shellcheck disable=SC2016 # expanded by the user's shell
+    if runuser -u "$u" -- sh -c 'umask 077 && touch "$0/omegacd.yaml" && /usr/bin/omegacd config example --section agent --update "$0/omegacd.yaml" --env-file "$0/agent.env" >"$0/omegacd.yaml.new" && cat "$0/omegacd.yaml.new" >"$0/omegacd.yaml" && rm -f "$0/omegacd.yaml.new" "$0/agent.env"' "$d" >/dev/null 2>&1; then
+      ok "moved $d/agent.env's settings into $d/omegacd.yaml (Q395)"
+    else
+      echo "omegacd: $d/agent.env not moved, so the Agent of $u is not restarted: run install.sh as $u, or move it yourself (README -> Configuration)" >&2
+      continue
+    fi
+  fi
   systemctl --user -M "$u@" try-restart omegacd-agent.service || true
 done

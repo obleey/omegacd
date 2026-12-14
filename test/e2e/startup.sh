@@ -10,6 +10,7 @@ check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fail=1; fi; 
 cleanup() { kill $HOLD 2>/dev/null; wait $HOLD 2>/dev/null; rm -rf "$T"; }
 trap cleanup EXIT
 
+LIMIT=$(command -v timeout || command -v gtimeout) # macOS has neither by default: no limit there
 # refuses NAME WANT ENV... -- ARGS: omegacd, started with ENV and ARGS, exits non-zero with WANT in an Error line; one
 # that starts instead is stopped after a minute and fails (not a run waiting on it for ever)
 refuses() {
@@ -17,7 +18,7 @@ refuses() {
   shift 2
   while [ $# -gt 0 ] && [ "$1" != -- ]; do envs+=("$1"); shift; done
   shift
-  out=$(timeout 60 env "${envs[@]}" "$BIN" "$@" 2>&1); rc=$?
+  out=$(${LIMIT:+$LIMIT 60} env "${envs[@]}" "$BIN" "$@" 2>&1); rc=$?
   if [ $rc -ne 0 ] && printf '%s\n' "$out" | grep "level=ERROR" | grep -qF -- "$want"; then
     echo "PASS  $name"
   else
@@ -73,6 +74,12 @@ kill $pid; wait $pid; rc=$?
 check "the Agent without an engine to talk to says so, and runs" 'grep -q "level=WARN msg=\"no container engine reachable (DOCKER_HOST or the default socket)\"" "$T/agent.log" && grep -q "omegacd agent running" "$T/agent.log"'
 check "and stops cleanly when asked, saying why (M7-04 finding 42)" \
   '[ $rc -eq 0 ] && grep -q "level=INFO msg=stopping reason=\"terminated signal received\"" "$T/agent.log"'
+# stopped while it waits for an engine that doesn't answer (the held port): no warning about the engine, no start
+env $(agent "$T/s8") DOCKER_HOST=tcp://127.0.0.1:18089 "$BIN" agent > "$T/agent2.log" 2>&1 & pid=$!
+for _ in $(seq 50); do grep -q "dockerHost=tcp://127.0.0.1:18089" "$T/agent2.log" && break; sleep 0.2; done
+sleep 0.5; kill $pid; wait $pid; rc=$?
+check "stopped while waiting for its engine, it says so and stops, no engine warning (M7-04 finding 46, Q434)" \
+  '[ $rc -eq 0 ] && grep -q "msg=stopping" "$T/agent2.log" && ! grep -qE "no container engine reachable|omegacd agent running" "$T/agent2.log"'
 
 # omegacd.yaml (Q389–Q396): the settings file read, refused when others may read it, a key misspelt, an env file of before
 unset XDG_CONFIG_HOME # the user's folder from HOME below (GitHub's runners set it, and it wins over HOME)

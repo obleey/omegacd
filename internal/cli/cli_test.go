@@ -791,3 +791,108 @@ func newIdentity(t *testing.T) *age.X25519Identity {
 	}
 	return id
 }
+
+// Q439: an App of Apps' --wait waits for its children that sync with it, names those that won't (Auto-Sync off, never
+// synced, as import makes them) without waiting for them, and a timeout says what it still waited for.
+func TestSyncWaitAppOfApps(t *testing.T) {
+	done := time.Now()
+	aoa := func(children ...domain.AppView) *httptest.Server {
+		routes := map[string]any{
+			"POST /api/apps/platform/sync":   map[string]int64{"opID": 3},
+			"GET /api/apps/platform/history": []domain.SyncOperation{{ID: 3, Phase: domain.OpSucceeded, FinishedAt: done}},
+			"GET /api/apps/platform": domain.AppView{Application: domain.Application{Name: "platform", Kind: domain.KindApps},
+				Health: domain.HealthUnknown, ReconciledAt: done.Add(time.Second)},
+		}
+		if children != nil {
+			routes["GET /api/apps"] = children
+		}
+		_, srv := newAPI(t, routes)
+		return srv
+	}
+	child := func(name string, autoSync bool, h domain.HealthStatus, synced bool) domain.AppView {
+		v := domain.AppView{Application: domain.Application{Name: name, Parent: "platform", AutoSync: autoSync}, Health: h}
+		if synced {
+			v.LastOperation = &domain.SyncOperation{ID: 1, Phase: domain.OpSucceeded}
+		}
+		return v
+	}
+	other := domain.AppView{Application: domain.Application{Name: "hello"}, Health: domain.Degraded} // not its child
+	r := run(t, aoa(child("web", true, domain.Healthy, true), child("omegacd", false, domain.HealthUnknown, false), other), nil, "",
+		"app", "sync", "platform", "--wait")
+	if r.code != 0 || !strings.Contains(r.stdout, "omegacd: Auto-Sync off and never synced, not waited for") || !strings.Contains(r.stdout, "platform: Healthy") {
+		t.Fatalf("skipped child: %+v", r)
+	}
+	r = runWith(t, aoa(child("web", true, domain.Progressing, true), child("blog", false, domain.Healthy, true)), nil,
+		func(c *CLI) { c.Poll = 10 * time.Millisecond }, "app", "sync", "platform", "--wait", "--timeout", "50ms")
+	if r.code != 1 || !strings.Contains(r.stderr, "timed out after 50ms, waiting for web to be Healthy") {
+		t.Fatalf("timeout names what it waited for: %+v", r)
+	}
+	r = run(t, aoa(child("web", true, domain.Degraded, true), child("api", true, domain.Progressing, true)), nil, "", "app", "sync", "platform", "--wait")
+	if r.code != 1 || !strings.Contains(r.stderr, "platform is Degraded") {
+		t.Fatalf("degraded child: %+v", r)
+	}
+	if r = run(t, aoa(), nil, "", "app", "sync", "platform", "--wait"); r.code != 1 || !strings.Contains(r.stderr, "GET /api/apps: not found") {
+		t.Fatalf("apps failing: %+v", r)
+	}
+}
+
+// M7-04 finding 54: login URL takes OmegaCD's address as its argument and asks for the token, without echo on a
+// terminal, else from stdin, so it never sits in the shell's history.
+func TestLoginAsksForTheToken(t *testing.T) {
+	_, srv := newAPI(t, map[string]any{"GET /api/auth/me": map[string]any{"username": "admin"}})
+	env := func() map[string]string {
+		return map[string]string{"XDG_CONFIG_HOME": t.TempDir(), "OMEGACD_SERVER": "", "OMEGACD_TOKEN": ""}
+	}
+	saved := func(e map[string]string) string {
+		b, _ := os.ReadFile(filepath.Join(e["XDG_CONFIG_HOME"], "omegacd", "config.json"))
+		return string(b)
+	}
+	e := env()
+	if r := run(t, srv, e, "ocd_good\n", "login", srv.URL); r.code != 0 || !strings.Contains(saved(e), `"token": "ocd_good"`) {
+		t.Fatalf("from stdin: %+v", r)
+	}
+	e = env()
+	r := runCLI(t, srv, e, "", func(c *CLI) {
+		c.StdinTTY, c.ReadHidden = true, func() ([]byte, error) { return []byte("ocd_good\n"), nil }
+	}, "login", srv.URL)
+	if r.code != 0 || !strings.Contains(r.stderr, "API token (OmegaCD → Settings → API tokens): ") || !strings.Contains(saved(e), `"token": "ocd_good"`) {
+		t.Fatalf("on a terminal: %+v", r)
+	}
+	if r := run(t, srv, env(), "", "login", srv.URL); r.code != 1 || !strings.Contains(r.stderr, "no API token: type it when asked, or pipe it in") {
+		t.Fatalf("none: %+v", r)
+	}
+	if r := run(t, nil, env(), "", "login"); r.code != 1 || !strings.Contains(r.stderr, "login needs OmegaCD's URL") {
+		t.Fatalf("no URL: %+v", r)
+	}
+	f, _ := os.Open(os.DevNull) // not a terminal: reading without echo fails, it doesn't hang
+	defer f.Close()
+	if _, err := readHidden(f); err == nil {
+		t.Fatal("readHidden of a file that isn't a terminal")
+	}
+}
+
+// A wait stopped by Ctrl-C, not timed out, is the cancellation as it is (Q439).
+func TestWaitCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := (&CLI{}).timeout(ctx, time.Minute, waitingFor{"Sync Operation #1 to end", ctx.Err()}); err == nil || err.Error() != "context canceled" {
+		t.Fatalf("%v", err)
+	}
+}
+
+// The deadline hitting during a request, not during the poll's sleep, still says what was waited for (Q439; it did
+// only by the timing of the gate's debian13-amd64).
+func TestSyncWaitTimesOutMidRequest(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" {
+			json.NewEncoder(w).Encode(map[string]int64{"opID": 3})
+			return
+		}
+		<-r.Context().Done() // the history never answers before the deadline
+	}))
+	t.Cleanup(srv.Close)
+	if r := run(t, srv, nil, "", "app", "sync", "web", "--wait", "--timeout", "50ms"); r.code != 1 ||
+		!strings.Contains(r.stderr, "timed out after 50ms, waiting for Sync Operation #3 to end") {
+		t.Fatalf("%+v", r)
+	}
+}

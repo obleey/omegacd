@@ -188,6 +188,19 @@ func TestWatchAndRunCheckEveryApplication(t *testing.T) {
 	}
 }
 
+// A stop during the restore isn't its failure: nothing is logged, the stopping line says why (M7-04 finding 46, Q434).
+func TestRunStoppedDuringRestoreLogsNothing(t *testing.T) {
+	ag, _, logs := testRig(t, watchEngine{})
+	ctx, cancel := context.WithCancel(t.Context())
+	ag.db.SaveApp(ctx, App{Name: "web"})
+	ag.db.Close()
+	cancel()
+	ag.Run(ctx)
+	if strings.Contains(logs.String(), "restore failed") {
+		t.Fatalf("logs:\n%s", logs.String())
+	}
+}
+
 // A folder it can't delete fails the removal, which keeps the Application.
 func TestRemoveFolderFails(t *testing.T) {
 	if os.Getuid() == 0 {
@@ -542,32 +555,43 @@ func (e *projectEngine) Project(context.Context, string) (domain.ProjectState, e
 
 // Q380: an Agent reinstalled with its keys has an empty database while its folders are still in the work dir (RAM,
 // until a reboot): a folder this Control Plane's containers of the Application run from is its own, its App of Apps'
-// folder too; one another OmegaCD's containers run from, or containers without an owner, are not.
+// folder too. Q449: taking a project over (adopt) takes the folder its containers run from over too, another OmegaCD's
+// or one without an owner (recovery from nothing, Q342). A folder no container of it runs from stays refused (Q48).
 func TestReinstalledAgentClaimsItsRunningFolders(t *testing.T) {
 	for _, tc := range []struct {
 		name, owner string
-		claimed     bool
-	}{{"this Control Plane's", "cp-1", true}, {"another OmegaCD's", "cp-2", false}, {"no owner", "", false}} {
+		adopt       bool
+		runsHere    bool // its containers run from the Application's folder
+		want        string
+	}{
+		{"this Control Plane's", "cp-1", false, true, ""},
+		{"another OmegaCD's, taken over", "cp-2", true, true, ""},
+		{"no owner, taken over", "", true, true, ""},
+		{"another OmegaCD's, not taken over", "cp-2", false, true, "belongs to another OmegaCD"},
+		{"taken over, its containers elsewhere", "cp-2", true, false, "refusing to sync into"},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			eng := &projectEngine{}
 			ag, src, _ := testRig(t, eng)
 			ctx := t.Context()
 			ag.db.BindControlPlane(ctx, "cp-1")
-			a := App{Name: "hello", Parent: "platform", Adopt: !tc.claimed} // adopt: past the owner check, to the folder's
+			a := App{Name: "hello", Parent: "platform", Adopt: tc.adopt}
 			dir := ag.work.Dir(a)
 			os.MkdirAll(dir, 0o750)
-			os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("services: {}\n"), 0o600) // left by the Agent before
-			eng.st = domain.ProjectState{Exists: true, Managed: true}
+			os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("services: {}\n"), 0o600) // left by an Agent before
+			os.MkdirAll(filepath.Join(filepath.Dir(dir), "web"), 0o750)                       // a sibling's, not known here
+			os.WriteFile(filepath.Join(filepath.Dir(dir), "web", "compose.yaml"), []byte("services: {}\n"), 0o600)
+			runs := "/srv/elsewhere"
+			if tc.runsHere {
+				runs = dir
+			}
+			eng.st = domain.ProjectState{Exists: true, Managed: true, Unowned: tc.owner == "", Dirs: map[string][]string{tc.owner: {runs}}}
 			if tc.owner != "" {
-				eng.st.Owners, eng.st.Dirs = []string{tc.owner}, map[string][]string{tc.owner: {dir}}
+				eng.st.Owners = []string{tc.owner}
 			}
 			err := ag.Deploy(ctx, a, src.revision("hello", "r1", oneCompose), src.fetch, nil)
-			if tc.claimed != (err == nil) {
-				t.Fatalf("claimed %v: %v", tc.claimed, err)
-			}
-			if !tc.claimed && !strings.Contains(err.Error(), "refusing to sync into "+filepath.Dir(dir)) &&
-				!strings.Contains(err.Error(), "refusing to sync into "+dir) {
-				t.Fatalf("refused, but not for its folder: %v", err)
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Fatalf("want %q: %v", tc.want, err)
 			}
 		})
 	}

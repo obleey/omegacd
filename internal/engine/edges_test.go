@@ -225,7 +225,7 @@ func TestDiffWithoutTheReferencedContainer(t *testing.T) {
 	}
 }
 
-// Q380: a project's working dirs, by the owner of the containers running from them; unlabelled ones aren't owned.
+// Q380: a project's working dirs, by the owner of the containers running from them; unlabelled ones under "" (Q449).
 func TestProjectDirsByOwner(t *testing.T) {
 	ctr := func(owner, dir string) container.Summary {
 		l := map[string]string{domain.ManagedLabel: "hello", api.WorkingDirLabel: dir}
@@ -237,8 +237,8 @@ func TestProjectDirsByOwner(t *testing.T) {
 	e := &Engine{cfg: Config{Log: logging.Discard}, hc: &hostConn{cli: fakeCLI{c: listClient{items: []container.Summary{
 		ctr("cp-1", "/run/omegacd/hello"), ctr("cp-1", "/run/omegacd/hello"), ctr("cp-2", "/srv/hello"), ctr("", "/opt/hello")}}}}}
 	st, err := e.Project(t.Context(), "hello")
-	if err != nil || len(st.Dirs) != 2 || !slices.Equal(st.Dirs["cp-1"], []string{"/run/omegacd/hello"}) ||
-		!slices.Equal(st.Dirs["cp-2"], []string{"/srv/hello"}) {
+	if err != nil || len(st.Dirs) != 3 || !slices.Equal(st.Dirs["cp-1"], []string{"/run/omegacd/hello"}) ||
+		!slices.Equal(st.Dirs["cp-2"], []string{"/srv/hello"}) || !slices.Equal(st.Dirs[""], []string{"/opt/hello"}) {
 		t.Fatalf("%+v, %v", st, err)
 	}
 }

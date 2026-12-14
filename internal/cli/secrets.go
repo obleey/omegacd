@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"path"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -78,14 +76,6 @@ func repoURLOf(ctx context.Context, repoURL string) (string, error) {
 	return url, nil
 }
 
-// pathRule is the rule for the secret files under dir, a folder of the repository ("" or ".": all of it).
-func pathRule(dir string) string {
-	if dir = path.Clean(strings.Trim(dir, "/")); dir == "." {
-		return `^.*\.sops\.`
-	}
-	return "^" + regexp.QuoteMeta(dir) + `/.*\.sops\.`
-}
-
 // secretsInit writes a rule into the repository for each Application of the Host in it (Q197, Q286).
 func (c *CLI) secretsInit(ctx context.Context, args []string) error {
 	var o opts
@@ -133,11 +123,11 @@ func (c *CLI) secretsInit(ctx context.Context, args []string) error {
 	var rules []secrets.Rule
 	for _, a := range apps {
 		if a.Host == *host && a.Kind != domain.KindApps && source.NormalizeURL(a.RepoURL) == source.NormalizeURL(repo) {
-			rules = append(rules, secrets.Rule{Host: *host, Path: pathRule(a.Path), Recipients: recipients})
+			rules = append(rules, secrets.Rule{Host: *host, Path: secrets.PathRule(a.Path), Recipients: recipients})
 		}
 	}
 	for _, p := range paths {
-		rules = append(rules, secrets.Rule{Host: *host, Path: pathRule(p), Recipients: recipients})
+		rules = append(rules, secrets.Rule{Host: *host, Path: secrets.PathRule(p), Recipients: recipients})
 	}
 	if len(rules) == 0 {
 		return fmt.Errorf("no Application of Host %s comes from %s: create them first, or name folders with --path", *host, repo)

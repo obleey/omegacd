@@ -28,6 +28,7 @@ import (
 	"unicode/utf8"
 
 	"filippo.io/age"
+	"golang.org/x/term"
 )
 
 // CLI holds the process environment, so tests can fake it.
@@ -35,10 +36,11 @@ type CLI struct {
 	Stdin          io.Reader
 	Stdout, Stderr io.Writer
 	Getenv         func(string) string
-	StdoutTTY      bool          // colors, colorized diffs
-	StdinTTY       bool          // confirmation prompts
-	Poll           time.Duration // --wait polling interval
-	cl             *client       // the server the command talks to, named under its tables (Q387)
+	StdoutTTY      bool                   // colors, colorized diffs
+	StdinTTY       bool                   // confirmation prompts
+	ReadHidden     func() ([]byte, error) // a line from the terminal, not echoed: login's token
+	Poll           time.Duration          // --wait polling interval
+	cl             *client                // the server the command talks to, named under its tables (Q387)
 }
 
 // Main runs the CLI with the real process environment and returns the exit code.
@@ -46,11 +48,15 @@ func Main(args []string) int {
 	c := &CLI{
 		Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Getenv: os.Getenv,
 		StdoutTTY: isTerminal(os.Stdout), StdinTTY: isTerminal(os.Stdin), Poll: 2 * time.Second,
+		ReadHidden: func() ([]byte, error) { return readHidden(os.Stdin) },
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	return c.Run(ctx, args)
 }
+
+// readHidden reads a line from the terminal f without echoing it.
+func readHidden(f *os.File) ([]byte, error) { return term.ReadPassword(int(f.Fd())) }
 
 func isTerminal(f *os.File) bool {
 	st, err := f.Stat()
@@ -76,7 +82,7 @@ var commands map[string]command
 
 func init() { // init breaks the cycle commands → run funcs → flags → commands
 	commands = map[string]command{
-		"login":              {"login --server URL --token TOKEN", (*CLI).login},
+		"login":              {"login [URL] [--token TOKEN]   (no token: asked for on the terminal without echo, or read from stdin; never in your shell's history)", (*CLI).login},
 		"logout":             {"logout", (*CLI).logout},
 		"version":            {"version   (this CLI's, and the server's it talks to)", (*CLI).version},
 		"backup":             {"backup FILE", (*CLI).backup},
@@ -272,12 +278,22 @@ func first(vs ...string) string {
 func (c *CLI) login(ctx context.Context, args []string) error {
 	var o opts
 	fs := c.flags("login", &o)
-	if _, err := parse(fs, args, 0, 0); err != nil {
+	pos, err := parse(fs, args, 0, 1)
+	if err != nil {
 		return err
+	}
+	if len(pos) == 1 && o.server == "" {
+		o.server = pos[0]
+	}
+	// the token asked for, not typed on the command line, where the shell's history keeps it (M7-04 finding 54)
+	if o.server != "" && o.token == "" && c.Getenv("OMEGACD_TOKEN") == "" {
+		if o.token, err = c.readToken(); err != nil {
+			return err
+		}
 	}
 	cl, err := c.client(o)
 	if errors.Is(err, errUnauthorized) {
-		return errors.New("--server and --token are required")
+		return errors.New("login needs OmegaCD's URL: omegacd login https://omegacd.example.com")
 	}
 	if err != nil {
 		return err
@@ -304,6 +320,21 @@ func (c *CLI) login(ctx context.Context, args []string) error {
 	}
 	fmt.Fprintf(c.Stdout, "Logged in to %s as %s; saved to %s\n", cl.server, me.Username, p)
 	return nil
+}
+
+// readToken is the API token, asked for on a terminal without echo, else the first line of stdin.
+func (c *CLI) readToken() (string, error) {
+	if c.StdinTTY {
+		fmt.Fprint(c.Stderr, "API token (OmegaCD → Settings → API tokens): ")
+		b, err := c.ReadHidden()
+		fmt.Fprintln(c.Stderr)
+		return strings.TrimSpace(string(b)), err
+	}
+	line, _ := bufio.NewReader(c.Stdin).ReadString('\n')
+	if line = strings.TrimSpace(line); line == "" {
+		return "", errors.New("no API token: type it when asked, or pipe it in (omegacd login URL < token-file)")
+	}
+	return line, nil
 }
 
 func (c *CLI) logout(ctx context.Context, args []string) error {

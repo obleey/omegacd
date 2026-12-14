@@ -73,7 +73,7 @@ curl -fsSL https://github.com/obleey/omegacd/releases/latest/download/install.sh
 
 ### Option 1: Docker Compose (recommended)
 
-Download [`deploy/compose.yaml`](deploy/compose.yaml): OmegaCD and its [Source Server](#standalone-source-server) as two services, both as the image's `omegacd` user (uid 10001), never root, and no Docker socket: OmegaCD deploys through Agents. Their mTLS certificates are made at the first start and kept; the Master Key too, in the `omegacd-keys` volume. OmegaCD's [settings](#configuration) are in `omegacd.yaml` next to it, mounted read-only into both, readable by their group (0640; they join yours, `OMEGACD_CONFIG_GID`); Compose's own variables go in a `.env` next to it: `OMEGACD_IMAGE` (pin a release), `OMEGACD_PORT`, `OMEGACD_DATA` (a folder owned by uid 10001 instead of the volume). After changing either, run `docker compose up -d --force-recreate`.
+Download [`deploy/compose.yaml`](deploy/compose.yaml): OmegaCD and its [Source Server](#standalone-source-server) as two services, both as the image's `omegacd` user (uid 10001), never root, and no Docker socket: OmegaCD deploys through Agents. Their mTLS certificates are made at the first start and kept; the Master Key too, in the `omegacd-keys` volume. OmegaCD's [settings](#configuration) are in `omegacd.yaml` next to it, mounted read-only into both, readable by their group (0640; they join yours, `OMEGACD_CONFIG_GID`); Compose's own variables go in a `.env` next to it: `OMEGACD_IMAGE` (pin a release), `OMEGACD_PORT`, `OMEGACD_DATA` (instead of the volume, an absolute path to a folder owned by uid 10001: a relative one is refused once OmegaCD manages its own stack, as data not in Git). After changing either, run `docker compose up -d --force-recreate`.
 
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/obleey/omegacd/main/deploy/compose.yaml
@@ -357,6 +357,16 @@ Your Applications' secrets are not in either: each Host's Agent holds its own Ho
 **Each Host's Agent keys**: back up `signing.key` and `host.key` from its state dir (e.g. `/var/lib/omegacd-agent`) once. A Host reinstalled with those two put back reconnects as itself, no enrollment: the Control Plane deploys its Applications again at their deployed Revisions, even with the Source Server down. Lost, the Agent can't get back on a Host that has Applications, and the Host Key can't decrypt the secrets in Git that were encrypted for it: re-encrypt them for the new one (`omegacd host key show HOST`).
 
 **Restore** on a stopped Control Plane: an empty data dir, `tar -xf omegacd-….tar -C <data dir>`, `source.key` and the Master Key back where they were, start. The Agents reconnect by themselves. The files OmegaCD delivered aren't in the tar (Git has them): until the Source Server is reachable, Rollbacks work from what each Agent keeps (its last 10 Revisions per Application), and a reinstalled Host waits for the Source Server. A Sync the backup caught running, whose result reached only the Control Plane you lost, shows as **Unknown**; what runs is what each Agent reports.
+
+With Docker Compose the data dir is the `omegacd-data` volume, and the files in it are the image's `omegacd` user's (uid 10001), so restore through a container of the same image:
+
+```sh
+cd /opt/omegacd && docker compose stop omegacd
+IMG=$(docker compose config --images | grep -m1 omegacd)
+docker run --rm --user 0:0 --entrypoint sh -v omegacd_omegacd-data:/d "$IMG" -c 'rm -rf /d/* /d/.[!.]*'   # or move it away first
+docker run --rm -i --user 10001:10001 --entrypoint tar -v omegacd_omegacd-data:/d "$IMG" -xf - -C /d < omegacd-….tar
+docker compose start omegacd
+```
 
 **From nothing** (no backup): an empty Control Plane has a new ID, and [an Agent belongs to the OmegaCD that approved it](#one-omegacd-per-agent-and-two-omegacds-on-one-host), so each refuses the new one. Reinstall each Agent with an empty state dir (new keys, and a new Host Key: rekey your secrets with `omegacd secrets rekey`), add its Host again and run the Agent with the new invite. Its apps keep running meanwhile, but they carry the old OmegaCD's ID: create your App of Apps again with `adopt: true` on their definitions, which takes each over by recreating its containers (volumes and data stay). A backup avoids all this: restored, the Control Plane keeps its ID and the Agents reconnect by themselves.
 
@@ -650,7 +660,7 @@ Set the same value in `omegacd.yaml`'s `webhookSecret:` (see [Configuration](#co
 The same binary is also the client: `omegacd` (or `omegacd server`) runs the server, any other command talks to one. On a laptop or in CI, get it from [Releases](https://github.com/obleey/omegacd/releases) (see [Option 3](#option-3-cli-only)). Create an API token under **Settings → API tokens**, then log in once:
 
 ```sh
-omegacd login --server https://omegacd.example.com --token ocd_...   # saved to ~/.config/omegacd/config.json (0600)
+omegacd login https://omegacd.example.com   # asks for the token (Settings → API tokens), not echoed; saved to ~/.config/omegacd/config.json (0600)
 ```
 
 ### Everyday use
@@ -742,7 +752,7 @@ omegacd secrets rekey                      # in your checkout: rules and secret 
 
 | Command | |
 | --- | --- |
-| `login --server URL --token TOKEN`, `logout`, `version` | |
+| `login URL`, `logout`, `version` | the token asked for on the terminal without echo, or read from stdin (`omegacd login URL < token-file`): never in your shell's history; `--token` too |
 | `app list`, `app get NAME` | `-o json` for the raw API object |
 | `app create NAME --repo URL --host H [--path P] [--revision R] [--file F]... [--profile P]... [--kind apps] [--auto-sync] [--self-heal] [--prune [--prune-volumes]] [--adopt]` | or `app create -f app.yaml`; an App of Apps (`--kind apps`) has no Host |
 | `app sync NAME [--prune] [--wait] [--no-health] [--timeout 10m]` | |

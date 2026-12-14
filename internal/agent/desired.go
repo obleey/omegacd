@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -152,7 +153,9 @@ func (ag *Agent) refuseSelf(ctx context.Context, app string) error {
 // Self-Heal touches it (Q336, Q337): one OmegaCD didn't start (a stack started by hand), one another OmegaCD's
 // containers are in, and one an OmegaCD started without saying which that this Agent didn't deploy. With a.Adopt it
 // takes any of them over; recreate is then true where containers carry no owner or another one, so all get this one.
-// dirs are the folders owner's containers of it run from: its folder there is its own (Q380).
+// dirs are the folders owner's containers of it run from: its folder there is its own (Q380); with a.Adopt, the
+// folders any of its containers run from, whoever's: taking the project over takes its folder over too (Q449, M7-04
+// finding 57, recovery from nothing, Q342).
 func (ag *Agent) claim(ctx context.Context, a App, owner string) (recreate bool, dirs []string, err error) {
 	st, err := ag.engine.Project(ctx, a.Name)
 	if err != nil || !st.Exists {
@@ -176,7 +179,11 @@ func (ag *Agent) claim(ctx context.Context, a App, owner string) (recreate bool,
 	}
 	// a takeover recreates, once, every container that doesn't carry this owner, a hand-started stack's too (Q384): one
 	// left as it was could never be labelled, and an owner-aware delete would leave it behind
-	return a.Adopt && (len(others) > 0 || st.Unowned || len(st.Owners) == 0), st.Dirs[owner], nil
+	dirs = st.Dirs[owner]
+	if a.Adopt {
+		dirs = slices.Concat(slices.Collect(maps.Values(st.Dirs))...)
+	}
+	return a.Adopt && (len(others) > 0 || st.Unowned || len(st.Owners) == 0), dirs, nil
 }
 
 // requests are the Agent's requests waiting for the Control Plane's answer (reply_to), on one connection.

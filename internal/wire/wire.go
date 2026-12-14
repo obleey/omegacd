@@ -215,11 +215,12 @@ func (c *Conn) ping(interval time.Duration) {
 	}
 }
 
-// Backoff is the wait before reconnect attempt n (from 0): doubling from 1 s up to a minute, ±20 % jitter so the
-// Agents behind one restarted Control Plane don't all come back at once.
+// Backoff is the wait before reconnect attempt n (from 0): doubling from 1 s up to 15 s, so a Control Plane back is
+// seen within 15 s (a self-managed one restarts itself, M7-04 finding 52, Q441); ±20 % jitter so the Agents behind one
+// restarted Control Plane don't all come back at once.
 func Backoff(n int) time.Duration {
-	d := time.Minute
-	if n < 6 {
+	d := 15 * time.Second
+	if n < 4 {
 		d = time.Second << n
 	}
 	return time.Duration(float64(d) * (0.8 + 0.4*rand.Float64()))

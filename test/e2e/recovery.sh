@@ -5,7 +5,8 @@
 # the apps: the Agent reconnects, its apps show as not managed, and the App of Apps takes them over: the unchanged one
 # without deploying, the one rolled back on its Host meanwhile with a normal Sync. From nothing: a new Control Plane
 # makes its own Master Key and has a new ID, which the Agent refuses (Q340); reinstalled with an empty state dir it
-# enrolls, and the App of Apps with adopt: true takes its running apps over, recreating them as its own.
+# enrolls, and the App of Apps with adopt: true takes its running apps over, recreating them as its own, their folders
+# left in its work dir taken over too (Q449).
 set -u # no pipefail: grep -q closing the pipe early must not fail a check
 BIN=${OMEGACD_BIN:-$(cd "$(dirname "$0")/../.." && pwd)/bin/omegacd}
 . "$(dirname "$0")/admin.sh"
@@ -139,7 +140,10 @@ check "the Agent, its state kept, refuses it: it belongs to the OmegaCD that app
   'waitfor "grep -q \"refused a Control Plane other than the one that approved this Agent\" \"\$AGENT_LOG\""'
 check "which shows it on the Host, its invite unused" '"$BIN" host list | grep "^edge " | grep -q "invited, REFUSED"'
 stop $AGENT
-mv "$T/edge" "$T/edge-before" && mv "$AGENT_LOG" "$T/edge-before.log" # reinstalled with an empty state dir (Q342)
+# reinstalled with an empty state dir (Q342); its work dir stays, the apps' folders and files in it, as on a real machine:
+# the takeover takes them over too (Q449, M7-04 finding 57)
+mv "$T/edge/.local/share/omegacd-agent" "$T/edge-state-before" && mv "$AGENT_LOG" "$T/edge-before.log"
+check "the old work dir keeps the apps' files" '[ -n "$(find "$T/edge/run/omegacd" -type f | head -1)" ]'
 "$BIN" host delete edge >/dev/null
 enroll edge
 check "reinstalled with an empty state dir, it enrolls" '[ -n "$RCPT" ] && grep -q "connected to the Control Plane, approved" "$AGENT_LOG"'

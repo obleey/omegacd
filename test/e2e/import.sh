@@ -46,7 +46,7 @@ imports() {
   local engine=$1 n=$2 sock=$3 out rc mp
   ENGINES="$ENGINES $n=$sock"
   export DOCKER_HOST=$sock
-  enroll box$n
+  AGENT_SECRET_GROUP=$(id -g) enroll box$n # a Control Plane's stack needs it (Q438)
   AGENTS="$AGENTS $AGENT"
   local S=$T/stacks$n
   mkdir -p "$S/imp$n/data" "$S/shared"
@@ -97,6 +97,9 @@ EOF
   check "$engine: omegacd.yaml becomes omegacd.sops.yaml, only its secret encrypted (Q394)" \
     'grep -q "pollInterval: 1m" "$A/omegacd.sops.yaml" && grep -q "webhookSecret: ENC\[" "$A/omegacd.sops.yaml" && ! grep -q "$WHS" "$A/omegacd.sops.yaml" &&
      [ ! -e "$A/omegacd.yaml" ] && echo "$out" | grep -q "omegacd.yaml → omegacd.sops.yaml"'
+  check "$engine: .env names the Agent's secret group, which the containers read the settings through; a rule for the Host in .sops.yaml (Q438, M7-04 finding 56)" \
+    '{ grep -qx "OMEGACD_CONFIG_GID=$(id -g)" "$A/.env" 2>/dev/null || sops -d "$A/.sops.env" 2>/dev/null | grep -qx "OMEGACD_CONFIG_GID=$(id -g)"; } &&
+     grep -q "# omegacd: Host box$n" "$T/repo/.sops.yaml"'
   gitc add -A && gitc commit -qm "import imp$n"
 }
 
