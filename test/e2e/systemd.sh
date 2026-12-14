@@ -340,7 +340,7 @@ if [ "$REBOOT" != setup ] && usersd "$PSOCK"; then
   check "rootless Podman: install.sh's container Agent, by podman compose, takes the user unit's state, the unit disabled (M7-04 findings 36, 40)" \
     'grep -q "moved the Agent.s keys and database from the systemd unit.s Agent" "$T/install.out" && ! systemctl --user -q is-enabled omegacd-agent && [ ! -e "$USTATE" ] &&
      waitfor "mlog unix://$PSOCK | grep -q \"connected to the Control Plane, approved\"" 90 && [ "$(mlog unix://$PSOCK | fpr)" = "$fp" ] || { cat "$T/install.out"; mlog unix://$PSOCK | tail -10; false; }'
-  check "and says the Host is the same, nothing to approve (M7-04 finding 63)" 'grep -q "the same Host as before (fingerprint ${fp#fingerprint=}): nothing to approve" "$T/install.out"'
+  check "and says the Host is the same, nothing to approve (M7-04 finding 63)" 'grep -q "connected as the Host it was (fingerprint ${fp#fingerprint=}): nothing to approve" "$T/install.out"'
   mkdir -p "$USTATE" && printf '# fingerprint: SHA256:another\nx\n' > "$USTATE/signing.key"
   move_in podman; rc=$?
   check "with another Agent's keys in the unit's state too, install.sh refuses, naming both, the running Agent left alone (M7-04 finding 61)" \

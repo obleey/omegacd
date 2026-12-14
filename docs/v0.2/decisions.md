@@ -1490,7 +1490,8 @@ reboot: the Agent didn't come back (62).
   how: the docker group, sudo, or another engine. "Checking Docker…" checks the engine answers (`docker info`).
 - **Q458** (finding 61) With keys in both the systemd unit's state and the container's volume, `install.sh` refuses,
   naming both fingerprints and how to remove each, instead of starting a second Agent.
-- **Q459** (finding 63) `podman compose`'s banner silenced (`PODMAN_COMPOSE_WARNING_LOGS=false`); after a move,
-  `install.sh` says the Host is the same and there's nothing to approve.
+- **Q459** (finding 63) `podman compose`'s banner silenced (`PODMAN_COMPOSE_WARNING_LOGS=false`); after a move or an
+  upgrade, an Agent the Control Plane approved already, `install.sh` says there's nothing to approve: it waits up to
+  15 s for the Agent's log to say approved or waiting for an admin.
 - A restore with the files missing recreates the app's containers (`internal/agent/offline.go`), so bind mounts
   re-attach to the restored files: by design, not a finding.

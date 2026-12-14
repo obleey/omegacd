@@ -369,7 +369,6 @@ move() {
 		cli volume rm "$VOL" >/dev/null
 	fi
 	ok "moved the Agent's keys and database from $was, which is stopped: the Host keeps its identity (M7-04 finding 40)"
-	MOVED=1
 }
 
 # deb: the release's package for this machine, checked against the release's SHA256SUMS, installed or upgraded
@@ -407,7 +406,8 @@ restart() {
 	since=$("$@" show -p ExecMainStartTimestamp --value omegacd-agent.service | cut -d' ' -f2-)
 }
 
-# fingerprint CMD...: the Agent's key fingerprint from the log CMD prints, waited for
+# fingerprint CMD...: the Agent's key fingerprint from the log CMD prints, waited for; an Agent the Control Plane
+# approved already (moved, upgraded) has nothing to approve, which its log says within seconds (M7-04 finding 63)
 fingerprint() {
 	i=0
 	until fp=$("$@" 2>/dev/null | grep -o 'fingerprint=SHA256:[A-Za-z0-9+/]*' | tail -1 | cut -d= -f2) && [ -n "$fp" ]; do
@@ -416,8 +416,13 @@ fingerprint() {
 		sleep 1
 	done
 	say ""
-	if [ -n "${MOVED:-}" ]; then # approved already (M7-04 finding 63)
-		ok "The Agent runs, the same Host as before (fingerprint $fp): nothing to approve."
+	i=0
+	until "$@" 2>/dev/null | grep -qE 'connected to the Control Plane, approved|waiting for an admin to approve' || [ $i -ge 15 ]; do
+		i=$((i + 1))
+		sleep 1
+	done
+	if "$@" 2>/dev/null | grep -q 'connected to the Control Plane, approved'; then
+		ok "The Agent runs, connected as the Host it was (fingerprint $fp): nothing to approve."
 		return
 	fi
 	ok "The Agent runs."
