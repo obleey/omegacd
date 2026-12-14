@@ -336,6 +336,7 @@ if [ "$REBOOT" != setup ] && usersd "$PSOCK"; then
   # M7-04 findings 36–38, 40: into a container with podman compose, its keys moved; through a reboot; and back
   fp=$(ulog | fpr) n=$(connected ulog)
   docker save $MIMG | DOCKER_HOST=unix://$PSOCK docker load >/dev/null 2>&1
+  rm -rf "$T/agentc" # rootful Docker's container folder above; a rootless one's is ~/omegacd-agent on a real machine
   move_in podman OMEGACD_AGENT_CONTROL_PLANE= OMEGACD_AGENT_INVITE= # the address not given: carried (finding 65)
   check "rootless Podman: install.sh's container Agent, by podman compose, takes the user unit's state and its Control Plane, the unit disabled (M7-04 findings 36, 40, 65)" \
     'grep -q "moved the Agent.s keys and database from the systemd unit.s Agent" "$T/install.out" && ! systemctl --user -q is-enabled omegacd-agent && [ ! -e "$USTATE" ] &&
