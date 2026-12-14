@@ -107,6 +107,12 @@ work dir made at boot (38), the mode as an argument (39), an Agent moved between
 (40); an offline Host's Applications say so at once, `app list` too (Q428, 41); a process stopped logs why (42);
 `podman-restart.service` survives an app that can't start yet (43).
 
+Found on 2026-12-13 (`v0.2.0-rc.3`: the upgrade, the Control Plane imported to manage itself, rows 16b–e and 13),
+fixed for rc.5 on `fix/m7-04-findings-44-57` (Q432–Q441, Q449, Q450): install.sh's output, fingerprint and restarts
+(35, 44, 47, 55), a user's `agent.env` on a package upgrade (45), a stop during a start (46), import of a Control Plane
+(48, 49, 51, 56), `app sync --wait` on an App of Apps (50), the reconnect wait (52), restore docs (53), `login URL`
+(54), recovery from nothing with `adopt` (57), compose-go's log lines (58).
+
 **Done when:** every row of that checklist is run and recorded in TESTING.md with what was found and fixed.
 
 ### M7-05 · Documentation

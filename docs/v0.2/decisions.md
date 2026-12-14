@@ -1420,3 +1420,43 @@ for rc.4 with what the run found beside it (39–42), and one more found while t
 - (finding 43) A container `podman-restart.service` can't start (an app whose files the Agent hasn't restored yet)
   fails the unit, and systemd then kills the containers it did start, the Agent's too: `install.sh` adds the drop-in
   `SuccessExitStatus=125` (`podman start`'s exit code), for the user units and the container Agent alike.
+
+## Real-world run, findings 44–58 (M7-04, 2026-12-13)
+
+rc.3 on the real-world machines (#62): the Agents and the Control Plane upgraded, the Control Plane imported to manage
+itself (Q104), rows 16b–e, row 13 (recovery from a backup and from nothing). Order of that work: **Q431** rc.3 by
+`install.sh` first, then the import; row 16a (an upgrade through Git) with rc.4. Row 13: **Q442** "nothing" is the
+Control Plane's database and Master Key, the Source Server kept; **Q443** the README's order; **Q444** the Control Plane
+taking itself over included; **Q445** run on rc.3.
+
+- **Q432** (44) install.sh strips the color codes from the package's relayed lines (apt gives dpkg a terminal) where
+  its own output has none.
+- **Q433** (45) The postinst moves a lingering user's `~/.config/omegacd/agent.env` into their `omegacd.yaml`, as that
+  user, before restarting their Agent; one it can't move leaves that Agent as it was, saying what to run.
+- **Q434** (46) A start cancelled by a stop logs no WARN/ERROR for what failed only because of it (the engine's
+  detection, the restore, Self-Heal); the `stopping` line says why, and the Agent ends there.
+- **Q435** (35) install.sh restarts the Agent's unit only when its settings file changed or it isn't running; the
+  package restarts a running one on its new binary.
+- **Q436** (47) install.sh's `docker run` / `podman run` with `-q`.
+- **Q437** (48) import lists an encrypted file once, as a secret: `omegacd.yaml → omegacd.sops.yaml (its secret keys
+  only: webhookSecret, invite)`.
+- **Q438** (49) Importing a Control Plane's stack: `OMEGACD_CONFIG_GID` in its `.env` is the Agent's secret group (the
+  import runs on the Agent, which knows it); an Agent without one refuses the stack, naming what to set.
+- **Q439** (50) `app sync --wait` on an App of Apps waits for its children that sync with it; those with Auto-Sync off
+  and never synced are named, not waited for; a timeout says what it still waited for.
+- **Q440** (51) import says where a stack ran from and that the folder is unused after the takeover but for its data
+  folders; `install.sh full` refuses a Control Plane whose containers are `managed-by=omegacd`, pointing at Git.
+- **Q441** (52) The Agent's reconnect wait doubles 1, 2, 4, 8 s, then stays at 15 s (was a minute), ±20 % jitter.
+- (53) README: restoring into Compose's data volume, as uid 10001.
+- (54) `omegacd login URL`: the token asked for without echo on a terminal, else read from stdin.
+- (55) install.sh prints the running Agent's fingerprint, read from its log since it started, not an earlier one's.
+- (56) import writes a `.sops.yaml` rule for the Host of a stack with secrets, so `secrets rekey` keeps them encrypted
+  for its current keys.
+- **Q449** (57) With `adopt: true`, the folders the adopted project's containers run from are the Agent's own,
+  another OmegaCD's or ownerless, and with them its App of Apps' folder: recovery from nothing works as Q342 has it.
+  Without adopt, Q380 stands. `recovery.sh` keeps the old work dir.
+- **Q450** (58) compose-go's own log lines (logrus) go into each process's log at DEBUG, prefixed `compose:`: a
+  variable from an encrypted `.env` is unset everywhere but on the Host. compose-go's global logger knows no
+  Application, so the lines can't name one.
+- **Q446**, **Q447** Toasts only for the viewer's own actions, only when they go wrong, like Argo CD's: #191 (M8).
+- **Q429**, **Q430** UI sessions end after 30 minutes idle and 12 hours at most: #190 (M7-13).
