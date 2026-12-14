@@ -1495,3 +1495,19 @@ reboot: the Agent didn't come back (62).
   15 s for the Agent's log to say approved or waiting for an admin.
 - A restore with the files missing recreates the app's containers (`internal/agent/offline.go`), so bind mounts
   re-attach to the restored files: by design, not a finding.
+
+## The retest before v0.2.0 (M7-04, 2026-12-14)
+
+Findings 36–63 changed install.sh, the .deb, the Agent's move and reboot, import and login: the rc.1–rc.3 results no
+longer prove the release.
+
+- **Q460** Frozen at rc.5 (findings 44–63): only fixes for what the retest finds go in after it. First the current
+  machines upgrade from rc.4 to rc.5 (`install.sh` on both, the Control Plane through Git: rows 11, 16a), as real
+  installs do, with what they carry (a moved Agent, an imported stack). Then a clean slate: `make rw-down`,
+  `make rw-up`, rows 1–14 and 16 from the README only, rootless Docker on the Host, each recorded in TESTING.md with
+  its date and rc. A finding: a fix, a new rc, its row run again and every row whose code the fix touched (an
+  install.sh or .deb fix: rows 1, 2, 11). Row 15, a week of normal use, last on those machines; its rc becomes v0.2.0.
+- **Q461** The current machines are deleted once the rc.5 upgrade on them has passed.
+- **Q462** The clean slate outside the machines too: a new repository `omegacd-realworld-2` (the old one kept as the
+  record), its webhook and deploy key made by the README's steps, the Cloudflare DNS record pointed at the new rw-cp by
+  the maintainer, a new `omegacd login`; the maintainer's age key stays.
