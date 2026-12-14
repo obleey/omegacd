@@ -500,13 +500,13 @@ machine (a private CA: `caFile:` in `omegacd.yaml`, with the file mounted); or r
 [user unit](#the-agent-with-systemd) instead.
 
 To come back after a reboot, a rootless engine needs lingering (`loginctl enable-linger`), and the work dir, in RAM,
-made again at boot: Docker makes a missing bind mount's source, Podman doesn't, so a line `d /run/user/1000/omegacd 0750 - - -`
-in `~/.config/user-tmpfiles.d/omegacd-agent.conf` makes it. On **Podman**, `podman compose up -d` instead, with a
-Compose provider (`docker-compose-v2` on Ubuntu, `docker-compose` on Debian, or `podman-compose`); its
-`podman-restart.service` starts the containers with `restart: always` at boot, so enable it, with a drop-in
-`SuccessExitStatus=125` (`~/.config/systemd/user/podman-restart.service.d/`): an app that can't start before the Agent
-restores its files would otherwise fail the unit, and systemd would stop the Agent's container with it; and Podman's
-events and logs in files (see [below](#the-agent-with-systemd)). `install.sh` does all of this.
+made again at boot: Docker makes a missing bind mount's source, Podman doesn't. On **Podman**, `podman compose up -d`
+instead, with a Compose provider (`docker-compose-v2` on Ubuntu, `docker-compose` on Debian, or `podman-compose`); its
+`podman-restart.service` starts the containers with `restart: always` at boot, so enable it, with a drop-in in
+`~/.config/systemd/user/podman-restart.service.d/` that makes the work dir first
+(`ExecStartPre=/bin/mkdir -p -m 0750 /run/user/1000/omegacd`) and has `SuccessExitStatus=125`: an app that can't start
+before the Agent restores its files would otherwise fail the unit, and systemd would stop the Agent's container with
+it; and Podman's events and logs in files (see [below](#the-agent-with-systemd)). `install.sh` does all of this.
 
 ### The Agent with systemd
 

@@ -288,14 +288,20 @@ cli() {
 	*) DOCKER_HOST="unix://$(socket "${ENGINE:-docker}")" docker "$@" ;;
 	esac
 }
-compose() { if [ "${ENGINE:-}" = podman ]; then podman compose "$@"; else cli compose "$@"; fi; }
+compose() { if [ "${ENGINE:-}" = podman ]; then PODMAN_COMPOSE_WARNING_LOGS=false podman compose "$@"; else cli compose "$@"; fi; }
 
-# podman_restart: podman-restart.service starts the containers with restart: always at boot (M7-04 finding 37). One
-# that can't start yet, its files still to be restored by the Agent, mustn't fail it: systemd would kill what it
-# started, the Agent's container too (podman start exits 125)
+# podman_restart [WORKDIR]: podman-restart.service starts the containers with restart: always at boot (M7-04 finding
+# 37). One that can't start yet, its files still to be restored by the Agent, mustn't fail it: systemd would kill what
+# it started, the Agent's container too (podman start exits 125). With the container Agent's WORKDIR, in RAM: made
+# first, its bind mount's source (Podman doesn't make one), and the Agent's container not running said in the unit's
+# log, not failing it, for the same reason (finding 62: a user's tmpfiles may never run)
 podman_restart() {
 	mkdir -p ~/.config/systemd/user/podman-restart.service.d
-	printf '[Service]\nSuccessExitStatus=125\n' >~/.config/systemd/user/podman-restart.service.d/omegacd.conf
+	{
+		printf '[Service]\nSuccessExitStatus=125\n'
+		[ -z "${1:-}" ] || printf '%s\n' "ExecStartPre=/bin/mkdir -p -m 0750 $1" \
+			"ExecStartPost=-/bin/sh -c '/usr/bin/podman ps -q --filter label=com.docker.compose.project=${VOL%_omegacd-agent} --filter label=com.docker.compose.service=agent | grep -q . || { echo the OmegaCD Agent container did not start, see podman logs ${VOL%_omegacd-agent}-agent-1 >&2; exit 1; }'"
+	} >~/.config/systemd/user/podman-restart.service.d/omegacd.conf
 	systemctl --user daemon-reload 2>/dev/null || true
 	systemctl --user enable podman-restart.service >/dev/null 2>&1 || warn "podman-restart.service not enabled: containers won't start at boot"
 }
@@ -305,6 +311,11 @@ podman_restart() {
 statedir() { if [ "$ENGINE" = docker ]; then echo /var/lib/omegacd-agent; else echo "${XDG_DATA_HOME:-$HOME/.local/share}/omegacd-agent"; fi; }
 st() { if [ "$ENGINE" = docker ]; then asroot "$@"; else "$@"; fi; }
 VOL=${COMPOSE_PROJECT_NAME:-omegacd-agent}_omegacd-agent
+# keyfp DIR|VOLUME: the fingerprint written into its signing key, if it has one
+keyfp() {
+	if [ "$1" = "$VOL" ]; then cli run --rm --user 0:0 -v "$VOL:/v:ro" --entrypoint cat "$IMAGE" /v/signing.key 2>/dev/null
+	else st cat "$1/signing.key" 2>/dev/null; fi | sed -n 's/^# fingerprint: //p'
+}
 # key DIR|VOLUME: the checksum of the signing key in the unit's state dir, or in the container's volume
 key() {
 	if [ "$1" = "$VOL" ]; then cli run --rm --user 0:0 -v "$VOL:/v:ro" --entrypoint cat "$IMAGE" /v/signing.key | cksum
@@ -315,6 +326,15 @@ key() {
 # keys match, so the Host keeps its identity: a new key on the same machine is refused (Q383, M7-04 finding 40)
 move() {
 	dir=$(statedir)
+	# both with keys: two Agents, which one is this Host's only its owner knows (M7-04 finding 61)
+	if st test -f "$dir/signing.key" 2>/dev/null && cli volume inspect "$VOL" >/dev/null 2>&1 && [ -n "$(keyfp "$VOL")" ]; then
+		case $ENGINE in
+		docker) rmd="sudo rm -rf $dir" rmv="docker volume rm $VOL" ;;
+		podman) rmd="rm -rf $dir" rmv="podman volume rm $VOL" ;;
+		*) rmd="rm -rf $dir" rmv="DOCKER_HOST=unix://$(socket "$ENGINE") docker volume rm $VOL" ;;
+		esac
+		die "two Agents' keys on this machine, and one Agent per machine (Q383): the systemd unit's in $dir ($(keyfp "$dir")) and the container's in volume $VOL ($(keyfp "$VOL")). Keep the one OmegaCD's Hosts page shows for this Host, remove the other ($rmd, or $rmv), then run this again"
+	fi
 	if [ "$1" = systemd ]; then
 		st test -f "$dir/signing.key" 2>/dev/null && ! cli volume inspect "$VOL" >/dev/null 2>&1 || return 0
 		was="the systemd unit's Agent, its state in $dir"
@@ -349,6 +369,7 @@ move() {
 		cli volume rm "$VOL" >/dev/null
 	fi
 	ok "moved the Agent's keys and database from $was, which is stopped: the Host keeps its identity (M7-04 finding 40)"
+	MOVED=1
 }
 
 # deb: the release's package for this machine, checked against the release's SHA256SUMS, installed or upgraded
@@ -395,6 +416,10 @@ fingerprint() {
 		sleep 1
 	done
 	say ""
+	if [ -n "${MOVED:-}" ]; then # approved already (M7-04 finding 63)
+		ok "The Agent runs, the same Host as before (fingerprint $fp): nothing to approve."
+		return
+	fi
 	ok "The Agent runs."
 	bold "Next: approve it in OmegaCD's UI (Hosts) if its fingerprint is: $fp"
 }
@@ -467,6 +492,7 @@ agent_container() {
 		say "Checking Docker…"
 		have docker || die "the docker command is missing"
 		docker compose version >/dev/null 2>&1 || die "the Docker Compose plugin is missing"
+		cli info >/dev/null 2>&1 || die "Docker doesn't answer at $sock: is it running? (M7-04 finding 60)"
 	fi
 	if [ "$ENGINE" = docker ]; then
 		ask OMEGACD_AGENT_DIR "Install folder (compose.agent.yaml, omegacd.yaml, .env)" /opt/omegacd-agent
@@ -524,14 +550,14 @@ EOF
 		die "no Control Plane in $OMEGACD_AGENT_DIR/omegacd.yaml: set OMEGACD_AGENT_CONTROL_PLANE and OMEGACD_AGENT_INVITE"
 	if [ "$ENGINE" != docker ]; then
 		# a rootless engine runs at boot only with lingering; its runtime dir is RAM, the work dir in it gone after a
-		# reboot, and Podman doesn't make a bind mount's source as Docker does: the user's systemd makes it at boot
-		# (M7-04 finding 38)
+		# reboot, and Podman doesn't make a bind mount's source as Docker does: podman-restart makes it (M7-04 findings
+		# 38, 62); tmpfiles, which did before, runs only where the user's systemd-tmpfiles-setup is enabled
 		loginctl enable-linger "$(id -un)" 2>/dev/null || sudo loginctl enable-linger "$(id -un)" ||
 			warn "lingering is off for $(id -un): the Agent starts only once $(id -un) logs in"
 		w=$(sed -n 's/^OMEGACD_AGENT_WORKDIR=//p' .env | tail -1)
 		w=${w:-$RT/omegacd}
-		mkdir -p ~/.config/user-tmpfiles.d "$w"
-		printf '# the OmegaCD Agent work dir, made at boot (install.sh)\nd %s 0750 - - -\n' "$w" >~/.config/user-tmpfiles.d/omegacd-agent.conf
+		mkdir -p "$w"
+		rm -f ~/.config/user-tmpfiles.d/omegacd-agent.conf # an rc.4 install's
 	fi
 	if [ "$ENGINE" = podman ]; then
 		# Self-Heal reads events from a file, logs go to capped files (Q246); podman-restart starts the containers with
@@ -539,7 +565,7 @@ EOF
 		mkdir -p ~/.config/containers/containers.conf.d
 		fetch "${RAW%/deploy}/packaging/containers.conf.d/omegacd-agent.conf" ~/.config/containers/containers.conf.d/omegacd-agent.conf
 		systemctl --user stop podman.service 2>/dev/null || true # its next start reads it
-		podman_restart
+		podman_restart "$w"
 	fi
 	move systemd
 	compose up -d --pull missing
@@ -552,7 +578,13 @@ install_agent() {
 	found=$(engines)
 	[ -n "$found" ] || die "no container engine found: install Docker or Podman first (on Debian with its recommended packages, as apt does by default)"
 	if [ -z "${OMEGACD_AGENT_ENGINE:-}" ]; then
-		first=${found%% *}
+		# the first this user can use: rootful Docker only with its socket, or as the .deb's unit (M7-04 finding 59)
+		first=
+		for e in $found; do
+			[ "$e" != docker ] || [ -w /var/run/docker.sock ] || { have apt-get && [ "${OMEGACD_AGENT_INSTALL:-systemd}" = systemd ]; } || continue
+			first=$e && break
+		done
+		first=${first:-${found%% *}}
 		if [ "$found" != "$first " ]; then ask OMEGACD_AGENT_ENGINE "Engine for the Agent (${found% })" "$first"; fi
 		ENGINE=${OMEGACD_AGENT_ENGINE:-$first}
 	else
@@ -562,6 +594,8 @@ install_agent() {
 	def=container
 	have apt-get && def=systemd
 	ask OMEGACD_AGENT_INSTALL "Install the Agent with (systemd / container)" "$def"
+	[ "$ENGINE:$OMEGACD_AGENT_INSTALL" != docker:container ] || [ -w /var/run/docker.sock ] ||
+		die "$(id -un) can't use Docker (/var/run/docker.sock): add it to the docker group (sudo usermod -aG docker $(id -un), then log in again), run this with sudo, or choose another engine (OMEGACD_AGENT_ENGINE)"
 	say "Installing the Agent $VERSION for $ENGINE ($OMEGACD_AGENT_INSTALL)…"
 	case $OMEGACD_AGENT_INSTALL in
 	systemd) agent_systemd ;;

@@ -1472,3 +1472,25 @@ The gate on `62b9ab3` failed three targets with "exited with 1" and no failing t
   too, so a connection lost during either doesn't fail them.
 - **Q454** Overnight, the gate runs as `caffeinate -s make gate` with the lid open: `-s` keeps the Mac awake on AC
   with the display off; a closed lid sleeps anyway without an external display.
+
+## Real-world run on rc.4, findings 59–63 (M7-04, 2026-12-14)
+
+rw-host's Agent moved from its user unit into a container on rootless Podman with rc.4's `install.sh`, then a real
+reboot: the Agent didn't come back (62).
+
+- **Q456** (finding 62) A user's `systemd-tmpfiles-setup.service` may be disabled (rw-host's was), so
+  `~/.config/user-tmpfiles.d` never ran and Podman couldn't start the Agent's container at boot (its work dir, a bind
+  mount's source, missing), which `SuccessExitStatus=125` hid. `install.sh` makes the work dir in the
+  `podman-restart` drop-in instead (`ExecStartPre=/bin/mkdir -p -m 0750 WORKDIR`), and the drop-in logs when the
+  Agent's container isn't running after it, without failing the unit (failing it would stop the containers it started,
+  finding 43). The simulated reboot no longer runs tmpfiles; the gate's real reboot covers a container Agent on
+  rootless Podman.
+- **Q457** (findings 59, 60) `install.sh` doesn't choose rootful Docker for a container Agent when this user can't use
+  its socket (not in the docker group, not root): the next engine is the default. Named anyway, it's refused saying
+  how: the docker group, sudo, or another engine. "Checking Docker…" checks the engine answers (`docker info`).
+- **Q458** (finding 61) With keys in both the systemd unit's state and the container's volume, `install.sh` refuses,
+  naming both fingerprints and how to remove each, instead of starting a second Agent.
+- **Q459** (finding 63) `podman compose`'s banner silenced (`PODMAN_COMPOSE_WARNING_LOGS=false`); after a move,
+  `install.sh` says the Host is the same and there's nothing to approve.
+- A restore with the files missing recreates the app's containers (`internal/agent/offline.go`), so bind mounts
+  re-attach to the restored files: by design, not a finding.
