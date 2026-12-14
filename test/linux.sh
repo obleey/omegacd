@@ -62,6 +62,10 @@ run() {
   [ -z "$reboot" ] || reboot "$t"
 }
 
+# reach TARGET: waits for the target's ssh however long it takes, saying so every 10 minutes (Ctrl-C stops it): the run
+# on the server goes on while this Mac sleeps or its network is down, so a lost connection is never a failure (Q453)
+reach() { local n=0; until on "$1" true 2>/dev/null; do sleep 10; n=$((n + 1)); [ $((n % 60)) -ne 0 ] || echo "=== $1: still no connection, waiting"; done; }
+
 # detached TARGET CMD: runs CMD (in a login shell) on the server apart from this ssh session, and follows its output
 # here. A dropped connection (this Mac's network) doesn't end the run: it reconnects and goes on from the last byte it
 # got. ~/omegacd-run.rc holds the run's exit code once it has ended; stop's pkill ends it like any other run.
@@ -84,8 +88,7 @@ detached() {
     11) echo "=== $t: the run ended without an exit code"; return 1 ;;
     esac
     echo "=== $t: lost the connection, reconnecting"
-    for _ in $(seq 60); do sleep 10; on "$t" true 2>/dev/null && continue 2; done
-    echo "=== $t: no connection for 10 minutes"; return 1
+    reach "$t"
   done
   rm -f "$got"
   return "$rc"
@@ -97,11 +100,11 @@ detached() {
 reboot() {
   local t=$1 e2e="export TMPDIR=/tmp XDG_RUNTIME_DIR=/run/user/\$(id -u) OMEGACD_BIN=~/omegacd/bin/omegacd-\$(go env GOARCH); cd ~/omegacd && OMEGACD_E2E_REBOOT"
   echo "=== $t: a real reboot"
-  on "$t" bash -lc "$e2e=setup bash test/e2e/systemd.sh" || return 1
+  detached "$t" "$e2e=setup bash test/e2e/systemd.sh" || return 1
   asroot "$t" systemctl reboot || true # the connection drops
   sleep 20
-  for _ in $(seq 60); do on "$t" true 2>/dev/null && break; sleep 5; done
-  on "$t" bash -lc "$e2e=check bash test/e2e/systemd.sh"
+  reach "$t"
+  detached "$t" "$e2e=check bash test/e2e/systemd.sh"
 }
 
 only="" reboot=1 # the whole suite ends with a real reboot; a command of --only doesn't, unless --reboot
