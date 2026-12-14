@@ -195,8 +195,8 @@ check "install.sh printed the running Agent's fingerprint, not an earlier one's 
   'grep -q "fingerprint is: $(syslog | fpr | cut -d= -f2)\$" "$T/install.out" || { grep "fingerprint is" "$T/install.out"; syslog | fpr; false; }'
 p0=$(systemctl show -p MainPID --value omegacd-agent)
 inst 1 docker # again, nothing changed: the same version, the same settings
-check "run again with nothing changed, install.sh leaves the running Agent alone, its fingerprint still printed (Q435)" \
-  '[ "$(systemctl show -p MainPID --value omegacd-agent)" = "$p0" ] && grep -q "fingerprint is: $(syslog | fpr | cut -d= -f2)\$" "$T/install.out" || { cat "$T/install.out"; false; }'
+check "run again with nothing changed, install.sh leaves the running Agent alone, its fingerprint still printed: approved, nothing to approve (Q435, finding 63)" \
+  '[ "$(systemctl show -p MainPID --value omegacd-agent)" = "$p0" ] && grep -q "(fingerprint $(syslog | fpr | cut -d= -f2)): nothing to approve" "$T/install.out" || { cat "$T/install.out"; false; }'
 deploy e2e-sys sys
 check "it deploys an app with a restart policy and a decrypted file into /run/omegacd" 'waitfor "shows e2e-sys \"\"" || { cat "$T/sync-e2e-sys.out"; syslog | tail -20; false; }'
 check "its keys in /var/lib/omegacd-agent, owner-only" '[ "$(sudo stat -c "%U %a" /var/lib/omegacd-agent)" = "omegacd-agent 700" ] && sudo test -f /var/lib/omegacd-agent/host.key'
