@@ -314,6 +314,32 @@ podman_restart() {
 statedir() { if [ "$ENGINE" = docker ]; then echo /var/lib/omegacd-agent; else echo "${XDG_DATA_HOME:-$HOME/.local/share}/omegacd-agent"; fi; }
 st() { if [ "$ENGINE" = docker ]; then asroot "$@"; else "$@"; fi; }
 VOL=${COMPOSE_PROJECT_NAME:-omegacd-agent}_omegacd-agent
+# carry FROM: the Agent installed the other way here (FROM systemd or container), whose keys are about to move here:
+# its settings that mean the same in this install, as NAME=VALUE lines for --set, the ones given over them; the others
+# it sets are named, not carried: a path or socket of the other install (M7-04 finding 65)
+carry() {
+	if [ "$1" = systemd ]; then
+		st test -f "$(statedir)/signing.key" 2>/dev/null || return 0
+		if [ "$ENGINE" = docker ]; then f=/etc/omegacd/omegacd.yaml; else f=${XDG_CONFIG_HOME:-$HOME/.config}/omegacd/omegacd.yaml; fi
+	else
+		cli volume inspect "$VOL" >/dev/null 2>&1 || return 0
+		f=$(cli ps -aq --filter "label=com.docker.compose.project=${VOL%_omegacd-agent}" --filter label=com.docker.compose.service=agent | head -1)
+		[ -n "$f" ] && f=$(cli inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$f") && [ -n "$f" ] || return 0
+		f=$f/omegacd.yaml
+	fi
+	asroot cat "$f" 2>/dev/null | awk '/^[^ #]/ { a = ($1 == "agent:") }
+		a && /^  [a-zA-Z]+:/ { k = $1; sub(/:$/, "", k); v = $2; gsub(/^"|"$/, "", v)
+			if (k == "controlPlane") print "OMEGACD_AGENT_CONTROL_PLANE=" v
+			else if (k == "cacheRevisions") print "OMEGACD_AGENT_CACHE_REVISIONS=" v
+			else if (k == "logLevel") print "OMEGACD_LOG_LEVEL=" v
+			else if (k == "workDirAllow") print "OMEGACD_AGENT_WORKDIR_ALLOW=" v
+			else if (k != "invite" && k != "dockerHost") print "!" k }' | while IFS= read -r l; do
+		case $l in
+		!*) warn "not carried from the other install's $f: agent.${l#!} (set it again here if this install needs it)" >&2 ;;
+		*) echo "$l" ;;
+		esac
+	done
+}
 # keyfp DIR|VOLUME: the fingerprint written into its signing key, if it has one
 keyfp() {
 	if [ "$1" = "$VOL" ]; then cli run --rm --user 0:0 -v "$VOL:/v:ro" --entrypoint cat "$IMAGE" /v/signing.key 2>/dev/null
@@ -435,7 +461,8 @@ fingerprint() {
 agent_systemd() {
 	have apt-get || die "no apt here: install the Agent in a container (OMEGACD_AGENT_INSTALL=container)"
 	deb
-	move container
+	carried=$(carry container)
+	# the keys move only once this install's settings hold: a refusal leaves the other Agent running
 	if [ "$ENGINE" = docker ]; then
 		# /etc/omegacd/omegacd.yaml, root's, read through the omegacd-config group: the package made it, moving an older
 		# agent.env into it (Q395); the settings given go into its agent: section
@@ -443,12 +470,14 @@ agent_systemd() {
 		before=$(asroot cat "$f" 2>/dev/null | cksum)
 		set -- --section agent
 		while IFS= read -r l; do [ -z "$l" ] || set -- "$@" --set "$l"; done <<EOF
+$carried
 $(given)
 EOF
 		# shellcheck disable=SC2016 # expanded by the root shell
 		asroot sh -c 'umask 077 && omegacd config example --update "$0" "$@" >"$0.new" && cat "$0.new" >"$0" && rm -f "$0.new"' "$f" "$@" ||
 			die "could not write $f"
 		asroot grep -qsE "$CONFIGURED" "$f" || die "no Control Plane in $f: set OMEGACD_AGENT_CONTROL_PLANE and OMEGACD_AGENT_INVITE"
+		move container
 		asroot systemctl enable omegacd-agent.service omegacd-agent-restore.service >/dev/null 2>&1
 		restart "$before" "$(asroot cat "$f" | cksum)" asroot systemctl
 		fingerprint asroot journalctl -u omegacd-agent -o cat --since "$since"
@@ -462,6 +491,7 @@ EOF
 	set -- --section agent --default "DOCKER_HOST=unix://$(socket "$ENGINE")"
 	[ ! -f ~/.config/omegacd/agent.env ] || set -- "$@" --env-file ~/.config/omegacd/agent.env
 	while IFS= read -r l; do [ -z "$l" ] || set -- "$@" --set "$l"; done <<EOF
+$carried
 $(given)
 EOF
 	settings ~/.config/omegacd/omegacd.yaml "$@"
@@ -471,6 +501,7 @@ EOF
 	fi
 	grep -qsE "$CONFIGURED" ~/.config/omegacd/omegacd.yaml ||
 		die "no Control Plane in ~/.config/omegacd/omegacd.yaml: set OMEGACD_AGENT_CONTROL_PLANE and OMEGACD_AGENT_INVITE"
+	move container
 	loginctl enable-linger "$(id -un)" 2>/dev/null || sudo loginctl enable-linger "$(id -un)"
 	if [ "$ENGINE" = podman ]; then
 		# Self-Heal reads events from a file, and logs go to capped files (Q246); containers with restart: always come
@@ -522,7 +553,9 @@ agent_container() {
 	oc() { oc_image "$@"; }
 	set -- --section agent
 	old=$(moved .env OMEGACD_AGENT_CONTROL_PLANE OMEGACD_AGENT_INVITE OMEGACD_LOG_LEVEL)
+	carried=$(carry systemd)
 	while IFS= read -r l; do [ -z "$l" ] || set -- "$@" --set "$l"; done <<EOF
+$carried
 $old
 $(given)
 EOF

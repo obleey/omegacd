@@ -1503,6 +1503,13 @@ reboot: the Agent didn't come back (62).
   rootless Docker), enrolled into rw-cp as `rw-nat`. On rc.4: the .deb user unit by `install.sh`, an app with a
   secret and a bind-mounted file, and through a restart of the machine (the restore unit before Docker, the app back
   with its files, the Agent reconnected): ✅ but for 64.
+- **Q466** (finding 65, on rw-nat) A move carries the other install's agent settings that mean the same in both
+  (`controlPlane`, `cacheRevisions`, `logLevel`, `workDirAllow`), the ones given over them; others it sets are named,
+  not carried (a path such as `caFile`; `dockerHost` is each install's own). Moving into the user unit, the keys moved
+  before the settings were checked, so a refusal left no Agent running: they move only once the settings hold.
+- rw-nat on rc.4 (Q463): moved from the user unit into a container on rootless Docker and through a restart (the
+  Agent's container started by Docker, the files restored, the app recreated, reconnected) ✅; both directions again
+  with this branch's install.sh, the address carried ✅.
 - A restore with the files missing recreates the app's containers (`internal/agent/offline.go`), so bind mounts
   re-attach to the restored files: by design, not a finding.
 

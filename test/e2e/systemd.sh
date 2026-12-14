@@ -336,9 +336,10 @@ if [ "$REBOOT" != setup ] && usersd "$PSOCK"; then
   # M7-04 findings 36–38, 40: into a container with podman compose, its keys moved; through a reboot; and back
   fp=$(ulog | fpr) n=$(connected ulog)
   docker save $MIMG | DOCKER_HOST=unix://$PSOCK docker load >/dev/null 2>&1
-  move_in podman
-  check "rootless Podman: install.sh's container Agent, by podman compose, takes the user unit's state, the unit disabled (M7-04 findings 36, 40)" \
+  move_in podman OMEGACD_AGENT_CONTROL_PLANE= OMEGACD_AGENT_INVITE= # the address not given: carried (finding 65)
+  check "rootless Podman: install.sh's container Agent, by podman compose, takes the user unit's state and its Control Plane, the unit disabled (M7-04 findings 36, 40, 65)" \
     'grep -q "moved the Agent.s keys and database from the systemd unit.s Agent" "$T/install.out" && ! systemctl --user -q is-enabled omegacd-agent && [ ! -e "$USTATE" ] &&
+     grep -q "^  controlPlane: http://127.0.0.1:18080 " "$T/agentc/omegacd.yaml" &&
      waitfor "mlog unix://$PSOCK | grep -q \"connected to the Control Plane, approved\"" 90 && [ "$(mlog unix://$PSOCK | fpr)" = "$fp" ] || { cat "$T/install.out"; mlog unix://$PSOCK | tail -10; false; }'
   check "and says the Host is the same, nothing to approve (M7-04 finding 63)" 'grep -q "connected as the Host it was (fingerprint ${fp#fingerprint=}): nothing to approve" "$T/install.out"'
   mkdir -p "$USTATE" && printf '# fingerprint: SHA256:another\nx\n' > "$USTATE/signing.key"
@@ -355,9 +356,10 @@ if [ "$REBOOT" != setup ] && usersd "$PSOCK"; then
     '[ -d "$XDG_RUNTIME_DIR/omegacd" ] && waitfor "shows e2e-pm unix://$PSOCK" 90 || { mlog unix://$PSOCK | tail -10; false; }'
   check "rootless Podman: the app that couldn't start before its files were back didn't fail podman-restart, which would kill the Agent's container" \
     'systemctl --user -q is-active podman-restart.service && DOCKER_HOST=unix://$PSOCK docker stop -t 1 e2e-move-agent-1 >/dev/null 2>&1 '
+  rm -f "$HOME/.config/omegacd/omegacd.yaml" # its settings from the container's, then (finding 65)
   inst 2 podman COMPOSE_PROJECT_NAME=e2e-move OMEGACD_IMAGE=$MIMG
-  check "rootless Podman: and back to the user unit, the same Host, the container and its volume removed" \
-    'grep -q "moved the Agent.s keys and database from the container.s Agent" "$T/install.out" && [ -z "$(DOCKER_HOST=unix://$PSOCK docker ps -aq --filter name=e2e-move-agent)" ] &&
+  check "rootless Podman: and back to the user unit, the same Host, its Control Plane carried, the container and its volume removed" \
+    'grep -q "moved the Agent.s keys and database from the container.s Agent" "$T/install.out" && grep -q "^  controlPlane: http://127.0.0.1:18080 " "$HOME/.config/omegacd/omegacd.yaml" && [ -z "$(DOCKER_HOST=unix://$PSOCK docker ps -aq --filter name=e2e-move-agent)" ] &&
      ! DOCKER_HOST=unix://$PSOCK docker volume inspect e2e-move_omegacd-agent >/dev/null 2>&1 && waitfor "[ \$(connected ulog) -gt $n ]" 90 && [ "$(ulog | fpr)" = "$fp" ] || { cat "$T/install.out"; ulog | tail -10; false; }'
   "$BIN" app delete e2e-pm --yes >/dev/null 2>&1
   systemctl --user stop podman-restart.service
