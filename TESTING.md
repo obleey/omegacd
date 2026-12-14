@@ -28,7 +28,8 @@ with `go build -cover` so every OmegaCD process they start records what it ran. 
 
 ```sh
 make gate           # before a push: the whole suite with coverage on every Linux Host, merged and checked, one summary
-                    # (Ctrl-C stops it, on the servers too)
+                    # (Ctrl-C stops it, on the servers too); overnight: caffeinate -s make gate, the lid open
+                    # (Q454); a sleep or a dropped network only makes it wait, the servers go on (Q453)
 make cover          # the same on this machine alone (needs what make test-all needs), then the check
 go run ./test/coverage -all cover/*.out   # the check alone
 ```

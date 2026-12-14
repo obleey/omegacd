@@ -1394,3 +1394,15 @@ and a delete with volumes would remove the other's data.
   another port than the Control Plane's own ("localhost:8090 looks like a tunnel or proxy on your computer"), or
   differs from the configured public one. `/api/version` carries both, `publicURL` and `port`: a public address and a
   port, nothing secret.
+
+## The gate's lost targets (Q448, 2026-12-14)
+
+The gate on `62b9ab3` failed three targets with "exited with 1" and no failing test: the Mac slept with its lid closed
+(`Clamshell Sleep` at 00:06, which `caffeinate -i` doesn't prevent), woke only for a minute now and then, and
+`test/linux.sh` gave up on each target after 10 minutes without a connection while the servers ran on.
+
+- **Q453** `test/linux.sh` waits for a lost connection however long it takes, saying so every 10 minutes (Ctrl-C stops
+  it), then picks up the rest of the run's output and its exit code. The real reboot's setup and check run detached
+  too, so a connection lost during either doesn't fail them.
+- **Q454** Overnight, the gate runs as `caffeinate -s make gate` with the lid open: `-s` keeps the Mac awake on AC
+  with the display off; a closed lid sleeps anyway without an external display.
