@@ -358,6 +358,16 @@ Your Applications' secrets are not in either: each Host's Agent holds its own Ho
 
 **Restore** on a stopped Control Plane: an empty data dir, `tar -xf omegacd-….tar -C <data dir>`, `source.key` and the Master Key back where they were, start. The Agents reconnect by themselves. The files OmegaCD delivered aren't in the tar (Git has them): until the Source Server is reachable, Rollbacks work from what each Agent keeps (its last 10 Revisions per Application), and a reinstalled Host waits for the Source Server. A Sync the backup caught running, whose result reached only the Control Plane you lost, shows as **Unknown**; what runs is what each Agent reports.
 
+With Docker Compose the data dir is the `omegacd-data` volume, and the files in it are the image's `omegacd` user's (uid 10001), so restore through a container of the same image:
+
+```sh
+cd /opt/omegacd && docker compose stop omegacd
+IMG=$(docker compose config --images | grep -m1 omegacd)
+docker run --rm --user 0:0 --entrypoint sh -v omegacd_omegacd-data:/d "$IMG" -c 'rm -rf /d/* /d/.[!.]*'   # or move it away first
+docker run --rm -i --user 10001:10001 --entrypoint tar -v omegacd_omegacd-data:/d "$IMG" -xf - -C /d < omegacd-….tar
+docker compose start omegacd
+```
+
 **From nothing** (no backup): an empty Control Plane has a new ID, and [an Agent belongs to the OmegaCD that approved it](#one-omegacd-per-agent-and-two-omegacds-on-one-host), so each refuses the new one. Reinstall each Agent with an empty state dir (new keys, and a new Host Key: rekey your secrets with `omegacd secrets rekey`), add its Host again and run the Agent with the new invite. Its apps keep running meanwhile, but they carry the old OmegaCD's ID: create your App of Apps again with `adopt: true` on their definitions, which takes each over by recreating its containers (volumes and data stay). A backup avoids all this: restored, the Control Plane keeps its ID and the Agents reconnect by themselves.
 
 ## Git access
