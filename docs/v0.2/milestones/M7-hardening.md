@@ -101,6 +101,12 @@ child (Q376); a copy of a Host's state that locks it no longer shows as the Host
 its folders again (Q380); a delete shows Deleting from its start (Q382); one Agent per machine (Q383); a takeover labels every container, a hand-started stack's too (Q384); import takes the definitions' repoURL (Q385) and prints a mount's variable whole (Q386); the CLI names its server (Q387); `deploy/proxy/Caddyfile.cloudflare`; README: fetching `deploy/proxy`, `COMPOSE_FILE`, DNS caching,
 rootless engines' disks, sops' example content, `agent rollback` with the user unit (Q375).
 
+Found on 2026-12-13 (`v0.2.0-rc.2`, the container Agent on rootless Podman through a reboot), fixed for rc.4 on
+`fix/m7-04-findings-36-42`: `install.sh` runs Podman's Agent with `podman compose` (36), `restart: always` (37), the
+work dir made at boot (38), the mode as an argument (39), an Agent moved between systemd and a container with its keys
+(40); an offline Host's Applications say so at once, `app list` too (Q428, 41); a process stopped logs why (42);
+`podman-restart.service` survives an app that can't start yet (43).
+
 **Done when:** every row of that checklist is run and recorded in TESTING.md with what was found and fixed.
 
 ### M7-05 · Documentation
@@ -216,7 +222,7 @@ and the first's app keeps running with its data; an Agent approved by one Contro
 invite stays unused; the README says how two OmegaCDs share a Host and what binds an Agent to its OmegaCD.
 
 ### M7-10 · Settings in one file
-**Status:** todo <!-- TODO(maintainer): done (date, PR #N) once merged -->
+**Status:** done (2026-12-13, PR #189)
 **Depends on:** M7-04's rc.2 fixes (#183) · before M7-05 (Q393)
 
 OmegaCD's settings, about 25 `OMEGACD_*` variables across the Control Plane, the Source Server and the Agent, lived in
@@ -237,3 +243,19 @@ configured public address and warns of a tunnel's (Q403, finding 34).
 Source Server runs standalone; nothing listens on a non-loopback port 8080 after a plain install, Compose's or the
 .deb's; `import` converts the file to `omegacd.sops.yaml`; unit, integration and e2e
 (deploy-compose, systemd, import) cover it; the gate is green.
+
+### M7-11 · Sync Policy from the CLI (app set)
+**Status:** todo
+**Depends on:** M7-10
+
+Found on 2026-12-13 in the real-world run (#62): the CLI can't change an Application's Sync Policy. Turning on
+Self-Heal for `hello` (created by hand) was possible only in the UI. `app create` sets the policy, nothing changes it
+afterwards; a Child Application's policy lives in its definitions file in Git, so this is for Applications created by
+hand. `omegacd app set NAME [--auto-sync[=false]] [--self-heal[=false]] [--prune[=false]] [--prune-volumes[=false]]`,
+the same rules as the UI (Self-Heal requires Auto-Sync; Prune volumes requires Prune); a Child Application refused,
+naming its App of Apps and its definitions file.
+
+**Decisions:** Q421–Q425 (2026-12-13, on #186).
+
+**Done when:** unit and e2e tests for each flag and each refusal; `app get` shows the policy; the README's CLI table lists
+`app set`.

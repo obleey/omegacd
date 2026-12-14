@@ -43,6 +43,9 @@ cleanup() {
     DOCKER_HOST=$sock docker rmi $IMAGE >/dev/null 2>&1
     rm -rf "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/omegacd-e2e$n"
   done
+  # what install.sh's rootless container Agent set up in the user's home (M7-04 findings 37, 38)
+  rm -rf ~/.config/user-tmpfiles.d/omegacd-agent.conf ~/.config/systemd/user/podman-restart.service.d ~/.config/containers/containers.conf.d/omegacd-agent.conf
+  systemctl --user disable podman-restart.service >/dev/null 2>&1; systemctl --user daemon-reload >/dev/null 2>&1
   docker rmi $IMAGE >/dev/null 2>&1
   docker exec -u git "$FJ" forgejo admin user delete --username $U --purge >/dev/null 2>&1
   docker run --rm -v "$T:$T" busybox:1.38 rm -rf "$T/work" "$T/opt" >/dev/null 2>&1 # Docker made them as root
@@ -82,6 +85,11 @@ cover() {
 
 out=$(env -u OMEGACD_VERSION OMEGACD_MODE=agent sh "$ROOT/deploy/install.sh" 2>&1 </dev/null); rc=$?
 check "install.sh's development copy refuses, pointing at a release's (Q266)" '[ $rc -ne 0 ] && echo "$out" | grep -q "development copy: use the install.sh of a release"'
+out=$(env -u OMEGACD_MODE OMEGACD_VERSION=v0.0.0-e2e sh "$ROOT/deploy/install.sh" bogus 2>&1 </dev/null); rc=$?
+check "install.sh refuses an argument other than full or agent (M7-04 finding 39)" '[ $rc -ne 0 ] && echo "$out" | grep -q "usage: install.sh \[full|agent\]"'
+out=$(env -u OMEGACD_MODE OMEGACD_VERSION=v0.0.0-e2e OMEGACD_AGENT_CONTROL_PLANE=https://cp.example OMEGACD_AGENT_INVITE=x OMEGACD_AGENT_ENGINE=none \
+  sh "$ROOT/deploy/install.sh" agent 2>&1 </dev/null); rc=$?
+check "and takes the mode from one: agent (M7-04 finding 39)" '[ $rc -ne 0 ] && echo "$out" | grep -q "engine none not found here"'
 
 # the Control Plane's folder: on Linux in one only root may write to, as /opt is (M7-04 row 1)
 if [ "$(uname)" = Linux ]; then docker run --rm -v "$T:$T" busybox:1.38 mkdir "$T/opt" && CPD=$T/opt/omegacd; fi
@@ -300,6 +308,9 @@ rootless() {
   "$BIN" app create web$n --repo http://git.localhost/$U/deploy.git --path web --host box$n >/dev/null
   out=$("$BIN" app sync web$n --wait --timeout 3m 2>&1); rc=$?
   check "$engine: and deploys through the user's engine" '[ $rc -eq 0 ] && [ -f "$RT/omegacd-e2e$n/web$n/conf.txt" ] || { echo "$out" >&2; rlog | tail -5 >&2; false; }'
+  check "$engine: restart: always, and its work dir made at boot by the user's systemd (M7-04 findings 37, 38)" \
+    '[ "$(DOCKER_HOST=$sock docker inspect -f "{{.HostConfig.RestartPolicy.Name}}" e2e-agent$n-agent-1)" = always ] &&
+     grep -qx "d $RT/omegacd-e2e$n 0750 - - -" ~/.config/user-tmpfiles.d/omegacd-agent.conf'
 }
 if [ "$(uname)" = Linux ] && { [ -S "${PODMAN#unix://}" ] || [ -n "${OMEGACD_TEST_ALL:-}" ]; }; then
   rootless "rootless Podman" p "$PODMAN" http://127.0.0.1:18080 podman
