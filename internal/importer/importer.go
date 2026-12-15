@@ -21,6 +21,7 @@ import (
 	"github.com/compose-spec/compose-go/v2/cli"
 	"github.com/compose-spec/compose-go/v2/dotenv"
 	"github.com/compose-spec/compose-go/v2/loader"
+	"github.com/compose-spec/compose-go/v2/template"
 	"github.com/compose-spec/compose-go/v2/types"
 	"gopkg.in/yaml.v3"
 
@@ -470,10 +471,12 @@ func planStack(ctx context.Context, h Host, req Request, s Stack, storage map[st
 	}
 	refOf := map[string]*mount{}      // a referenced file's path in the app dir -> its reference
 	relocated := map[string]string{}  // a ../ reference as cleaned -> its copy, relative to the app dir
+	copied := map[string]bool{}       // a referenced path as cleaned, copied into the app dir
 	secretConfig := map[string]bool{} // bind-mounted files that hold a key or credential: encrypted, never in Git as is
 	for _, rel := range toRead {
 		m := refs[rel]
 		refOf[local(rel)] = m
+		copied[rel] = true
 		if local(rel) != rel {
 			relocated[rel] = "./" + local(rel)
 		}
@@ -515,7 +518,7 @@ func planStack(ctx context.Context, h Host, req Request, s Stack, storage map[st
 	}
 	compose := map[string][]byte{}
 	for _, f := range s.Files {
-		b, moved, extra, warns, err := rewrite(files[f], absolute, relocated, envKeys(dotenvPlain))
+		b, moved, extra, warns, err := rewrite(files[f], absolute, relocated, copied, envKeys(dotenvPlain))
 		if err != nil { // coverage: unreachable, compose-go just loaded the same YAML
 			return r, nil, nil, fmt.Errorf("%s: %w", f, err)
 		}
@@ -692,7 +695,7 @@ func loadProject(s Stack, files map[string][]byte) (*types.Project, error) {
 // rewrite turns relative data mounts into absolute host paths, points ../ references at their copies in the
 // Application (relocated), and moves secrets written in environment: into dotenv lines (returned in extra) referenced
 // as ${KEY}. Unchanged files come back byte for byte.
-func rewrite(src []byte, absolute, relocated map[string]string, known map[string]string) (out []byte, moved []string, extra string, warnings []string, err error) {
+func rewrite(src []byte, absolute, relocated map[string]string, copied map[string]bool, known map[string]string) (out []byte, moved []string, extra string, warnings []string, err error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(src, &doc); err != nil { // coverage: unreachable, compose-go just loaded the same YAML
 		return nil, nil, "", nil, err
@@ -744,8 +747,8 @@ func rewrite(src []byte, absolute, relocated map[string]string, known map[string
 					head, tail = src.Value, ""
 				}
 				if strings.Contains(head, "$") {
-					if relative(head) || strings.HasPrefix(head, "${") {
-						warnings = append(warnings, fmt.Sprintf("%s mounts %s, which uses a variable: check it resolves to an absolute path on the host", name, head))
+					if w := variableMount(name, head, known, copied); w != "" {
+						warnings = append(warnings, w)
 					}
 					continue
 				}
@@ -835,6 +838,22 @@ func mapValue(m *yaml.Node, key string) *yaml.Node {
 
 func relative(p string) bool {
 	return p != "" && !path.IsAbs(p) && !strings.HasPrefix(p, "~")
+}
+
+// variableMount is the warning for svc's mount source head, which holds a variable, resolved as Compose will with the
+// stack's .env (env): none for a volume's name, an absolute path, or a path import copied into the Application
+// (M7-04 finding 71, Q474); the rest won't be where the Agent runs it.
+func variableMount(svc, head string, env map[string]string, copied map[string]bool) string {
+	v, err := template.Substitute(head, func(k string) (string, bool) { s, ok := env[k]; return s, ok })
+	switch {
+	case err != nil || v == "": // coverage: unreachable, compose-go loaded the stack first, and a mount neither .env nor a default sets is invalid
+		return fmt.Sprintf("%s mounts %s, which uses a variable .env doesn't set: check it resolves to an absolute path or a volume's name on the host", svc, head)
+	case !relative(v) || !strings.HasPrefix(v, "."): // absolute, ~, or a volume's name
+		return ""
+	case copied[path.Clean(v)]:
+		return ""
+	}
+	return fmt.Sprintf("%s mounts %s, which resolves to %s, a path import didn't copy: after the takeover it is looked for beside the Application's files", svc, head, v)
 }
 
 // envKeys is the .env's keys and values, for the secrets moved there from the compose files.

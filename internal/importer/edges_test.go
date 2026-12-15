@@ -138,6 +138,8 @@ func TestComposeVariety(t *testing.T) {
       - ${DATA_DIR}:/data
       - ./${SUB}/x:/x
       - ${OMEGACD_DATA:-/srv/omegacd}:/var/omegacd
+      - ${CACHE:-cache}:/cache
+      - ./${CONF}:/conf:ro
       - type: tmpfs
         target: /tmp
     environment:
@@ -149,7 +151,7 @@ configs:
     file: ./site.conf
 `,
 		"extra.yaml":   "volumes:\n  cache: {}\n",
-		".env":         "DB_PASSWORD=" + other + "\nDATA_DIR=/srv\nSUB=s\n",
+		".env":         "DB_PASSWORD=" + other + "\nDATA_DIR=/srv\nSUB=s\nCONF=site.conf\n",
 		"site.conf":    "server {}\n",
 		"settings.txt": key,
 		"web.env":      "MODE=prod\n",
@@ -162,12 +164,18 @@ configs:
 	}
 	for _, want := range []string{
 		"DB_PASSWORD is in plain text in the compose file and set differently in .env",
-		"mounts ${DATA_DIR}, which uses a variable", "mounts ./${SUB}/x, which uses a variable",
-		"mounts ${OMEGACD_DATA:-/srv/omegacd}, which uses a variable", // whole, not cut at its default (Q386)
+		"mounts ./${SUB}/x, which resolves to ./s/x, a path import didn't copy", // resolved with .env (Q474)
 		"settings.txt → settings.sops.txt", "gone.env is referenced but not on the host", "web: API_TOKEN",
 	} {
 		if !strings.Contains(report, want) {
 			t.Errorf("report lacks %q:\n%s", want, report)
+		}
+	}
+	// an absolute path (DATA_DIR from .env, OMEGACD_DATA's default), a volume's name by default, a file import copied:
+	// nothing to check (M7-04 finding 71)
+	for _, not := range []string{"${DATA_DIR}", "${OMEGACD_DATA", "${CACHE", "${CONF}"} {
+		if strings.Contains(report, "mounts "+not) || strings.Contains(report, "mounts ./"+not) {
+			t.Errorf("report warns of %s:\n%s", not, report)
 		}
 	}
 	b, _ := os.ReadFile(filepath.Join(repo, "apps", "mix", "compose.yaml"))
