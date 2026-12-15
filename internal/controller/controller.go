@@ -537,8 +537,14 @@ func (c *Controller) runSync(a domain.Application, op domain.SyncOperation) {
 // Agent finishes it (Q93). Its outcome arrives when the Agent connects again (M3-06).
 func (c *Controller) unfinished(ctx context.Context, a domain.Application, op domain.SyncOperation, waiting bool, why error) {
 	phase, msg := domain.OpRunning, "Host "+a.Host+" disconnected; its Agent reports the result when it is back"
-	if waiting {
-		phase, msg = domain.OpWaiting, "waiting for Host "+a.Host+": "+why.Error()
+	if waiting { // the Host named once: the hub's errors name it too ("host edge: its Agent is not connected")
+		reason := why.Error()
+		for _, e := range []error{agents.ErrOffline, agents.ErrNotApproved} {
+			if errors.Is(why, e) {
+				reason = e.Error()
+			}
+		}
+		phase, msg = domain.OpWaiting, "waiting for Host "+a.Host+": "+reason
 	}
 	if err := c.cfg.Store.SetOpPhase(ctx, op.ID, phase, msg); err != nil {
 		c.cfg.Log.ErrorContext(ctx, "record sync operation", "err", err)
