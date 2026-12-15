@@ -1579,3 +1579,6 @@ Built as grilled (Q421–Q425). Two notes from building it:
   definitions file that worked before still does.
 - Q423: a Child Application doesn't know its single definitions file (its App of Apps reads every one in its path), so
   the refusal names the App of Apps and that path in its repository.
+- **Q480** (M7-04 finding 75) `app delete --forget` on a Child Application still in Git is refused, as a plain delete
+  is: its App of Apps would create it again at its next Sync, on an offline Host in a loop. Not while that App of Apps
+  is being deleted: forgetting a child on a Host gone for good is how its delete finishes.

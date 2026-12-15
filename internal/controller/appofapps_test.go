@@ -167,6 +167,10 @@ func TestChildIsOwnedByGit(t *testing.T) {
 	if err := r.c.DeleteApp(ctx, "web", true, false); !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("delete child: %v", err)
 	}
+	// nor forgotten: its App of Apps would create it again at its next Sync (M7-04 finding 75, Q480)
+	if err := r.c.ForgetApp(ctx, "web"); !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "remove it from Git") {
+		t.Fatalf("forget child: %v", err)
+	}
 	r.g.define("bbbbbbbb", "")
 	r.mustSync(t, "root")
 	if err := r.c.DeleteApp(ctx, "web", true, false); err != nil {

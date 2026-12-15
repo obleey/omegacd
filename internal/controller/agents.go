@@ -331,6 +331,13 @@ func (c *Controller) ForgetApp(ctx context.Context, name string) error {
 	if a.Kind == domain.KindApps {
 		return fmt.Errorf("%w: an App of Apps is deleted, not forgotten: forget its children", domain.ErrInvalid)
 	}
+	// a Child still in Git: its App of Apps would create it again at its next Sync (M7-04 finding 75, Q480); but not
+	// while that App of Apps is being deleted, which forgetting a child on a Host gone for good lets finish
+	if a.Parent != "" && !a.NotInGit {
+		if p, err := c.cfg.Store.GetApp(ctx, a.Parent); err != nil || p.Deleting == "" {
+			return fmt.Errorf("%w: managed by App of Apps %q; remove it from Git", domain.ErrInvalid, a.Parent)
+		}
+	}
 	c.mu.Lock()
 	s := c.state(name)
 	if s.syncing {
