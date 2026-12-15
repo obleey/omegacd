@@ -118,7 +118,8 @@ https() {
 			res=$(getent ahostsv4 "$1" 2>/dev/null | awk 'NR == 1 { print $1 }')
 			warn "https://$1 doesn't answer with a valid certificate yet; Caddy keeps trying (cd $OMEGACD_DIR && docker compose logs caddy). Likely:"
 			warn "  $1 resolves to ${res:-nothing}, this machine's public address is ${2:-unknown}: they must be the same (or Cloudflare's, proxied);"
-			warn "  ports 80 and 443 must be open to the internet; behind Cloudflare, its SSL/TLS mode must be Full (strict)."
+			warn "  ports 80 and 443 must be open to the internet; behind Cloudflare, its SSL/TLS mode must be Full (strict), and a"
+			warn "  WAF or access rule must let Let's Encrypt reach /.well-known/acme-challenge/ (README -> Reverse proxy)."
 			return 0
 		fi
 		sleep 5

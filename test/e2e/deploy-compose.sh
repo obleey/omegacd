@@ -252,9 +252,9 @@ check "install.sh full with a domain sets up Caddy: the domain, its Caddyfile an
    grep -qx COMPOSE_FILE=compose.yaml:proxy/caddy.yaml "$CPD/.env" && [ -f "$CPD/proxy/Caddyfile.cloudflare" ] &&
    grep -q "^  publicURL: https://omegacd-e2e.localhost #" "$CPD/omegacd.yaml" && curl -s $API/version | grep -q "\"publicURL\":\"https://omegacd-e2e.localhost\"" &&
    (cd "$CPD" && env -u COMPOSE_FILE -u COMPOSE_PROJECT_NAME docker compose -p $CP ps --services 2>/dev/null) | grep -qx caddy || { cat "$T/install.out"; false; }'
-check "and, the certificate not valid in time, says the likely causes and leaves it running (Q401)" \
+check "and, the certificate not valid in time, says the likely causes, a WAF rule too, and leaves it running (Q401, M7-04 finding 67)" \
   'grep -q "https://omegacd-e2e.localhost doesn.t answer with a valid certificate yet" "$T/install.out" && grep -q "ports 80 and 443 must be open" "$T/install.out" &&
-   grep -q "Full (strict)" "$T/install.out" && ! grep -q "OmegaCD is at https://" "$T/install.out" && [ -n "$(docker ps -q --filter name=$CP-caddy-1)" ] || { cat "$T/install.out"; false; }'
+   grep -q "Full (strict)" "$T/install.out" && grep -q "/.well-known/acme-challenge/" "$T/install.out" && ! grep -q "OmegaCD is at https://" "$T/install.out" && [ -n "$(docker ps -q --filter name=$CP-caddy-1)" ] || { cat "$T/install.out"; false; }'
 check "and doesn't print the tunnel then (Q402)" '! grep -q "ssh -L" "$T/install.out"'
 check "install.sh full run again moves to the new image, keeping the Master Key (Q267)" \
   '[ "$(docker inspect -f "{{.Config.Image}}" $CP-omegacd-1)" = omegacd-e2e:compose2 ] && [ "$(docker run --rm -v ${CP}_omegacd-keys:/k busybox:1.38 cat /k/age.key | cksum)" = "$MK" ] || { cat "$T/install.out"; false; }'
