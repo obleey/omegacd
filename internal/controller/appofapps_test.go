@@ -160,7 +160,8 @@ func TestChildIsOwnedByGit(t *testing.T) {
 
 	web, _ := r.st.GetApp(ctx, "web")
 	web.TargetRevision = "v9"
-	if _, err := r.c.UpdateApp(ctx, web); !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "change it in Git") {
+	// where to change it instead: its App of Apps' definitions, named (Q423)
+	if _, err := r.c.UpdateApp(ctx, web); !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), `managed by App of Apps "root"; change it in the definitions in `) {
 		t.Fatalf("update child: %v", err)
 	}
 	if err := r.c.DeleteApp(ctx, "web", true, false); !errors.Is(err, domain.ErrInvalid) {

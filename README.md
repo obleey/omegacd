@@ -787,6 +787,7 @@ omegacd secrets rekey                      # in your checkout: rules and secret 
 | `app wait NAME [--sync] [--health] [--timeout 10m]` | |
 | `app logs NAME [CONTAINER_OR_SERVICE] [-f] [--tail N]` | |
 | `app export NAME` | Application definition YAML |
+| `app set NAME [--auto-sync[=false]] [--self-heal[=false]] [--prune[=false]] [--prune-volumes[=false]]` | an Application made by hand: its Sync Policy, only the flags given; Self-Heal needs Auto-Sync, Prune volumes needs Prune (as in the UI); a Child Application's policy is in Git, so it is refused, naming its App of Apps |
 | `app delete NAME [--cascade=false \| --volumes \| --forget] [--yes]` | asks first on a terminal; `--cascade=false` keeps the containers; `--volumes` also deletes the volumes and their data; its Host's Agent deletes, and to an offline Host the delete waits for it; `--forget` removes it from OmegaCD only, for an Application whose Host is gone for good |
 | `import --host NAME [STACK]... [--recipient age1…] [--host-only] [--apps-dir apps] [--definitions platform/apps.yaml] [--repo-url URL] [--dry-run] [--force] [--timeout 5m]` | run in your repository's checkout; Host NAME's Agent reads the stacks — see [Moving an existing server](#moving-an-existing-server-to-omegacd) |
 | `host list` | |

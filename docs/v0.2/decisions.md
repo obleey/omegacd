@@ -1567,3 +1567,12 @@ Docker, then rebuilt with rootful Docker for rows 2, 3, 6 and 8 again. All passe
   and decided, M7-13 changing the UI; M7-12 (HTTPS and proxies); M8-01–M8-04 and the toasts (#191) on the final
   behavior; M7-05 (docs and screenshots of the finished UI); M7-08 (the security review of the finished product); row
   15 (a week of normal use) on that rc; M8-05 (release notes) and M8-06 (v0.2.0). M7-07 (Forgejo) whenever suits.
+
+## Sync Policy from the CLI (M7-11, 2026-12-15)
+
+Built as grilled (Q421–Q425). Two notes from building it:
+- Q422's rules are checked where people set a policy, the API's create and update: an Application from Git keeps
+  being taken as written (Prune volumes without Prune dropped, Self-Heal without Auto-Sync inert), so a definitions
+  file that worked before still does.
+- Q423: a Child Application doesn't know its single definitions file (its App of Apps reads every one in its path), so
+  the refusal names the App of Apps and that path in its repository.

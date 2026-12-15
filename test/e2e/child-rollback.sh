@@ -50,6 +50,9 @@ ops() { "$BIN" app history web -o json | python3 -c 'import json,sys; print(len(
 "$BIN" app sync platform --wait --timeout 3m >/dev/null 2>&1
 "$BIN" app wait web --timeout 2m >/dev/null 2>&1
 check "its App of Apps deploys the child" '[ "$(shown)" = "conf v1" ]'
+out=$("$BIN" app set web --prune 2>&1); rc=$?
+check "app set refuses a Child Application, naming its App of Apps and where its definitions are (M7-11, Q423)" \
+  '[ $rc -ne 0 ] && echo "$out" | grep -q "managed by App of Apps \"platform\"; change it in the definitions in defs of "'
 V1=$("$BIN" app history web -o json | python3 -c 'import json,sys; print([o["id"] for o in json.load(sys.stdin) if o["phase"]=="Succeeded"][0])')
 
 echo "conf v2" > "$REPO/web/conf.txt"; gitc commit -qam v2

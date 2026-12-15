@@ -38,6 +38,16 @@ check "secret is encrypted in Git" '! grep -q sup3r "$REPO/sec/.sops.env"'
 gitc init -q -b main && gitc add -A && gitc commit -qm init
 
 "$BIN" app create e2e-sec --repo "$REPO" --path sec --host box >/dev/null
+# M7-11 (Q421-Q425): its Sync Policy from the CLI, only the flags given, the UI's rules checked by the server
+out=$("$BIN" app set e2e-sec --self-heal 2>&1); rc=$?
+check "app set: Self-Heal without Auto-Sync refused, saying so (Q422)" '[ $rc -ne 0 ] && echo "$out" | grep -q "Self-Heal needs Auto-Sync"'
+out=$("$BIN" app set e2e-sec --prune-volumes 2>&1); rc=$?
+check "app set: Prune volumes without Prune refused, saying so (Q422)" '[ $rc -ne 0 ] && echo "$out" | grep -q "Prune volumes needs Prune"'
+"$BIN" app set e2e-sec --prune --prune-volumes >/dev/null 2>&1
+check "app set: each flag changes only itself, app get shows the policy (Q421, Q425)" \
+  '"$BIN" app get e2e-sec | grep -q "^Sync policy: *prune (volumes yes)$" && [ "$("$BIN" app get e2e-sec -o json | python3 -c "import json,sys; a=json.load(sys.stdin); print(a[\"autoSync\"], a[\"selfHeal\"])")" = "False False" ]'
+"$BIN" app set e2e-sec --prune=false --prune-volumes=false >/dev/null 2>&1
+check "app set: =false turns them off again, a manual policy said so" '"$BIN" app get e2e-sec | grep -q "^Sync policy: *manual"'
 D=$(diffjson)
 check "before the first Sync: Desired shown, Live empty" '[ -n "$(echo "$D" | field desired)" ] && [ -z "$(echo "$D" | field live)" ]'
 check "Desired is the compose file exactly as in Git" '[ "$(echo "$D" | field desired)" = "$(cat "$REPO/sec/compose.yaml")" ]'
@@ -71,6 +81,10 @@ if script --version 2>/dev/null | grep -q util-linux; then
   check "login on a terminal asks for the token without echoing it, and keeps it (M7-04 finding 54)" \
     '! echo "$out" | grep -qF "$OMEGACD_TOKEN" && env -u OMEGACD_TOKEN -u OMEGACD_SERVER -u XDG_CONFIG_HOME HOME="$H" "$BIN" app list >/dev/null || { echo "$out" | tail -3; false; }'
 fi
+
+"$BIN" app set e2e-sec --auto-sync --self-heal >/dev/null 2>&1
+check "app set: Auto-Sync and Self-Heal on together (M7-11)" '"$BIN" app get e2e-sec | grep -q "^Sync policy: *auto-sync, self-heal$"'
+"$BIN" app set e2e-sec --auto-sync=false --self-heal=false >/dev/null 2>&1
 
 check "the logs are at debug and hold no secret (Q62)" 'grep -q level=DEBUG "$T/server.log" && ! grep -qF -e sup3r-s3cret-value -e "$ADMIN_FIRST_PW" -e "$ADMIN_PW" -e "$OMEGACD_TOKEN" "$T/server.log" "$AGENT_LOG"'
 

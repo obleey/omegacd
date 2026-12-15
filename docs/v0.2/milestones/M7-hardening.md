@@ -251,7 +251,7 @@ Source Server runs standalone; nothing listens on a non-loopback port 8080 after
 (deploy-compose, systemd, import) cover it; the gate is green.
 
 ### M7-11 · Sync Policy from the CLI (app set)
-**Status:** todo
+**Status:** done (2026-12-15)
 **Depends on:** M7-10
 
 Found on 2026-12-13 in the real-world run (#62): the CLI can't change an Application's Sync Policy. Turning on

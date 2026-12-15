@@ -94,6 +94,7 @@ func init() { // init breaks the cycle commands → run funcs → flags → comm
 		"app create":         {"app create NAME --repo URL [--path P] [--revision R] [--file F]... [--profile P]... [--host H] [--kind apps] [--auto-sync] [--self-heal] [--prune [--prune-volumes]] [--adopt] [--work-dir PATH]\n  app create -f app.yaml", (*CLI).appCreate},
 		"app delete":         {"app delete NAME [--cascade=false | --volumes | --forget] [--yes]", (*CLI).appDelete},
 		"app sync":           {"app sync NAME [--prune] [--wait] [--no-health] [--timeout 10m]", (*CLI).appSync},
+		"app set":            {"app set NAME [--auto-sync[=false]] [--self-heal[=false]] [--prune[=false]] [--prune-volumes[=false]]   (an Application made by hand: a Child's policy is in Git)", (*CLI).appSet},
 		"app refresh":        {"app refresh NAME", (*CLI).appRefresh},
 		"app diff":           {"app diff NAME", (*CLI).appDiff},
 		"app history":        {"app history NAME", (*CLI).appHistory},
@@ -119,7 +120,7 @@ func init() { // init breaks the cycle commands → run funcs → flags → comm
 	}
 }
 
-var order = []string{"login", "logout", "version", "keygen", "source-certs", "import", "app list", "app get", "app create", "app delete", "app sync", "app refresh",
+var order = []string{"login", "logout", "version", "keygen", "source-certs", "import", "app list", "app get", "app create", "app set", "app delete", "app sync", "app refresh",
 	"app diff", "app history", "app cancel", "app rollback", "app wait", "app logs", "app export", "host list", "host add", "host approve", "host rotate", "host allow", "host unlock", "host rename", "host delete",
 	"host key show", "secrets init", "secrets rekey", "secrets key add", "secrets key list", "secrets key remove"}
 
