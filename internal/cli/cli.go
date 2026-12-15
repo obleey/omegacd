@@ -598,7 +598,7 @@ func statusColor(s string) string {
 	switch s {
 	case "Synced", "Healthy", "Succeeded", "true":
 		return green
-	case "OutOfSync", "Progressing", "Running":
+	case "OutOfSync", "Progressing", "Running", "Deleting":
 		return yellow
 	case "Degraded", "Failed", "Missing", "false":
 		return red

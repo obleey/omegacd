@@ -896,3 +896,16 @@ func TestSyncWaitTimesOutMidRequest(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 }
+
+// M7-04 finding 73: an Application waiting for its Host's Agent to remove it says so, in the list and in get.
+func TestDeletingShown(t *testing.T) {
+	gone := domain.AppView{Application: domain.Application{Name: "web", Kind: "compose", Host: "edge", Deleting: "containers"},
+		SyncStatus: domain.Synced, Health: domain.Healthy, HostOffline: true}
+	_, srv := newAPI(t, map[string]any{"GET /api/apps": []domain.AppView{gone}, "GET /api/apps/web": gone})
+	if r := run(t, srv, nil, "", "app", "list"); r.code != 0 || !strings.Contains(r.stdout, "Deleting") || strings.Contains(r.stdout, "Synced") {
+		t.Fatalf("list: %+v", r)
+	}
+	if r := run(t, srv, nil, "", "app", "get", "web"); r.code != 0 || !strings.Contains(r.stdout, "Deleting (waiting for Host edge to remove it)") {
+		t.Fatalf("get: %+v", r)
+	}
+}
