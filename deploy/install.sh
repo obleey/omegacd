@@ -414,9 +414,11 @@ deb() {
 	say "Installing $name…"
 	asroot env DEBIAN_FRONTEND=noninteractive apt-get install -y -q "$tmp/$name" >"$tmp/apt.log" 2>&1 ||
 		{ tail -5 "$tmp/apt.log" >&2; die "apt could not install $name"; }
-	# what the package did: settings moved, certificates made (Q395, Q398); its colors, as apt gave dpkg a terminal, only
-	# where this output has them (Q432)
-	grep 'omegacd: ' "$tmp/apt.log" | if colors 1; then cat; else sed "s/$(printf '\033')\[[0-9;]*m//g"; fi || true
+	# what the package did: settings moved (Q395); its colors, as apt gave dpkg a terminal, only where this output has
+	# them (Q432). Its Control Plane's lines (where it listens, the Source Server's certificates) not: this installs an
+	# Agent (M7-04 finding 68, Q472; apt install of the package itself still shows them)
+	grep 'omegacd: ' "$tmp/apt.log" | grep -v -e 'its Control Plane' -e "the Source Server's certificates" |
+		if colors 1; then cat; else sed "s/$(printf '\033')\[[0-9;]*m//g"; fi || true
 	ok "installed $name"
 }
 
