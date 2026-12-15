@@ -136,6 +136,14 @@ func (c *CLI) appSet(ctx context.Context, args []string) error {
 		return err
 	}
 	a := v.Application
+	// a sub-option goes off with its option, as in the UI (Q479): unless given itself, which the server then refuses
+	var also []string
+	if given["auto-sync"] && !*autoSync && !given["self-heal"] && a.SelfHeal {
+		a.SelfHeal, also = false, append(also, "Self-Heal off with Auto-Sync")
+	}
+	if given["prune"] && !*prune && !given["prune-volumes"] && a.PruneVolumes {
+		a.PruneVolumes, also = false, append(also, "Prune volumes off with Prune")
+	}
 	for name, set := range map[string]struct {
 		to *bool
 		v  bool
@@ -151,6 +159,9 @@ func (c *CLI) appSet(ctx context.Context, args []string) error {
 		return c.printJSON(v)
 	}
 	fmt.Fprintf(c.Stdout, "%s: Sync policy %s\n", v.Name, policyOf(v.Application))
+	if len(also) > 0 {
+		fmt.Fprintf(c.Stdout, "(%s)\n", strings.Join(also, "; "))
+	}
 	return nil
 }
 

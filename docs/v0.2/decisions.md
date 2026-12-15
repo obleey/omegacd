@@ -1571,8 +1571,11 @@ Docker, then rebuilt with rootful Docker for rows 2, 3, 6 and 8 again. All passe
 ## Sync Policy from the CLI (M7-11, 2026-12-15)
 
 Built as grilled (Q421–Q425). Two notes from building it:
-- Q422's rules are checked where people set a policy, the API's create and update: an Application from Git keeps
-  being taken as written (Prune volumes without Prune dropped, Self-Heal without Auto-Sync inert), so a definitions
-  file that worked before still does.
+- **Q479** Q422 rested on a wrong reading of the UI: its switch kept Self-Heal on, inactive, when Auto-Sync went off
+  (its form didn't check at all). Now one rule, as Prune volumes already had: turning Auto-Sync off turns Self-Heal
+  off, in the switch, the form (Self-Heal disabled without Auto-Sync) and `app set --auto-sync=false`, which says
+  so; the API's create and update refuse Self-Heal without Auto-Sync and Prune volumes without Prune. An Application
+  from Git keeps being taken as written (Prune volumes without Prune dropped, Self-Heal without Auto-Sync inert), so a
+  definitions file that worked before still does.
 - Q423: a Child Application doesn't know its single definitions file (its App of Apps reads every one in its path), so
   the refusal names the App of Apps and that path in its repository.

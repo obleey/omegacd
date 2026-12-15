@@ -946,6 +946,18 @@ func TestAppSet(t *testing.T) {
 	if r := run(t, srv, nil, "", "app", "set", "gone", "--prune"); r.code != 1 {
 		t.Fatalf("unknown app: %+v", r)
 	}
+	// Q479: --auto-sync=false and --prune=false take their sub-option along, saying so
+	on := domain.AppView{Application: domain.Application{Name: "on", AutoSync: true, SelfHeal: true, Prune: true, PruneVolumes: true}}
+	f2, s2 := newAPI(t, map[string]any{"GET /api/apps/on": on, "PUT /api/apps/on": domain.AppView{Application: domain.Application{Name: "on"}}})
+	if r := run(t, s2, nil, "", "app", "set", "on", "--auto-sync=false", "--prune=false"); r.code != 0 ||
+		!strings.Contains(r.stdout, "(Self-Heal off with Auto-Sync; Prune volumes off with Prune)") {
+		t.Fatalf("sub-options: %+v", r)
+	}
+	var off domain.Application
+	json.Unmarshal([]byte(f2.bodies[len(f2.bodies)-1]), &off)
+	if off.AutoSync || off.SelfHeal || off.Prune || off.PruneVolumes {
+		t.Fatalf("sent %+v", off)
+	}
 	manual := domain.AppView{Application: domain.Application{Name: "m"}}
 	_, m := newAPI(t, map[string]any{"GET /api/apps/m": manual})
 	if r := run(t, m, nil, "", "app", "get", "m"); !strings.Contains(r.stdout, "manual (no Auto-Sync, Self-Heal or Prune)") {

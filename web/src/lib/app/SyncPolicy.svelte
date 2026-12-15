@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { policyPatch } from '../policy.ts';
 	import { slide } from 'svelte/transition';
 	import { api, enc, type AppView } from '../api.ts';
 	import { putApp } from '../live.svelte.ts';
@@ -18,8 +19,8 @@
 	// Optimistic: flip locally, send the full Application, roll back on error.
 	async function set(f: Field, v: boolean) {
 		const before = app;
-		// Prune volumes is a sub-option of Prune: turning Prune off turns it off too
-		const patch = f === 'prune' && !v ? { prune: false, pruneVolumes: false } : { [f]: v };
+		// a sub-option goes off with its option: Prune volumes with Prune, Self-Heal with Auto-Sync (Q479)
+		const patch = policyPatch(f, v);
 		saving = f;
 		putApp({ ...app, ...patch });
 		try {

@@ -84,7 +84,9 @@ fi
 
 "$BIN" app set e2e-sec --auto-sync --self-heal >/dev/null 2>&1
 check "app set: Auto-Sync and Self-Heal on together (M7-11)" '"$BIN" app get e2e-sec | grep -q "^Sync policy: *auto-sync, self-heal$"'
-"$BIN" app set e2e-sec --auto-sync=false --self-heal=false >/dev/null 2>&1
+out=$("$BIN" app set e2e-sec --auto-sync=false 2>&1)
+check "app set: Auto-Sync off takes Self-Heal along, saying so (Q479)" \
+  'echo "$out" | grep -q "Self-Heal off with Auto-Sync" && "$BIN" app get e2e-sec | grep -q "^Sync policy: *manual"'
 
 check "the logs are at debug and hold no secret (Q62)" 'grep -q level=DEBUG "$T/server.log" && ! grep -qF -e sup3r-s3cret-value -e "$ADMIN_FIRST_PW" -e "$ADMIN_PW" -e "$OMEGACD_TOKEN" "$T/server.log" "$AGENT_LOG"'
 
