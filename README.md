@@ -791,7 +791,7 @@ omegacd secrets rekey                      # in your checkout: rules and secret 
 | `host rename NAME NEW` | rename a Host no Application uses; its Agent reconnects under the new name |
 | `host rotate NAME`, `host unlock NAME`, `host delete NAME` | a new signing key for the connected Agent; let a Host locked by two connections with its key connect again; delete a Host, revoking its Agent's key |
 | `host key show HOST` | the public half of its Host Key; the private half never leaves the Host |
-| `backup FILE` | the Control Plane's backup: the database and the encrypted Git credentials, no key; owner-only, never overwrites a file |
+| `backup FILE` | the Control Plane's backup: the database, and the encrypted Git credentials with the built-in Source Server (it says where a standalone one keeps them), no key; owner-only, never overwrites a file |
 | `keygen [--out FILE]` | a new age key, like `age-keygen`, by default where `sops` reads keys (a key there already is kept); `--out -` prints it; works offline, never overwrites a file |
 | `secrets key add NAME age1… [--host H]...`, `secrets key list`, `secrets key remove NAME` | the people's public keys Hosts' secrets are encrypted for, each for all Hosts or the ones named |
 | `secrets init --host NAME [--path DIR]... [--repo-url URL] [--host-only]` | in your checkout: a `.sops.yaml` rule per Application of the Host, for its Host Key and the people's keys covering it |

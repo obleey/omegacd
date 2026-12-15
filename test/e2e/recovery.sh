@@ -80,7 +80,7 @@ out=$("$BIN" backup "$T/backup.tar" 2>&1)
 check "omegacd backup writes an owner-only tar during a Sync" '[ "$(stat -c %a "$T/backup.tar" 2>/dev/null || stat -f %Lp "$T/backup.tar")" = 600 ]'
 check "with the database and the encrypted Git credentials, no key (Q114)" \
   '[ "$(tar -tf "$T/backup.tar" | sort | tr "\n" " ")" = "credentials.age omegacd.db " ] && ! tar -xOf "$T/backup.tar" credentials.age | grep -q "$GITPW"'
-check "saying which keys to keep apart, and why (Q115)" 'echo "$out" | grep -q "Master Key" && echo "$out" | grep -q "source.key"'
+check "saying what it holds and which keys to keep apart, and why (Q115, M7-04 finding 74)" 'echo "$out" | grep -q "the database and the encrypted Git credentials" && echo "$out" | grep -q "Master Key" && echo "$out" | grep -q "source.key"'
 check "the backup is logged, never its contents" 'grep -q "msg=\"backup taken\" component=api via=token" "$T/server.log"'
 "$BIN" app wait rec-web --sync --timeout 2m >/dev/null 2>&1
 WEB=$(ctr rec-web)

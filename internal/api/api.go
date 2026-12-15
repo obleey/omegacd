@@ -40,7 +40,7 @@ type Config struct {
 	// TrustedProxies may set X-Forwarded-For; see ParseTrustedProxies.
 	TrustedProxies []netip.Prefix
 	Agents         *agents.Hub // the Agents' connections; nil: none are accepted
-	// Backup writes the backup tar (Q114): the database and the encrypted Git credentials, never a key; nil: none
+	// Backup writes the backup tar (Q114): the database, and the encrypted Git credentials with an in-process Source Server; never a key; nil: none
 	Backup func(ctx context.Context, w io.Writer) error
 	// InitialPasswordFile holds the admin's first password, deleted when it is changed (Q300); empty: none
 	InitialPasswordFile string
