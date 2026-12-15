@@ -558,19 +558,24 @@ user `omegacd-agent` made by hand, the user ones into `~/.config/systemd/user/`,
 
 ### Rootless Docker
 
-An Agent on rootless Docker runs as you, with your own Docker; nothing of it runs as root. On Debian or Ubuntu, as root
-and then as yourself (elsewhere, [Docker's guide](https://docs.docker.com/engine/security/rootless/)):
+An Agent on rootless Docker runs as you, with your own Docker; nothing of it runs as root. On Debian 13 or Ubuntu
+24.04, from Docker's own repository (its [guide](https://docs.docker.com/engine/security/rootless/) for the rest;
+the distributions' `docker.io` differ: Ubuntu's lacks the rootless setup tool), as root and then as yourself:
 
 ```sh
 # as root
-apt-get install docker.io docker-compose rootlesskit slirp4netns uidmap dbus-user-session   # Debian 13 / Ubuntu 24.04
+apt-get install -y ca-certificates curl uidmap dbus-user-session
+. /etc/os-release
+install -m 0755 -d /etc/apt/keyrings
+curl -fsSL "https://download.docker.com/linux/$ID/gpg" -o /etc/apt/keyrings/docker.asc
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/$ID $VERSION_CODENAME stable" >/etc/apt/sources.list.d/docker.list
+apt-get update
+apt-get install -y docker-ce docker-ce-cli containerd.io docker-ce-rootless-extras docker-compose-plugin
 systemctl disable --now docker.service docker.socket   # the rootful Docker the package started
-usermod --add-subuids 100000-165535 --add-subgids 100000-165535 YOU                          # if /etc/subuid has none for YOU
 loginctl enable-linger YOU                             # your Docker and Agent start at boot, without a login
-# as YOU
-PATH=/usr/share/docker.io/contrib:$PATH dockerd-rootless-setuptool.sh install   # Debian's package keeps it there
-systemctl --user enable docker                          # if the tool stopped before it (it looks for docker beside itself)
-docker -H unix://$XDG_RUNTIME_DIR/docker.sock info --format '{{.SecurityOptions}}'  # name=rootless
+# as YOU (grep YOU /etc/subuid shows a range: Debian and Ubuntu give each new user one)
+dockerd-rootless-setuptool.sh install                  # your Docker as a user unit, enabled
+docker -H "unix://$XDG_RUNTIME_DIR/docker.sock" info --format '{{.SecurityOptions}}'   # name=rootless
 ```
 
 Then `install.sh` agent mode as yourself; it finds rootless Docker (a rootful one only while its service runs) and
