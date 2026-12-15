@@ -1560,3 +1560,10 @@ Docker, then rebuilt with rootful Docker for rows 2, 3, 6 and 8 again. All passe
   as the UI does.
 - **Q476** (74) `omegacd backup` says what the tar holds: the Git credentials only with the built-in Source Server,
   else where the standalone one keeps them.
+- **Q477** The tracker tidied (2026-12-15): #44 (M4-05, done in PR #125) closed; a milestone **After v0.2** holds the
+  deferred tickets, reopened where they had been closed (#56 M6-04 Kubernetes, #87 M6-07 and #88 M7-06 RHEL family,
+  #126 M4-12 Ubuntu 26.04); milestones M1–M6 closed; #9 closed (fixed by M6-05, Q323, Q324).
+- **Q478** The order to v0.2.0: the 67–74 fixes, rc.6 and row 16a; M7-11 (`app set`) and M7-13 (UI sessions), small
+  and decided, M7-13 changing the UI; M7-12 (HTTPS and proxies); M8-01–M8-04 and the toasts (#191) on the final
+  behavior; M7-05 (docs and screenshots of the finished UI); M7-08 (the security review of the finished product); row
+  15 (a week of normal use) on that rc; M8-05 (release notes) and M8-06 (v0.2.0). M7-07 (Forgejo) whenever suits.
