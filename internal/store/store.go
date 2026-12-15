@@ -168,6 +168,9 @@ END;
 `, `
 -- M7-04 (Q383): the machine each Host's Agent runs on, as the sha256 of its machine ID: one Agent per machine
 ALTER TABLE hosts ADD COLUMN machine TEXT NOT NULL DEFAULT '';
+`, `
+-- M7-13 (Q430): a UI session's end, its login plus sessionMax, active or not; 0: one from before, idle only
+ALTER TABLE sessions ADD COLUMN ends_at INTEGER NOT NULL DEFAULT 0;
 `}
 
 type Store struct {
@@ -1084,23 +1087,32 @@ func (s *Store) SetAdminPassword(ctx context.Context, hash string, mustChange bo
 
 // ---- sessions ----
 
-func (s *Store) CreateSession(ctx context.Context, tokenHash string, expires time.Time) error {
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at <= ?`, time.Now().UnixNano()); err != nil {
+func (s *Store) CreateSession(ctx context.Context, tokenHash string, expires, ends time.Time) error {
+	now := time.Now().UnixNano()
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at <= ? OR (ends_at > 0 AND ends_at <= ?)`, now, now); err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions (hash, expires_at) VALUES (?, ?)`, tokenHash, toUnix(expires))
+	if ends.Before(expires) {
+		expires = ends
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions (hash, expires_at, ends_at) VALUES (?, ?, ?)`,
+		tokenHash, toUnix(expires), toUnix(ends))
 	return mapErr(err)
 }
 
+// GetSession is a live session's expiry: never past its end (Q430).
 func (s *Store) GetSession(ctx context.Context, tokenHash string) (time.Time, error) {
 	var exp int64
-	err := s.db.QueryRowContext(ctx, `SELECT expires_at FROM sessions WHERE hash = ? AND expires_at > ?`,
-		tokenHash, time.Now().UnixNano()).Scan(&exp)
+	now := time.Now().UnixNano()
+	err := s.db.QueryRowContext(ctx, `SELECT expires_at FROM sessions WHERE hash = ? AND expires_at > ? AND (ends_at = 0 OR ends_at > ?)`,
+		tokenHash, now, now).Scan(&exp)
 	return fromUnix(exp), mapErr(err)
 }
 
+// ExtendSession slides a session's expiry, never past its end (Q430).
 func (s *Store) ExtendSession(ctx context.Context, tokenHash string, expires time.Time) error {
-	return affected(s.db.ExecContext(ctx, `UPDATE sessions SET expires_at = ? WHERE hash = ?`, toUnix(expires), tokenHash))
+	return affected(s.db.ExecContext(ctx, `UPDATE sessions SET expires_at = CASE WHEN ends_at > 0 THEN MIN(?, ends_at) ELSE ? END WHERE hash = ?`,
+		toUnix(expires), toUnix(expires), tokenHash))
 }
 
 func (s *Store) DeleteSession(ctx context.Context, tokenHash string) error {

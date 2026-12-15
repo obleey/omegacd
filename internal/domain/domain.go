@@ -637,7 +637,8 @@ type Store interface {
 	SetAdminPassword(ctx context.Context, hash string, mustChange bool) error
 
 	// UI sessions keyed by sha256 hex of the cookie value. CreateSession also purges expired sessions.
-	CreateSession(ctx context.Context, tokenHash string, expires time.Time) error
+	// ends: the session's end however active it is (login + sessionMax, Q430); expires slides, never past it.
+	CreateSession(ctx context.Context, tokenHash string, expires, ends time.Time) error
 	GetSession(ctx context.Context, tokenHash string) (expires time.Time, err error) // ErrNotFound if missing or expired
 	ExtendSession(ctx context.Context, tokenHash string, expires time.Time) error
 	DeleteSession(ctx context.Context, tokenHash string) error

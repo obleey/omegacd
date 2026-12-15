@@ -1582,3 +1582,14 @@ Built as grilled (Q421–Q425). Two notes from building it:
 - **Q480** (M7-04 finding 75) `app delete --forget` on a Child Application still in Git is refused, as a plain delete
   is: its App of Apps would create it again at its next Sync, on an offline Host in a loop. Not while that App of Apps
   is being deleted: forgetting a child on a Host gone for good is how its delete finishes.
+
+## UI sessions (M7-13, 2026-12-15)
+
+Built as grilled (Q429, Q430). How:
+- The UI marks the API requests it makes within a minute of a click, a key or a back/forward navigation
+  (`X-Omegacd-Active`); only those slide a session, to `sessionIdle` from now, never past its end (the login plus
+  `sessionMax`, kept with the session in the database). Polling alone doesn't, so an idle tab's next request gets a
+  401 and the UI's login page.
+- An open stream (the live events, followed logs) checks its session every 15 s without sliding it and ends with it,
+  so an idle tab doesn't keep receiving live state.
+- Sessions from before the upgrade have no end: idle only, nobody logged out by the upgrade.

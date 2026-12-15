@@ -196,6 +196,14 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	sessionIdle, err := positiveDuration("OMEGACD_SESSION_IDLE", "30m")
+	if err != nil {
+		return err
+	}
+	sessionMax, err := positiveDuration("OMEGACD_SESSION_MAX", "12h")
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(dataDir, 0o750); err != nil {
 		return fmt.Errorf("data dir: %w (set OMEGACD_DATA to a folder this user owns or can create)", err)
 	}
@@ -292,6 +300,8 @@ func run(log *slog.Logger) error {
 			TrustedProxies:      proxies,
 			UI:                  ui,
 			InitialPasswordFile: passwordFile,
+			SessionIdle:         sessionIdle,
+			SessionMax:          sessionMax,
 			Log:                 log.With("component", "api"),
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
@@ -481,6 +491,17 @@ func pollInterval(v string) (time.Duration, error) {
 	d, err := time.ParseDuration(cmp.Or(strings.TrimSpace(v), "3m"))
 	if err != nil || d < 0 {
 		return 0, fmt.Errorf("OMEGACD_POLL_INTERVAL must be a duration like 3m, or 0 to turn polling off, not %q", v)
+	}
+	return d, nil
+}
+
+// positiveDuration reads the environment variable name, a Go duration above 0 (def when unset): the UI sessions'
+// limits (Q429, Q430).
+func positiveDuration(name, def string) (time.Duration, error) {
+	v := os.Getenv(name)
+	d, err := time.ParseDuration(cmp.Or(strings.TrimSpace(v), def))
+	if err != nil || d <= 0 {
+		return 0, fmt.Errorf("%s must be a duration above 0 like %s, not %q", name, def, v)
 	}
 	return d, nil
 }

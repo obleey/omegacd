@@ -53,6 +53,8 @@ var Sections = []Section{
 			Help: "reverse proxies (IPs, CIDRs, a list) whose X-Forwarded-For is believed"},
 		{Key: "historyKeep", Env: "OMEGACD_HISTORY_KEEP", Unset: "all", Help: "Sync Operations kept per Application, the deployed one always"},
 		{Key: "historyMaxAge", Env: "OMEGACD_HISTORY_MAX_AGE", Unset: "forever", Help: "older Sync Operations are deleted (a Go duration, e.g. 720h)"},
+		{Key: "sessionIdle", Env: "OMEGACD_SESSION_IDLE", Default: "30m", Help: "a UI session ends after so long without a user action; the UI's polling doesn't count"},
+		{Key: "sessionMax", Env: "OMEGACD_SESSION_MAX", Default: "12h", Help: "a UI session ends so long after its login, active or not; API tokens keep their own expiry"},
 		{Key: "sshKnownHosts", Env: "OMEGACD_SSH_KNOWN_HOSTS", Default: "/etc/omegacd/known_hosts",
 			Help: "Git servers' host keys, for Git over SSH (in-process Source Server)"},
 		{Key: "sourceServer", Env: "OMEGACD_SOURCE_SERVER", Unset: "in-process", Help: "https://host:port of a standalone Source Server"},

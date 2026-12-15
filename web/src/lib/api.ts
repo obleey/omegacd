@@ -1,3 +1,4 @@
+import { activeHeaders } from './activity.ts';
 import { conn } from './conn.svelte.ts';
 import { goto } from '$app/navigation';
 
@@ -254,7 +255,7 @@ export class OfflineError extends ApiError {
 }
 
 export async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
-	const headers: Record<string, string> = { Accept: 'application/json' };
+	const headers: Record<string, string> = { Accept: 'application/json', ...activeHeaders() };
 	if (method !== 'GET') headers['X-Requested-With'] = 'omegacd';
 	if (body !== undefined) headers['Content-Type'] = 'application/json';
 	let res: Response;
