@@ -90,6 +90,28 @@ check "install.sh refuses an argument other than full or agent (M7-04 finding 39
 out=$(env -u OMEGACD_MODE OMEGACD_VERSION=v0.0.0-e2e OMEGACD_AGENT_CONTROL_PLANE=https://cp.example OMEGACD_AGENT_INVITE=x OMEGACD_AGENT_ENGINE=none \
   sh "$ROOT/deploy/install.sh" agent 2>&1 </dev/null); rc=$?
 check "and takes the mode from one: agent (M7-04 finding 39)" '[ $rc -ne 0 ] && echo "$out" | grep -q "engine none not found here"'
+# a user who can't use rootful Docker's socket (nobody): not offered it for a container, told why when naming it
+if [ "$(uname)" = Linux ] && [ -S /var/run/docker.sock ] && sudo -n true 2>/dev/null; then
+  nob() { sudo -u nobody env HOME=/nonexistent OMEGACD_VERSION=v0.0.0-e2e OMEGACD_MODE=agent OMEGACD_AGENT_INSTALL=container \
+    OMEGACD_AGENT_CONTROL_PLANE=https://cp.example OMEGACD_AGENT_INVITE=x "$@" sh -s < "$ROOT/deploy/install.sh" 2>&1; }
+  out=$(nob OMEGACD_AGENT_ENGINE=docker); rc=$?
+  check "install.sh: rootful Docker named for a container by a user who can't use it, refused saying how (M7-04 findings 59, 60)" \
+    '[ $rc -ne 0 ] && echo "$out" | grep -q "nobody can.t use Docker (/var/run/docker.sock): add it to the docker group"'
+  if command -v podman >/dev/null; then
+    out=$(nob)
+    check "and not chosen for it: Podman is (M7-04 finding 59)" 'echo "$out" | grep -q "Installing the Agent v0.0.0-e2e for podman (container)"'
+  fi
+fi
+# rootful Docker stopped, its socket file left (disabled for a rootless one): not an engine (M7-04 finding 64); a
+# systemctl saying every unit is inactive stands in for it, and an install folder under a file (not even root can make
+# it) stops install.sh before it writes anything
+if [ "$(uname)" = Linux ] && [ -S /var/run/docker.sock ]; then
+  mkdir -p "$T/stopped" && printf '#!/bin/sh\nexit 3\n' > "$T/stopped/systemctl" && chmod +x "$T/stopped/systemctl" && touch "$T/afile"
+  out=$(env PATH="$T/stopped:$PATH" OMEGACD_AGENT_DIR="$T/afile/agent" OMEGACD_VERSION=v0.0.0-e2e OMEGACD_MODE=agent OMEGACD_AGENT_INSTALL=container \
+    OMEGACD_AGENT_CONTROL_PLANE=https://cp.example OMEGACD_AGENT_INVITE=x sh "$ROOT/deploy/install.sh" 2>&1 </dev/null)
+  check "install.sh: rootful Docker whose service is stopped isn't an engine, its socket file left (M7-04 finding 64)" \
+    '! echo "$out" | grep -q "for docker (" && echo "$out" | grep -qE "for (rootless-docker|podman) \(|no container engine found" || { echo "$out" | tail -5; false; }'
+fi
 
 # the Control Plane's folder: on Linux in one only root may write to, as /opt is (M7-04 row 1)
 if [ "$(uname)" = Linux ]; then docker run --rm -v "$T:$T" busybox:1.38 mkdir "$T/opt" && CPD=$T/opt/omegacd; fi
@@ -318,9 +340,9 @@ rootless() {
   "$BIN" app create web$n --repo http://git.localhost/$U/deploy.git --path web --host box$n >/dev/null
   out=$("$BIN" app sync web$n --wait --timeout 3m 2>&1); rc=$?
   check "$engine: and deploys through the user's engine" '[ $rc -eq 0 ] && [ -f "$RT/omegacd-e2e$n/web$n/conf.txt" ] || { echo "$out" >&2; rlog | tail -5 >&2; false; }'
-  check "$engine: restart: always, and its work dir made at boot by the user's systemd (M7-04 findings 37, 38)" \
-    '[ "$(DOCKER_HOST=$sock docker inspect -f "{{.HostConfig.RestartPolicy.Name}}" e2e-agent$n-agent-1)" = always ] &&
-     grep -qx "d $RT/omegacd-e2e$n 0750 - - -" ~/.config/user-tmpfiles.d/omegacd-agent.conf'
+  check "$engine: restart: always; on Podman its work dir made at boot by podman-restart, Docker makes its own (M7-04 findings 37, 38, 62)" \
+    '[ "$(DOCKER_HOST=$sock docker inspect -f "{{.HostConfig.RestartPolicy.Name}}" e2e-agent$n-agent-1)" = always ] && [ ! -e ~/.config/user-tmpfiles.d/omegacd-agent.conf ] &&
+     { [ "$ie" != podman ] || grep -qx "ExecStartPre=/bin/mkdir -p -m 0750 $RT/omegacd-e2e$n" ~/.config/systemd/user/podman-restart.service.d/omegacd.conf; }'
 }
 if [ "$(uname)" = Linux ] && { [ -S "${PODMAN#unix://}" ] || [ -n "${OMEGACD_TEST_ALL:-}" ]; }; then
   rootless "rootless Podman" p "$PODMAN" http://127.0.0.1:18080 podman

@@ -1472,3 +1472,59 @@ The gate on `62b9ab3` failed three targets with "exited with 1" and no failing t
   too, so a connection lost during either doesn't fail them.
 - **Q454** Overnight, the gate runs as `caffeinate -s make gate` with the lid open: `-s` keeps the Mac awake on AC
   with the display off; a closed lid sleeps anyway without an external display.
+
+## Real-world run on rc.4, findings 59–63 (M7-04, 2026-12-14)
+
+rw-host's Agent moved from its user unit into a container on rootless Podman with rc.4's `install.sh`, then a real
+reboot: the Agent didn't come back (62).
+
+- **Q456** (finding 62) A user's `systemd-tmpfiles-setup.service` may be disabled (rw-host's was), so
+  `~/.config/user-tmpfiles.d` never ran and Podman couldn't start the Agent's container at boot (its work dir, a bind
+  mount's source, missing), which `SuccessExitStatus=125` hid. `install.sh` makes the work dir in the
+  `podman-restart` drop-in instead (`ExecStartPre=/bin/mkdir -p -m 0750 WORKDIR`), and the drop-in logs when the
+  Agent's container isn't running after it, without failing the unit (failing it would stop the containers it started,
+  finding 43). The simulated reboot no longer runs tmpfiles; the gate's real reboot covers a container Agent on
+  rootless Podman.
+- **Q457** (findings 59, 60) `install.sh` doesn't choose rootful Docker for a container Agent when this user can't use
+  its socket (not in the docker group, not root): the next engine is the default. Named anyway, it's refused saying
+  how: the docker group, sudo, or another engine. "Checking Docker…" checks the engine answers (`docker info`).
+- **Q458** (finding 61) With keys in both the systemd unit's state and the container's volume, `install.sh` refuses,
+  naming both fingerprints and how to remove each, instead of starting a second Agent.
+- **Q459** (finding 63) `podman compose`'s banner silenced (`PODMAN_COMPOSE_WARNING_LOGS=false`); after a move or an
+  upgrade, an Agent the Control Plane approved already, `install.sh` says there's nothing to approve: it waits up to
+  15 s for the Agent's log to say approved or waiting for an admin.
+- **Q464** (finding 64, found on rw-nat, Q463) Rootful Docker disabled for a rootless one leaves its socket file:
+  `install.sh` took it for an engine, installed the system unit and its Agent enrolled with no engine. Rootful Docker
+  counts only while `docker.service` or `docker.socket` is active (where systemd is).
+- **Q465** The README gets a "Rootless Docker" section: Debian's and Ubuntu's packages, rootful Docker disabled, the
+  user's subordinate IDs and lingering, Docker's setup tool with Debian's contrib folder on `PATH`, and its user unit
+  enabled where the tool stops before it.
+- **Q463** A Host behind NAT for real: an OrbStack machine on the maintainer's Mac (`omegacd-nat`, Debian 13 arm64,
+  rootless Docker), enrolled into rw-cp as `rw-nat`. On rc.4: the .deb user unit by `install.sh`, an app with a
+  secret and a bind-mounted file, and through a restart of the machine (the restore unit before Docker, the app back
+  with its files, the Agent reconnected): ✅ but for 64.
+- **Q466** (finding 65, on rw-nat) A move carries the other install's agent settings that mean the same in both
+  (`controlPlane`, `cacheRevisions`, `logLevel`, `workDirAllow`), the ones given over them; others it sets are named,
+  not carried (a path such as `caFile`; `dockerHost` is each install's own). Moving into the user unit, the keys moved
+  before the settings were checked, so a refusal left no Agent running: they move only once the settings hold.
+- rw-nat on rc.4 (Q463): moved from the user unit into a container on rootless Docker and through a restart (the
+  Agent's container started by Docker, the files restored, the app recreated, reconnected) ✅; both directions again
+  with this branch's install.sh, the address carried ✅.
+- A restore with the files missing recreates the app's containers (`internal/agent/offline.go`), so bind mounts
+  re-attach to the restored files: by design, not a finding.
+
+## The retest before v0.2.0 (M7-04, 2026-12-14)
+
+Findings 36–63 changed install.sh, the .deb, the Agent's move and reboot, import and login: the rc.1–rc.3 results no
+longer prove the release.
+
+- **Q460** Frozen at rc.5 (findings 44–63): only fixes for what the retest finds go in after it. First the current
+  machines upgrade from rc.4 to rc.5 (`install.sh` on both, the Control Plane through Git: rows 11, 16a), as real
+  installs do, with what they carry (a moved Agent, an imported stack). Then a clean slate: `make rw-down`,
+  `make rw-up`, rows 1–14 and 16 from the README only, rootless Docker on the Host, each recorded in TESTING.md with
+  its date and rc. A finding: a fix, a new rc, its row run again and every row whose code the fix touched (an
+  install.sh or .deb fix: rows 1, 2, 11). Row 15, a week of normal use, last on those machines; its rc becomes v0.2.0.
+- **Q461** The current machines are deleted once the rc.5 upgrade on them has passed.
+- **Q462** The clean slate outside the machines too: a new repository `omegacd-realworld-2` (the old one kept as the
+  record), its webhook and deploy key made by the README's steps, the Cloudflare DNS record pointed at the new rw-cp by
+  the maintainer, a new `omegacd login`; the maintainer's age key stays.

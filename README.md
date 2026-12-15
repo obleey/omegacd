@@ -500,13 +500,13 @@ machine (a private CA: `caFile:` in `omegacd.yaml`, with the file mounted); or r
 [user unit](#the-agent-with-systemd) instead.
 
 To come back after a reboot, a rootless engine needs lingering (`loginctl enable-linger`), and the work dir, in RAM,
-made again at boot: Docker makes a missing bind mount's source, Podman doesn't, so a line `d /run/user/1000/omegacd 0750 - - -`
-in `~/.config/user-tmpfiles.d/omegacd-agent.conf` makes it. On **Podman**, `podman compose up -d` instead, with a
-Compose provider (`docker-compose-v2` on Ubuntu, `docker-compose` on Debian, or `podman-compose`); its
-`podman-restart.service` starts the containers with `restart: always` at boot, so enable it, with a drop-in
-`SuccessExitStatus=125` (`~/.config/systemd/user/podman-restart.service.d/`): an app that can't start before the Agent
-restores its files would otherwise fail the unit, and systemd would stop the Agent's container with it; and Podman's
-events and logs in files (see [below](#the-agent-with-systemd)). `install.sh` does all of this.
+made again at boot: Docker makes a missing bind mount's source, Podman doesn't. On **Podman**, `podman compose up -d`
+instead, with a Compose provider (`docker-compose-v2` on Ubuntu, `docker-compose` on Debian, or `podman-compose`); its
+`podman-restart.service` starts the containers with `restart: always` at boot, so enable it, with a drop-in in
+`~/.config/systemd/user/podman-restart.service.d/` that makes the work dir first
+(`ExecStartPre=/bin/mkdir -p -m 0750 /run/user/1000/omegacd`) and has `SuccessExitStatus=125`: an app that can't start
+before the Agent restores its files would otherwise fail the unit, and systemd would stop the Agent's container with
+it; and Podman's events and logs in files (see [below](#the-agent-with-systemd)). `install.sh` does all of this.
 
 ### The Agent with systemd
 
@@ -555,6 +555,26 @@ runs as you, with the unit's settings from the same file.
 
 Without the package, the units are in [`packaging/`](packaging/): the system ones into `/etc/systemd/system/` with the
 user `omegacd-agent` made by hand, the user ones into `~/.config/systemd/user/`, and the binary at `/usr/bin/omegacd`.
+
+### Rootless Docker
+
+An Agent on rootless Docker runs as you, with your own Docker; nothing of it runs as root. On Debian or Ubuntu, as root
+and then as yourself (elsewhere, [Docker's guide](https://docs.docker.com/engine/security/rootless/)):
+
+```sh
+# as root
+apt-get install docker.io docker-compose rootlesskit slirp4netns uidmap dbus-user-session   # Debian 13 / Ubuntu 24.04
+systemctl disable --now docker.service docker.socket   # the rootful Docker the package started
+usermod --add-subuids 100000-165535 --add-subgids 100000-165535 YOU                          # if /etc/subuid has none for YOU
+loginctl enable-linger YOU                             # your Docker and Agent start at boot, without a login
+# as YOU
+PATH=/usr/share/docker.io/contrib:$PATH dockerd-rootless-setuptool.sh install   # Debian's package keeps it there
+systemctl --user enable docker                          # if the tool stopped before it (it looks for docker beside itself)
+docker -H unix://$XDG_RUNTIME_DIR/docker.sock info --format '{{.SecurityOptions}}'  # name=rootless
+```
+
+Then `install.sh` agent mode as yourself; it finds rootless Docker (a rootful one only while its service runs) and
+installs the [user unit](#the-agent-with-systemd), or [the container](#the-agent-in-a-container).
 
 ## Secrets
 
