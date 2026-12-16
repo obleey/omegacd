@@ -350,7 +350,9 @@ fi
 # Q252: rootless Docker's host network has a loopback of its own, so its Agent takes the Control Plane's https:// URL,
 # here a TLS front on this server's own address with a private CA
 if [ "$(uname)" = Linux ] && { [ -S "${DOCKERR#unix://}" ] || [ -n "${OMEGACD_TEST_ALL:-}" ]; }; then
-  IP=$(hostname -I | awk '{print $1}')
+  # the default route's source: hostname -I's order isn't fixed, and a Docker bridge's gateway first (172.19.0.1 on one
+  # gate run) is, inside rootless Docker, its own network's: refused
+  IP=$(ip -4 route get 1.1.1.1 | awk '{for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1)}')
   mkdir -p "$T/tls" && (cd "$T/tls" &&
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj /CN=e2e-ca -keyout ca.key -out ca.pem &&
     openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=e2e -keyout front.key -out front.csr &&
