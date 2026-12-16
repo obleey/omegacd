@@ -58,6 +58,12 @@ check "container got the real secret" '[ "$(docker exec $(docker ps -q --filter 
 D=$(diffjson)
 check "after Sync: Live equals Desired" '[ "$(echo "$D" | field live)" = "$(echo "$D" | field desired)" ] && [ -n "$(echo "$D" | field live)" ]'
 check "Live is the deployed file as written, no secret" '! echo "$D" | grep -q sup3r && [ "$(echo "$D" | field live)" = "$(cat "$REPO/sec/compose.yaml")" ]'
+# while Synced, so Auto-Sync has nothing to start: a Sync it started would still run when the cleanup stops the Agent
+"$BIN" app set e2e-sec --auto-sync --self-heal >/dev/null 2>&1
+check "app set: Auto-Sync and Self-Heal on together (M7-11)" '"$BIN" app get e2e-sec | grep -q "^Sync policy: *auto-sync, self-heal$"'
+out=$("$BIN" app set e2e-sec --auto-sync=false 2>&1)
+check "app set: Auto-Sync off takes Self-Heal along, saying so (Q479)" \
+  'echo "$out" | grep -q "Self-Heal off with Auto-Sync" && "$BIN" app get e2e-sec | grep -q "^Sync policy: *manual"'
 
 sed -i.bak 's/busybox:1.36/busybox:1.37/' "$REPO/sec/compose.yaml" && rm "$REPO/sec/compose.yaml.bak"; gitc commit -qam bump
 "$BIN" app refresh e2e-sec >/dev/null 2>&1
@@ -81,12 +87,6 @@ if script --version 2>/dev/null | grep -q util-linux; then
   check "login on a terminal asks for the token without echoing it, and keeps it (M7-04 finding 54)" \
     '! echo "$out" | grep -qF "$OMEGACD_TOKEN" && env -u OMEGACD_TOKEN -u OMEGACD_SERVER -u XDG_CONFIG_HOME HOME="$H" "$BIN" app list >/dev/null || { echo "$out" | tail -3; false; }'
 fi
-
-"$BIN" app set e2e-sec --auto-sync --self-heal >/dev/null 2>&1
-check "app set: Auto-Sync and Self-Heal on together (M7-11)" '"$BIN" app get e2e-sec | grep -q "^Sync policy: *auto-sync, self-heal$"'
-out=$("$BIN" app set e2e-sec --auto-sync=false 2>&1)
-check "app set: Auto-Sync off takes Self-Heal along, saying so (Q479)" \
-  'echo "$out" | grep -q "Self-Heal off with Auto-Sync" && "$BIN" app get e2e-sec | grep -q "^Sync policy: *manual"'
 
 check "the logs are at debug and hold no secret (Q62)" 'grep -q level=DEBUG "$T/server.log" && ! grep -qF -e sup3r-s3cret-value -e "$ADMIN_FIRST_PW" -e "$ADMIN_PW" -e "$OMEGACD_TOKEN" "$T/server.log" "$AGENT_LOG"'
 
