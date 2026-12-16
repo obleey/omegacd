@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"archive/tar"
+	"bytes"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -44,5 +46,34 @@ func TestBackup(t *testing.T) {
 	}
 	if r := run(t, srv, map[string]string{"OMEGACD_SERVER": "", "OMEGACD_TOKEN": "", "HOME": t.TempDir()}, "", "backup", filepath.Join(t.TempDir(), "x")); r.code == 0 {
 		t.Fatalf("no server to ask: %+v", r)
+	}
+}
+
+// M7-04 finding 74: what the tar holds decides what it says: the Git credentials with an in-process Source Server,
+// else where the standalone one keeps them.
+func TestBackupSaysWhatItHolds(t *testing.T) {
+	tarOf := func(names ...string) []byte {
+		var b bytes.Buffer
+		tw := tar.NewWriter(&b)
+		for _, n := range names {
+			tw.WriteHeader(&tar.Header{Name: n, Mode: 0o600, Size: 1})
+			tw.Write([]byte("x"))
+		}
+		tw.Close()
+		return b.Bytes()
+	}
+	for _, c := range []struct {
+		files     []string
+		want, not string
+	}{
+		{[]string{"omegacd.db", "credentials.age"}, "the database and the encrypted Git credentials", "standalone"},
+		{[]string{"omegacd.db"}, "the standalone Source Server keeps them", "and the encrypted Git credentials"},
+	} {
+		body := tarOf(c.files...)
+		_, srv := newAPI(t, map[string]any{"GET /api/backup": http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(body) })})
+		r := run(t, srv, nil, "", "backup", filepath.Join(t.TempDir(), "b.tar"))
+		if r.code != 0 || !strings.Contains(r.stdout, c.want) || strings.Contains(r.stdout, c.not) || !strings.Contains(r.stdout, "Master Key") {
+			t.Fatalf("%v: %+v", c.files, r)
+		}
 	}
 }

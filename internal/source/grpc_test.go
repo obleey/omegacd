@@ -175,6 +175,7 @@ func TestGRPCUnavailable(t *testing.T) {
 	defer c.Close()
 	back := make(chan struct{}, 1)
 	c.OnBack = func() { back <- struct{}{} }
+	c.probeEvery = 100 * time.Millisecond
 	_, err = c.Resolve(t.Context(), "https://example.com/r.git", "main")
 	want := "Source Server https://" + l.Addr().String() + " unreachable (OMEGACD_SOURCE_SERVER): " // Q379: its address first
 	if !errors.Is(err, domain.ErrUnavailable) || !strings.HasPrefix(err.Error(), want) {
@@ -210,22 +211,15 @@ func TestGRPCUnavailable(t *testing.T) {
 	}
 	go g.Serve(listener)
 	defer g.Stop()
-	f, _, _, _ := setup(t)
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(200 * time.Millisecond) {
-		_, err := c.Resolve(t.Context(), f.dir, "main")
-		if err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("after the Source Server came back: %v", err)
-		}
-	}
-	select { // Q381: the Control Plane hears it, once
+	select { // Q381: the Control Plane hears it, once, found by the client's own probe: no call needed (M7-04 finding 72)
 	case <-back:
-	case <-time.After(5 * time.Second):
-		t.Fatal("OnBack not called")
+	case <-time.After(10 * time.Second):
+		t.Fatal("OnBack not called: nothing noticed the Source Server back")
 	}
-	c.Resolve(t.Context(), f.dir, "main")
+	f, _, _, _ := setup(t)
+	if _, err := c.Resolve(t.Context(), f.dir, "main"); err != nil {
+		t.Fatalf("after the Source Server came back: %v", err)
+	}
 	if n := strings.Count(logs.String(), `level=INFO msg="source server answers again" url=https://`); n != 1 {
 		t.Errorf("%d back lines, want one:\n%s", n, logs)
 	}

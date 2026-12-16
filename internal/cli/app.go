@@ -55,7 +55,11 @@ func (c *CLI) appList(ctx context.Context, args []string) error {
 		if a.HostOffline { // its last known Health (Q185), not what runs now (Q428)
 			health += " (offline)"
 		}
-		rows = append(rows, []string{indent + a.Name, a.Kind, hostsOf(a, ","), string(a.SyncStatus), health, rev, lastOp})
+		sync := string(a.SyncStatus)
+		if a.Deleting != "" { // waiting for its Host's Agent to remove it (Q83), as the UI shows it (M7-04 finding 73)
+			sync = "Deleting"
+		}
+		rows = append(rows, []string{indent + a.Name, a.Kind, hostsOf(a, ","), sync, health, rev, lastOp})
 		for _, ch := range apps {
 			if ch.Parent == a.Name {
 				add(ch, indent+"  ")
@@ -118,6 +122,9 @@ func (c *CLI) printApp(v domain.AppView) {
 	sync := c.paint(statusColor(string(v.SyncStatus)), string(v.SyncStatus))
 	if v.SyncMessage != "" {
 		sync += " (" + v.SyncMessage + ")"
+	}
+	if v.Deleting != "" { // M7-04 finding 73
+		sync = c.paint(statusColor("Deleting"), "Deleting") + " (waiting for Host " + hostsOf(v, ", ") + " to remove it)"
 	}
 	lines := [][2]string{
 		{"Name", v.Name}, {"Kind", v.Kind}, {"Parent", v.Parent}, {"Repository", v.RepoURL}, {"Path", v.Path},

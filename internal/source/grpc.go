@@ -165,6 +165,10 @@ type Client struct {
 	down atomic.Bool // the last call found it unreachable
 	// OnBack is called (in a goroutine) when the Source Server answers again after it was unreachable (Q381)
 	OnBack func()
+	// probeEvery is how often an unreachable Source Server is asked for its Status, so OnBack comes within seconds of
+	// it answering, not at the next poll or webhook (M7-04 finding 72, Q471)
+	probeEvery time.Duration
+	closed     atomic.Bool
 }
 
 var _ domain.Source = (*Client)(nil)
@@ -187,10 +191,25 @@ func Dial(rawURL, tlsDir string, log *slog.Logger) (*Client, error) {
 	if err != nil { // coverage: unreachable, grpc.NewClient fails only on bad options, and these are fixed
 		return nil, err
 	}
-	return &Client{conn: conn, c: sourcev1.NewSourceServiceClient(conn), log: log, url: rawURL}, nil
+	return &Client{conn: conn, c: sourcev1.NewSourceServiceClient(conn), log: log, url: rawURL, probeEvery: 5 * time.Second}, nil
 }
 
-func (c *Client) Close() error { return c.conn.Close() }
+func (c *Client) Close() error {
+	c.closed.Store(true) // the probe ends
+	return c.conn.Close()
+}
+
+// probe asks the unreachable Source Server for its Status until it answers (fromStatus then calls OnBack) or the
+// client is closed (M7-04 finding 72).
+func (c *Client) probe() {
+	for c.down.Load() && !c.closed.Load() {
+		time.Sleep(c.probeEvery)
+		ctx, cancel := context.WithTimeout(context.Background(), c.probeEvery)
+		_, err := c.c.Status(ctx, &sourcev1.StatusRequest{})
+		cancel()
+		c.fromStatus(err) // only whether it answered matters: fromStatus logs it and calls OnBack
+	}
+}
 
 // remoteErr is an error from the Source Server, still matching ErrNotFound, ErrInvalid or ErrAlreadyExists.
 type remoteErr struct {
@@ -225,6 +244,7 @@ func (c *Client) fromStatus(err error) error {
 	if code == codes.Unavailable {
 		if c.down.CompareAndSwap(false, true) {
 			c.log.Warn("source server unreachable: Applications show Unknown, what is deployed keeps running", "url", c.url, "err", err)
+			go c.probe()
 		}
 		return remoteErr{fmt.Sprintf("Source Server %s unreachable (OMEGACD_SOURCE_SERVER): %s", c.url, status.Convert(err).Message()),
 			domain.ErrUnavailable}

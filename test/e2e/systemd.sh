@@ -185,8 +185,8 @@ sudo mkdir -p $SD/omegacd-agent.service.d $SD/omegacd-agent-restore.service.d
 dropin | sudo tee $SD/omegacd-agent.service.d/e2e.conf $SD/omegacd-agent-restore.service.d/e2e.conf >/dev/null
 sudo systemctl daemon-reload
 inst 1 docker OMEGACD_AGENT_CONTROL_PLANE=http://127.0.0.1:18080 OMEGACD_AGENT_INVITE="$INVITE"
-check "install.sh agent writes omegacd.yaml's agent: section (0640, the omegacd-config group) and starts the system unit; it prints the fingerprint (Q393)" \
-  '[ "$(sudo stat -c "%U:%G %a" /etc/omegacd/omegacd.yaml)" = "root:omegacd-config 640" ] && sudo grep -q "^  invite: $INVITE #" /etc/omegacd/omegacd.yaml && sudo test ! -e /etc/omegacd/agent.env && grep -q "approve it in OmegaCD.s UI (Hosts) if its fingerprint is: SHA256:" "$T/install.out" || { cat "$T/install.out"; false; }'
+check "install.sh agent writes omegacd.yaml's agent: section (0640, the omegacd-config group) and starts the system unit; it prints the fingerprint (Q393), not the package's Control Plane lines (M7-04 finding 68)" \
+  '[ "$(sudo stat -c "%U:%G %a" /etc/omegacd/omegacd.yaml)" = "root:omegacd-config 640" ] && sudo grep -q "^  invite: $INVITE #" /etc/omegacd/omegacd.yaml && sudo test ! -e /etc/omegacd/agent.env && grep -q "approve it in OmegaCD.s UI (Hosts) if its fingerprint is: SHA256:" "$T/install.out" && ! grep -qE "its Control Plane|the Source Server.s certificates" "$T/install.out" || { cat "$T/install.out"; false; }'
 check "the system unit starts the Agent as omegacd-agent, not root, with that file, and it enrolls" \
   'waitfor "syslog | grep -q \"waiting for an admin to approve\"" && syslog | grep -q "msg=settings file=/etc/omegacd/omegacd.yaml section=agent" && [ "$(ps -o uid= -p "$(systemctl show -p MainPID --value omegacd-agent)" | tr -d " ")" = "$(id -u omegacd-agent)" ]'
 approve sys syslog

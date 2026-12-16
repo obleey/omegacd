@@ -118,7 +118,8 @@ https() {
 			res=$(getent ahostsv4 "$1" 2>/dev/null | awk 'NR == 1 { print $1 }')
 			warn "https://$1 doesn't answer with a valid certificate yet; Caddy keeps trying (cd $OMEGACD_DIR && docker compose logs caddy). Likely:"
 			warn "  $1 resolves to ${res:-nothing}, this machine's public address is ${2:-unknown}: they must be the same (or Cloudflare's, proxied);"
-			warn "  ports 80 and 443 must be open to the internet; behind Cloudflare, its SSL/TLS mode must be Full (strict)."
+			warn "  ports 80 and 443 must be open to the internet; behind Cloudflare, its SSL/TLS mode must be Full (strict), and a"
+			warn "  WAF or access rule must let Let's Encrypt reach /.well-known/acme-challenge/ (README -> Reverse proxy)."
 			return 0
 		fi
 		sleep 5
@@ -413,9 +414,11 @@ deb() {
 	say "Installing $name…"
 	asroot env DEBIAN_FRONTEND=noninteractive apt-get install -y -q "$tmp/$name" >"$tmp/apt.log" 2>&1 ||
 		{ tail -5 "$tmp/apt.log" >&2; die "apt could not install $name"; }
-	# what the package did: settings moved, certificates made (Q395, Q398); its colors, as apt gave dpkg a terminal, only
-	# where this output has them (Q432)
-	grep 'omegacd: ' "$tmp/apt.log" | if colors 1; then cat; else sed "s/$(printf '\033')\[[0-9;]*m//g"; fi || true
+	# what the package did: settings moved (Q395); its colors, as apt gave dpkg a terminal, only where this output has
+	# them (Q432). Its Control Plane's lines (where it listens, the Source Server's certificates) not: this installs an
+	# Agent (M7-04 finding 68, Q472; apt install of the package itself still shows them)
+	grep 'omegacd: ' "$tmp/apt.log" | grep -v -e 'its Control Plane' -e "the Source Server's certificates" |
+		if colors 1; then cat; else sed "s/$(printf '\033')\[[0-9;]*m//g"; fi || true
 	ok "installed $name"
 }
 

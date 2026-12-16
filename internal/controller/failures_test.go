@@ -384,12 +384,12 @@ func TestOperatorLines(t *testing.T) {
 	if _, err := r.c.Sync(ctx, "web", domain.SyncRequest{}); err != nil {
 		t.Fatal(err)
 	}
-	waitLog(t, logs, `level=WARN msg="sync not finished" phase=Waiting why="the Host's Agent is not connected"`)
+	waitLog(t, logs, `level=WARN msg="sync not finished" phase=Waiting why="its Agent is not connected"`)
 	r.waitIdle(t, "web")
 	if err := r.c.DeleteApp(ctx, "web", true, false); !errors.Is(err, domain.ErrWaitingForHost) {
 		t.Fatal(err)
 	}
-	waitLog(t, logs, `level=WARN msg="delete waits for the host" app=web host=edge why="the Host's Agent is not connected"`)
+	waitLog(t, logs, `level=WARN msg="delete waits for the host" app=web host=edge why="its Agent is not connected"`)
 
 	ag.mu.Lock()
 	ag.err = errors.New("volume in use")

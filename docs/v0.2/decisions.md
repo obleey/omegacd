@@ -1528,3 +1528,42 @@ longer prove the release.
 - **Q462** The clean slate outside the machines too: a new repository `omegacd-realworld-2` (the old one kept as the
   record), its webhook and deploy key made by the README's steps, the Cloudflare DNS record pointed at the new rw-cp by
   the maintainer, a new `omegacd login`; the maintainer's age key stays.
+
+## The retest from a clean slate, findings 66–74 (M7-04, 2026-12-15)
+
+rc.5 on the current machines first (Q460): rw-host's container Agent through a real reboot (finding 62 fixed), rw-cp
+and its Control Plane through Git, rw-nat. Then `make rw-down`, the NAT machine deleted, `make rw-up` with a bare Host,
+a new repository `omegacd-realworld-2`, and rows 1–10, 12–14, 16b/c/e from the README only; the Host with rootless
+Docker, then rebuilt with rootful Docker for rows 2, 3, 6 and 8 again. All passed but for the findings below; 16a
+(an upgrade through Git) waits for rc.6, 16d needs an Agent from before rc.3 (passed on rc.3), row 15 is last.
+
+- **Q467** A clean slate for every machine, rw-nat included.
+- **Q468** (67) A Cloudflare WAF rule that lets only some addresses reach OmegaCD must leave out
+  `/.well-known/acme-challenge/`, or Caddy never gets its certificate: in the README's Cloudflare part and in
+  `install.sh`'s likely causes.
+- (66) Podman 4.9's "Executing external compose provider" banner: Podman's own, harmless; not fixed.
+- **Q472** (68) `install.sh` agent mode leaves out the package's Control Plane lines (where it listens, the Source
+  Server's certificates). Decided as "only when the Control Plane's unit is enabled"; built in `install.sh` instead:
+  on a first install that unit is never enabled yet, so the postinst would have hidden them from `apt install` of a
+  Control Plane too.
+- **Q469** (69) The README's rootless Docker steps use Docker's own repository on Debian and Ubuntu alike: Ubuntu's
+  `docker.io` has no rootless setup tool and its `docker-compose` is Compose v1. Run as written on rw-host.
+- **Q470** rw-host rebuilt bare and given rootful Docker after the rootless rows; rows 2, 3, 6, 8 again on it.
+- **Q473** (70) A Sync waiting for its Host names it once: "waiting for Host edge: its Agent is not connected"; the
+  hub's errors say "its Agent".
+- **Q474** (71) import resolves a mount's variables with the stack's `.env` before warning: none for a volume's name,
+  an absolute path or a file it copied; a relative path it didn't copy is named with what it resolves to.
+- **Q471** (72) An unreachable standalone Source Server is probed every 5 s, so what it left Unknown refreshes within
+  seconds of it answering (Q381's `OnBack` had waited for the next poll: 116 s on rw-cp), a webhook lost meanwhile
+  included.
+- **Q475** (73) `app list` and `app get` show an Application waiting for its Host's Agent to remove it as Deleting,
+  as the UI does.
+- **Q476** (74) `omegacd backup` says what the tar holds: the Git credentials only with the built-in Source Server,
+  else where the standalone one keeps them.
+- **Q477** The tracker tidied (2026-12-15): #44 (M4-05, done in PR #125) closed; a milestone **After v0.2** holds the
+  deferred tickets, reopened where they had been closed (#56 M6-04 Kubernetes, #87 M6-07 and #88 M7-06 RHEL family,
+  #126 M4-12 Ubuntu 26.04); milestones M1–M6 closed; #9 closed (fixed by M6-05, Q323, Q324).
+- **Q478** The order to v0.2.0: the 67–74 fixes, rc.6 and row 16a; M7-11 (`app set`) and M7-13 (UI sessions), small
+  and decided, M7-13 changing the UI; M7-12 (HTTPS and proxies); M8-01–M8-04 and the toasts (#191) on the final
+  behavior; M7-05 (docs and screenshots of the finished UI); M7-08 (the security review of the finished product); row
+  15 (a week of normal use) on that rc; M8-05 (release notes) and M8-06 (v0.2.0). M7-07 (Forgejo) whenever suits.

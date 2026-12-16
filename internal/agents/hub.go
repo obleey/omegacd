@@ -49,14 +49,14 @@ var (
 )
 
 // ErrNotApproved: the Host's Agent is connected but waits for approval; nothing is sent to it (Q28, Q74).
-var ErrNotApproved = errors.New("the Host's Agent is not approved yet")
+var ErrNotApproved = errors.New("its Agent is not approved yet")
 
 // ErrOffline: no Agent of the Host is connected.
-var ErrOffline = errors.New("the Host's Agent is not connected")
+var ErrOffline = errors.New("its Agent is not connected")
 
 // ErrDisconnected: the Agent's connection dropped during a Sync; the Agent finishes it and reports through its outbox
 // on reconnect (Q93).
-var ErrDisconnected = errors.New("the Host's Agent disconnected during the Sync")
+var ErrDisconnected = errors.New("its Agent disconnected during the Sync")
 
 type Hub struct {
 	store     domain.Store

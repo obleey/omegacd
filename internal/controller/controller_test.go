@@ -1327,7 +1327,8 @@ func TestSyncWaitsForAgent(t *testing.T) {
 	r.c.CreateApp(ctx, a)
 	r.waitIdle(t, "web")
 	ops, _ := r.st.ListOps(ctx, "web")
-	if len(ops) != 1 || ops[0].Phase != domain.OpWaiting || !strings.Contains(ops[0].Message, "waiting for Host edge") {
+	// the Host named once (M7-04 finding 70): not "waiting for Host edge: host edge: …"
+	if len(ops) != 1 || ops[0].Phase != domain.OpWaiting || ops[0].Message != "waiting for Host edge: its Agent is not connected" {
 		t.Fatalf("ops %+v", ops)
 	}
 	for range 3 {

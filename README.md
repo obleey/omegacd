@@ -160,7 +160,7 @@ Each puts the proxy and the Control Plane on a network of their own, the proxy a
 
 **A proxy you already run** (one Traefik or Caddy for every site on the machine): attach `omegacd` to its network, route your domain to `omegacd:8080`, and set `OMEGACD_TRUSTED_PROXIES` to the proxy's address, or that network's subnet, knowing every container on it is then trusted to name a client.
 
-**Behind Cloudflare** (proxied DNS in front of your proxy): nothing changes for OmegaCD; WebSockets pass and API tokens reach it. Your proxy sees Cloudflare's edge as the client: let it restore the real one if `host allow` or login throttling should see real clients. With Caddy, `OMEGACD_CADDYFILE=Caddyfile.cloudflare` in `.env` takes [`proxy/Caddyfile.cloudflare`](deploy/proxy/Caddyfile.cloudflare): it trusts Cloudflare's `CF-Connecting-IP` from Cloudflare's [address ranges](https://www.cloudflare.com/ips/) alone, so a fake one sent from anywhere else isn't believed. The ranges change rarely; compare them with https://www.cloudflare.com/ips-v4 and https://www.cloudflare.com/ips-v6 now and then. With nginx, the same ranges go into `real_ip` (`set_real_ip_from`, `real_ip_header CF-Connecting-IP`). With **Cloudflare Access** in front, keep it to the UI: a Bypass rule for `/api/agents/`, `/api/webhooks/` and API-token calls to `/api/`, which can't log in with a browser (or give the CLI a service token).
+**Behind Cloudflare** (proxied DNS in front of your proxy): nothing changes for OmegaCD; WebSockets pass and API tokens reach it. Your proxy sees Cloudflare's edge as the client: let it restore the real one if `host allow` or login throttling should see real clients. With Caddy, `OMEGACD_CADDYFILE=Caddyfile.cloudflare` in `.env` takes [`proxy/Caddyfile.cloudflare`](deploy/proxy/Caddyfile.cloudflare): it trusts Cloudflare's `CF-Connecting-IP` from Cloudflare's [address ranges](https://www.cloudflare.com/ips/) alone, so a fake one sent from anywhere else isn't believed. The ranges change rarely; compare them with https://www.cloudflare.com/ips-v4 and https://www.cloudflare.com/ips-v6 now and then. With nginx, the same ranges go into `real_ip` (`set_real_ip_from`, `real_ip_header CF-Connecting-IP`). With **Cloudflare Access** in front, keep it to the UI: a Bypass rule for `/api/agents/`, `/api/webhooks/` and API-token calls to `/api/`, which can't log in with a browser (or give the CLI a service token). A **WAF rule** that lets only some addresses reach OmegaCD must leave out `/.well-known/acme-challenge/` (`… and not starts_with(http.request.uri.path, "/.well-known/acme-challenge/")`): Let's Encrypt checks the domain from addresses of its own, and Caddy never gets its certificate otherwise.
 
 A proxy between the Control Plane and a [standalone Source Server](#standalone-source-server) must pass TLS through: see there.
 
@@ -558,19 +558,24 @@ user `omegacd-agent` made by hand, the user ones into `~/.config/systemd/user/`,
 
 ### Rootless Docker
 
-An Agent on rootless Docker runs as you, with your own Docker; nothing of it runs as root. On Debian or Ubuntu, as root
-and then as yourself (elsewhere, [Docker's guide](https://docs.docker.com/engine/security/rootless/)):
+An Agent on rootless Docker runs as you, with your own Docker; nothing of it runs as root. On Debian 13 or Ubuntu
+24.04, from Docker's own repository (its [guide](https://docs.docker.com/engine/security/rootless/) for the rest;
+the distributions' `docker.io` differ: Ubuntu's lacks the rootless setup tool), as root and then as yourself:
 
 ```sh
 # as root
-apt-get install docker.io docker-compose rootlesskit slirp4netns uidmap dbus-user-session   # Debian 13 / Ubuntu 24.04
+apt-get install -y ca-certificates curl uidmap dbus-user-session
+. /etc/os-release
+install -m 0755 -d /etc/apt/keyrings
+curl -fsSL "https://download.docker.com/linux/$ID/gpg" -o /etc/apt/keyrings/docker.asc
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/$ID $VERSION_CODENAME stable" >/etc/apt/sources.list.d/docker.list
+apt-get update
+apt-get install -y docker-ce docker-ce-cli containerd.io docker-ce-rootless-extras docker-compose-plugin
 systemctl disable --now docker.service docker.socket   # the rootful Docker the package started
-usermod --add-subuids 100000-165535 --add-subgids 100000-165535 YOU                          # if /etc/subuid has none for YOU
 loginctl enable-linger YOU                             # your Docker and Agent start at boot, without a login
-# as YOU
-PATH=/usr/share/docker.io/contrib:$PATH dockerd-rootless-setuptool.sh install   # Debian's package keeps it there
-systemctl --user enable docker                          # if the tool stopped before it (it looks for docker beside itself)
-docker -H unix://$XDG_RUNTIME_DIR/docker.sock info --format '{{.SecurityOptions}}'  # name=rootless
+# as YOU (grep YOU /etc/subuid shows a range: Debian and Ubuntu give each new user one)
+dockerd-rootless-setuptool.sh install                  # your Docker as a user unit, enabled
+docker -H "unix://$XDG_RUNTIME_DIR/docker.sock" info --format '{{.SecurityOptions}}'   # name=rootless
 ```
 
 Then `install.sh` agent mode as yourself; it finds rootless Docker (a rootful one only while its service runs) and
@@ -791,7 +796,7 @@ omegacd secrets rekey                      # in your checkout: rules and secret 
 | `host rename NAME NEW` | rename a Host no Application uses; its Agent reconnects under the new name |
 | `host rotate NAME`, `host unlock NAME`, `host delete NAME` | a new signing key for the connected Agent; let a Host locked by two connections with its key connect again; delete a Host, revoking its Agent's key |
 | `host key show HOST` | the public half of its Host Key; the private half never leaves the Host |
-| `backup FILE` | the Control Plane's backup: the database and the encrypted Git credentials, no key; owner-only, never overwrites a file |
+| `backup FILE` | the Control Plane's backup: the database, and the encrypted Git credentials with the built-in Source Server (it says where a standalone one keeps them), no key; owner-only, never overwrites a file |
 | `keygen [--out FILE]` | a new age key, like `age-keygen`, by default where `sops` reads keys (a key there already is kept); `--out -` prints it; works offline, never overwrites a file |
 | `secrets key add NAME age1… [--host H]...`, `secrets key list`, `secrets key remove NAME` | the people's public keys Hosts' secrets are encrypted for, each for all Hosts or the ones named |
 | `secrets init --host NAME [--path DIR]... [--repo-url URL] [--host-only]` | in your checkout: a `.sops.yaml` rule per Application of the Host, for its Host Key and the people's keys covering it |

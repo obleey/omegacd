@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"archive/tar"
 	"context"
 	"errors"
 	"fmt"
@@ -8,8 +9,9 @@ import (
 	"os"
 )
 
-// backup writes the Control Plane's backup (Q114) to a new file, owner-only: the database and the encrypted Git
-// credentials. The keys aren't in it (Q115): it says which to keep apart.
+// backup writes the Control Plane's backup (Q114) to a new file, owner-only: the database, and the encrypted Git
+// credentials with an in-process Source Server. The keys aren't in it (Q115): it says which to keep apart, and where a
+// standalone Source Server's credentials are, read from what the tar holds (M7-04 finding 74).
 func (c *CLI) backup(ctx context.Context, args []string) error {
 	var o opts
 	pos, err := parse(c.flags("backup", &o), args, 1, 1)
@@ -33,8 +35,35 @@ func (c *CLI) backup(ctx context.Context, args []string) error {
 		os.Remove(pos[0])
 		return err
 	}
-	fmt.Fprintf(c.Stdout, "backup written to %s: the database and the encrypted Git credentials.\n"+
-		"Not in it, keep them apart: the Master Key (OMEGACD_AGE_KEY_FILE; without it, enter the registry credentials "+
-		"again) and the Source Server's source.key (without it, enter the Git credentials again).\n", pos[0])
+	const master = "the Master Key (OMEGACD_AGE_KEY_FILE; without it, enter the registry credentials again)"
+	if holds(pos[0], "credentials.age") {
+		fmt.Fprintf(c.Stdout, "backup written to %s: the database and the encrypted Git credentials.\n"+
+			"Not in it, keep them apart: %s and the Source Server's source.key (without it, enter the Git credentials "+
+			"again).\n", pos[0], master)
+		return nil
+	}
+	fmt.Fprintf(c.Stdout, "backup written to %s: the database.\n"+
+		"The Git credentials aren't in it: the standalone Source Server keeps them, with its source.key, in its own data "+
+		"(Docker Compose: the source-data volume; the .deb: /var/lib/omegacd-source); back those up together.\n"+
+		"Not in it either, keep it apart: %s.\n", pos[0], master)
 	return nil
+}
+
+// holds says whether the tar file has an entry named name.
+func holds(file, name string) bool {
+	f, err := os.Open(file)
+	if err != nil { // coverage: unreachable, the file was just written by this process
+		return false
+	}
+	defer f.Close()
+	tr := tar.NewReader(f)
+	for {
+		h, err := tr.Next()
+		if err != nil {
+			return false
+		}
+		if h.Name == name {
+			return true
+		}
+	}
 }
