@@ -930,6 +930,9 @@ func TestAppSet(t *testing.T) {
 	if r := run(t, srv, nil, "", "app", "set", "web"); r.code != 1 || !strings.Contains(r.stderr, "give --auto-sync, --self-heal, --prune or --prune-volumes") {
 		t.Fatalf("no flag: %+v", r)
 	}
+	if r := run(t, srv, nil, "", "app", "set", "--prune"); r.code != 2 {
+		t.Fatalf("no name: %+v", r)
+	}
 	_, refuses := newAPI(t, map[string]any{"GET /api/apps/web": web, "PUT /api/apps/web": http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]string{"error": "invalid: Self-Heal needs Auto-Sync: turn both on"})

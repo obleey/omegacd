@@ -15,6 +15,8 @@ LIMIT=$(command -v timeout || command -v gtimeout) # macOS has neither: a refusa
 out=$(OMEGACD_ADDR=127.0.0.1:18080 OMEGACD_DATA=$T/data OMEGACD_AGE_KEY_FILE=$T/age.key OMEGACD_SESSION_IDLE=0 ${LIMIT:+$LIMIT 20} "$BIN" 2>&1); rc=$?
 check "a session limit that isn't a duration above 0 is refused at the start, saying so" \
   '[ $rc -ne 0 ] && echo "$out" | grep -q "OMEGACD_SESSION_IDLE must be a duration above 0"'
+out=$(OMEGACD_ADDR=127.0.0.1:18080 OMEGACD_DATA=$T/data OMEGACD_AGE_KEY_FILE=$T/age.key OMEGACD_SESSION_MAX=soon ${LIMIT:+$LIMIT 20} "$BIN" 2>&1); rc=$?
+check "and so is a maximum that isn't one" '[ $rc -ne 0 ] && echo "$out" | grep -q "OMEGACD_SESSION_MAX must be a duration above 0"'
 
 OMEGACD_ADDR=127.0.0.1:18080 OMEGACD_DATA=$T/data OMEGACD_AGE_KEY_FILE=$T/age.key OMEGACD_SESSION_IDLE=3s OMEGACD_SESSION_MAX=8s \
   "$BIN" > "$T/server.log" 2>&1 &
