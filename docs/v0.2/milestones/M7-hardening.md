@@ -266,6 +266,24 @@ naming its App of Apps and its definitions file.
 **Done when:** unit and e2e tests for each flag and each refusal; `app get` shows the policy; the README's CLI table lists
 `app set`.
 
+### M7-12 · HTTPS and proxies on real networks
+**Status:** built (2026-12-18); the homelab rows (Q410) on the next rc
+**Depends on:** M7-10
+
+Internal DNS, a company's own proxy, a homelab without inbound ports (Q404–Q420, Q426, Q427, Q481–Q483; issue #187):
+- **Caddy's certificate** (`OMEGACD_TLS`, Q405): `public` (Let's Encrypt over 80/443, or `OMEGACD_ACME_CA`),
+  `cloudflare-dns` (the release's `omegacd-caddy`, Q406), `internal` (Caddy's CA as `ca.pem`), `files` (read where they
+  are, a reload after renewal, Q420); install.sh checks each with its own hints (Q409).
+- **A private CA** (Q407, Q482): its fingerprint in `controlPlane.caFingerprint`, Add Host and `host add` naming
+  `ca.pem` for the Agent, `install.sh agent` putting it where the Agent reads it, `compose.agent-ca.yaml`.
+- **A proxy of yours** (`OMEGACD_PROXY=external`, Q411–Q414): on another machine (a private address bound, the proxy's
+  trusted, Q418), installed on this one (`proxy/host.yaml`, the network's gateway trusted), in a container
+  (`proxy/external.yaml`, its network joined); **none**: an SSH tunnel, or plain http on a private address (Q426).
+- **Plain http only where private** (Q427, Q481): checked by the Control Plane at its start, Compose's published address
+  in its container; an untrusted `X-Forwarded-For` logged once (Q415).
+- README: each mode and placement, configs for nginx, Caddy, Traefik, Nginx Proxy Manager and HAProxy, Cloudflare
+  Tunnel (Q408, Q416, Q419); e2e `https-modes`.
+
 ### M7-13 · UI sessions: idle logout and a maximum lifetime
 **Status:** done (2026-12-15)
 **Depends on:** M7-04's findings 36–43 PR

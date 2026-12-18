@@ -69,7 +69,7 @@ OmegaCD (the Control Plane) makes an [age](https://github.com/FiloSottile/age) k
 curl -fsSL https://github.com/obleey/omegacd/releases/latest/download/install.sh | sh
 ```
 
-[`install.sh`](deploy/install.sh) asks **full** (OmegaCD itself) or **agent** (a [Host's](#hosts) Agent). Full mode asks for the folder, the port and a domain for HTTPS, starts OmegaCD with Docker Compose, its port on `127.0.0.1` only, and prints the first admin password, which you change at the first login; then open the UI and add a Host. With a domain (its DNS name pointing at this machine, ports 80 and 443 open; asked too: behind Cloudflare's proxy, whose SSL mode must then be Full (strict)) it puts [Caddy](#reverse-proxy) in front, waits up to two minutes for its certificate and prints `https://DOMAIN`, or what is likely in the way, leaving it running; a rerun keeps the domain. Without one it prints the SSH tunnel to reach it from your computer: over SSH, with the address, port and login you came in with. Its folder gets [`omegacd.yaml`](#configuration), OmegaCD's settings, with a [webhook secret](#webhooks), never printed, and a `known_hosts` with GitHub's, GitLab's and Codeberg's SSH keys, for [Git over SSH](#git-access). Agent mode takes OmegaCD's address and an invite (Hosts → Add Host shows the line with both filled in), asks how to install the Agent (systemd, the default where apt is, or container) and installs it for the engine it finds (install Docker or Podman first; on Debian with its recommended packages, as apt does by default: a minimal image without them lacks the `docker` command and Podman's networking): the [`.deb`](#option-2-binary--systemd)'s systemd service where apt is there (as its own user with rootful Docker, as you with rootless Docker or Podman), or [in a container](#the-agent-in-a-container). Run it as the user whose Docker or Podman the Agent uses; it asks for `sudo` where it needs root. `… | sh -s agent` (or `full`) picks the mode without asking. Switching how a Host's Agent runs is a rerun too: with an Agent installed the other way on that machine (systemd or container), it moves that Agent's keys and database over, stopping it first, so the Host keeps its identity (`OMEGACD_AGENT_MOVE=no` refuses instead). Each release has its own `install.sh`, which installs that release; running it again upgrades to it and keeps the keys and settings (it keeps `omegacd.yaml` and your edits to it, adding the keys new in its version as commented lines; full mode sets `OMEGACD_IMAGE` and `OMEGACD_PORT` in `.env`, Compose's own variables, and keeps the rest, and never overwrites `known_hosts`). An older install's settings in `.env`, `agent.env` or `omegacd.env` move into `omegacd.yaml` once, and it says which. On a terminal its output has colors; `NO_COLOR` turns them off. It runs unattended with the settings listed at its top (`OMEGACD_MODE`, `OMEGACD_PORT`, `OMEGACD_AGENT_CONTROL_PLANE`, …). The options below do the same by hand.
+[`install.sh`](deploy/install.sh) asks **full** (OmegaCD itself) or **agent** (a [Host's](#hosts) Agent). Full mode asks for the folder, the port and a domain for HTTPS, starts OmegaCD with Docker Compose, its port on `127.0.0.1` only, and prints the first admin password, which you change at the first login; then open the UI and add a Host. Then it asks what is in front of it ([Reverse proxy](#reverse-proxy)): **caddy**, the default with a domain, puts [Caddy](#caddy-and-its-certificate) there and asks how its certificate comes: from Let's Encrypt over ports 80 and 443 (the domain's DNS name pointing at this machine; asked too: behind Cloudflare's proxy, whose SSL mode must then be Full (strict)), through Cloudflare's DNS (no inbound port), from Caddy's own CA (a name only your network knows), or your own files; it waits up to two minutes for the certificate and prints `https://DOMAIN`, or what is likely in the way, leaving it running. **external** is [a proxy of yours](#a-proxy-of-yours), on another machine, installed on this one or in a container here: it sets up how OmegaCD is reached and whom it trusts, and prints what to point the proxy at. **none**, the default without a domain, keeps OmegaCD to this machine and prints the SSH tunnel to reach it from your computer (over SSH, with the address, port and login you came in with), or [serves plain http on a private address](#no-proxy) of yours, saying what that means. A rerun keeps what it has; `none` as the domain removes it. Its folder gets [`omegacd.yaml`](#configuration), OmegaCD's settings, with a [webhook secret](#webhooks), never printed, and a `known_hosts` with GitHub's, GitLab's and Codeberg's SSH keys, for [Git over SSH](#git-access). Agent mode takes OmegaCD's address and an invite (Hosts → Add Host shows the line with both filled in), asks how to install the Agent (systemd, the default where apt is, or container) and installs it for the engine it finds (install Docker or Podman first; on Debian with its recommended packages, as apt does by default: a minimal image without them lacks the `docker` command and Podman's networking): the [`.deb`](#option-2-binary--systemd)'s systemd service where apt is there (as its own user with rootful Docker, as you with rootless Docker or Podman), or [in a container](#the-agent-in-a-container). Run it as the user whose Docker or Podman the Agent uses; it asks for `sudo` where it needs root. `… | sh -s agent` (or `full`) picks the mode without asking. Switching how a Host's Agent runs is a rerun too: with an Agent installed the other way on that machine (systemd or container), it moves that Agent's keys and database over, stopping it first, so the Host keeps its identity (`OMEGACD_AGENT_MOVE=no` refuses instead). Each release has its own `install.sh`, which installs that release; running it again upgrades to it and keeps the keys and settings (it keeps `omegacd.yaml` and your edits to it, adding the keys new in its version as commented lines; full mode sets `OMEGACD_IMAGE` and `OMEGACD_PORT` in `.env`, Compose's own variables, and keeps the rest, and never overwrites `known_hosts`). An older install's settings in `.env`, `agent.env` or `omegacd.env` move into `omegacd.yaml` once, and it says which. On a terminal its output has colors; `NO_COLOR` turns them off. It runs unattended with the settings listed at its top (`OMEGACD_MODE`, `OMEGACD_PORT`, `OMEGACD_AGENT_CONTROL_PLANE`, …). The options below do the same by hand.
 
 ### Option 1: Docker Compose (recommended)
 
@@ -140,11 +140,15 @@ For laptops and CI, download the `darwin_*` or `linux_*` archive from [Releases]
 
 ### Reverse proxy
 
-OmegaCD serves plain http on 8080; put a proxy with TLS in front before anyone else reaches it. Agents on other machines need it: they take `https://` only, plain `http://` only on loopback. [`deploy/proxy`](deploy/proxy) has one Compose override each for **Caddy** (automatic HTTPS), **Traefik** (Let's Encrypt) and **nginx** (your certificate, e.g. certbot's), all tested; fetch the folder of your release next to `compose.yaml`, set what its file names at the top in `.env`, and name both files in `.env`'s `COMPOSE_FILE`, so a plain `docker compose` (and `install.sh`'s upgrade) starts them together:
+OmegaCD serves plain http on 8080; put a proxy with TLS in front before anyone else reaches it. Agents on other machines need it: they take `https://` only, plain `http://` only on loopback. At its start the Control Plane checks where it is reached over plain http: loopback is fine; a private address (10/8, 172.16/12, 192.168/16, 100.64/10) works with a warning at every start; a public one, or every address of the machine (`0.0.0.0`, `:8080`), is refused unless `OMEGACD_BIND_PUBLIC=yes`. With Compose that is the address its port is published on (`OMEGACD_BIND` in `.env`, `127.0.0.1` by default), with the `.deb` its `addr:`. A request with `X-Forwarded-For` from an address it doesn't trust is logged once, naming the address: a proxy missing from `trustedProxies` makes every client look like the proxy, to login throttling and [`host allow`](#hosts-and-keys) alike.
+
+[`install.sh`](#install) sets up each of the ways below (`OMEGACD_PROXY` caddy, external or none). By hand, [`deploy/proxy`](deploy/proxy) has one Compose override each for **Caddy** (automatic HTTPS), **Traefik** (Let's Encrypt) and **nginx** (your certificate, e.g. certbot's), all tested; fetch the folder of your release next to `compose.yaml`, set what its file names at the top in `.env`, and name both files in `.env`'s `COMPOSE_FILE`, so a plain `docker compose` (and `install.sh`'s upgrade) starts them together:
 
 ```sh
 V=v0.2.0   # the release you run (OMEGACD_IMAGE in .env)
-mkdir -p proxy && for f in caddy.yaml Caddyfile Caddyfile.cloudflare traefik.yaml nginx.yaml nginx.conf; do
+mkdir -p proxy/tls && for f in caddy.yaml caddy-files.yaml caddy-cloudflare-dns.yaml Caddyfile Caddyfile.cloudflare \
+  tls/public.caddy tls/public-acme.caddy tls/cloudflare-dns.caddy tls/internal.caddy tls/files.caddy \
+  traefik.yaml nginx.yaml nginx.conf host.yaml external.yaml; do
   curl -fsSL -o proxy/$f https://raw.githubusercontent.com/obleey/omegacd/$V/deploy/proxy/$f; done
 echo OMEGACD_DOMAIN=omegacd.example.com >> .env
 echo COMPOSE_FILE=compose.yaml:proxy/caddy.yaml >> .env
@@ -158,7 +162,83 @@ reconnect and their resolver's cache expires: a few minutes, or restart them.
 
 Each puts the proxy and the Control Plane on a network of their own, the proxy at a fixed address, and trusts `X-Forwarded-For` from that address alone (`OMEGACD_TRUSTED_PROXIES`), so the client's address is the real one for login throttling and [`host allow`](#hosts-and-keys) and nobody can claim another. The Control Plane's own port stays open on `127.0.0.1` for an Agent on the same machine. If `172.30.255.0/29` clashes with a network you have, set `OMEGACD_PROXY_NET` (e.g. `172.30.254`). WebSockets and event streams pass through all three; the Agents ping every 30 s, so idle timeouts of a minute or more (nginx's 60 s) don't cut them.
 
-**A proxy you already run** (one Traefik or Caddy for every site on the machine): attach `omegacd` to its network, route your domain to `omegacd:8080`, and set `OMEGACD_TRUSTED_PROXIES` to the proxy's address, or that network's subnet, knowing every container on it is then trusted to name a client.
+#### Caddy and its certificate
+
+With `proxy/caddy.yaml`, `OMEGACD_TLS` in `.env` says how Caddy gets the certificate for `OMEGACD_DOMAIN`:
+
+| `OMEGACD_TLS` | The certificate | It needs |
+|---|---|---|
+| `public` (default) | Let's Encrypt's (ZeroSSL's besides), over ports 80 and 443; your company's ACME server instead with `OMEGACD_ACME_CA`, its directory URL | the name pointing at this machine, ports 80 and 443 open to the internet |
+| `cloudflare-dns` | Let's Encrypt's, proven through Cloudflare's DNS: no inbound port, so a name on an internal address works too | the zone on Cloudflare; `CLOUDFLARE_API_TOKEN` in `.env`, a token from My Profile → API Tokens with Zone → DNS → Edit on that zone alone; `COMPOSE_FILE` with `proxy/caddy-cloudflare-dns.yaml`, which runs `ghcr.io/obleey/omegacd-caddy` (Caddy with [caddy-dns/cloudflare](https://github.com/caddy-dns/cloudflare), built by each release, its digest pinned by that release's `install.sh` and listed in its `SHA256SUMS`) |
+| `internal` | Caddy's own CA's: for a name only your network knows (`omegacd.home.lan`) | nothing; browsers and Agents trust the CA once given its root, which `install.sh` saves as `ca.pem` next to `compose.yaml` |
+| `files` | yours, `OMEGACD_TLS_CERT` (the full chain) and `OMEGACD_TLS_KEY`, read where they are | `COMPOSE_FILE` with `proxy/caddy-files.yaml`, which mounts `OMEGACD_TLS_DIR`, the folder holding both and what their links point to (certbot's `live/` and `archive/`: `/etc/letsencrypt`); for a private CA, its certificate as `ca.pem` |
+
+Caddy doesn't watch your files: after a renewal, `docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile --force` in OmegaCD's folder (certbot: as its `--deploy-hook`). `install.sh` checks each mode on this machine's Caddy, against `ca.pem` for a private CA, and names what is likely wrong: the ports and DNS for `public`, the token or its zone for `cloudflare-dns`, the certificate and key for `files`. Cloudflare's proxy checks the certificate against public CAs, so it goes with `public` and `cloudflare-dns` only.
+
+**A private CA** (`internal`, or `files` with `ca.pem`): `install.sh` prints its SHA-256 fingerprint and writes it in `omegacd.yaml` (`caFingerprint`). Add Host then has each Host's Agent trust it: copy `ca.pem` to the Host (to `/etc/omegacd/ca.pem`, or next to `compose.agent.yaml` for the [container](#the-agent-in-a-container), which then takes [`compose.agent-ca.yaml`](deploy/compose.agent-ca.yaml) too), compare its fingerprint (`openssl x509 -noout -fingerprint -sha256 -in ca.pem`) with the one Add Host shows, and run the command, which names it (`OMEGACD_AGENT_CA_FILE`); `install.sh agent` puts it where its Agent reads it. Nothing is ever downloaded on first contact. Give browsers the same file (import it as a trusted root).
+
+#### A proxy of yours
+
+Where your proxy runs decides how it reaches OmegaCD and whom OmegaCD trusts to name a client (`OMEGACD_PROXY=external`, `OMEGACD_PROXY_AT`):
+
+- **On another machine** (`machine`, with `OMEGACD_PROXY_IP`): OmegaCD's port is published on this machine's address on the network to the proxy (`OMEGACD_BIND` in `.env`) and only the proxy's address is trusted. Between the two it is plain http, so that network must be a private one: a provider's private network, a VPN, your LAN; a public address is refused unless `OMEGACD_BIND_PUBLIC=yes`.
+- **Installed on this machine** (`host`), nginx or Caddy from apt: the proxy reaches `http://127.0.0.1:8080`, where Docker forwards the port from the gateway of OmegaCD's network; [`proxy/host.yaml`](deploy/proxy/host.yaml) fixes that network on `172.30.253.0/24` (`OMEGACD_NET` for another) and trusts its gateway. Every process on the machine can then name a client to OmegaCD.
+- **In a container on this machine's Docker** (`container`, with `OMEGACD_PROXY_NETWORK`): Traefik, Nginx Proxy Manager, a Caddy of yours for every site. [`proxy/external.yaml`](deploy/proxy/external.yaml) joins OmegaCD to that network as `omegacd`, so the proxy forwards to `http://omegacd:8080`, and trusts the network's subnet: every container on it can then name a client.
+
+What each proxy needs, with `trustedProxies` as the placement above says (`10.0.0.5:8080` stands for where it reaches OmegaCD). The Agents hold a WebSocket open, pinging every 30 s, and the UI an event stream:
+
+- **nginx**: the WebSocket upgrade and a read timeout above 60 s:
+  ```nginx
+  location / {
+    proxy_pass http://10.0.0.5:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $http_connection;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_read_timeout 1h;
+    proxy_buffering off;
+  }
+  ```
+- **Caddy**: nothing more, it passes both and sets the headers: `omegacd.example.com { reverse_proxy 10.0.0.5:8080 }`.
+- **Traefik** on another VPS, with its file provider: nothing more for WebSockets:
+  ```yaml
+  http:
+    routers:
+      omegacd: { rule: "Host(`omegacd.example.com`)", service: omegacd, tls: { certResolver: le } }
+    services:
+      omegacd: { loadBalancer: { servers: [{ url: "http://10.0.0.5:8080" }] } }
+  ```
+- **Nginx Proxy Manager**: a Proxy Host to `10.0.0.5` port `8080`, scheme http, with **Websockets Support** on and a Let's Encrypt certificate in its SSL tab.
+- **HAProxy**: `option forwardfor` and `timeout tunnel 1h` in the backend, which keeps a WebSocket past `timeout server`.
+
+Behind Cloudflare's proxied DNS, your proxy sees Cloudflare's edge as the client: let it restore the real one from `CF-Connecting-IP`, from [Cloudflare's ranges](https://www.cloudflare.com/ips/) alone, before it sets `X-Forwarded-For`: nginx with `set_real_ip_from` (each range) and `real_ip_header CF-Connecting-IP`, Caddy with `trusted_proxies` and `client_ip_headers CF-Connecting-IP` (as [`proxy/Caddyfile.cloudflare`](deploy/proxy/Caddyfile.cloudflare) does), Traefik with `forwardedHeaders.trustedIPs` on its entry point.
+
+#### No proxy
+
+`OMEGACD_PROXY=none` keeps OmegaCD on `127.0.0.1`, reached through an SSH tunnel. On your network, `OMEGACD_BIND` set to this machine's private address serves plain http there: logins, API tokens and everything else travel unencrypted, and Agents on other machines refuse it. Caddy with `OMEGACD_TLS=internal` gives the same network https with no outside service.
+
+#### Cloudflare Tunnel
+
+No open port at all: `cloudflared` beside OmegaCD connects out to Cloudflare, which serves your domain. Create a tunnel in Cloudflare's Zero Trust dashboard (Networks → Tunnels) with a public hostname for your domain to the service `http://omegacd:8080`, put its token in `.env` as `CLOUDFLARE_TUNNEL_TOKEN`, and add this override (`proxy/cloudflared.yaml`, after `proxy/host.yaml`, which fixes its network: `COMPOSE_FILE=compose.yaml:proxy/host.yaml:proxy/cloudflared.yaml`):
+
+```yaml
+services:
+  omegacd:
+    environment:
+      OMEGACD_TRUSTED_PROXIES: 172.30.253.10 # cloudflared, which passes the client's address on
+  cloudflared:
+    image: cloudflare/cloudflared:2026.12.2
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?set CLOUDFLARE_TUNNEL_TOKEN in .env}
+    networks:
+      default: { ipv4_address: 172.30.253.10 }
+    restart: unless-stopped
+```
+
+Agents reach it at `https://` your domain like browsers. With **Cloudflare Access** in front, keep it to the UI, as below.
 
 **Behind Cloudflare** (proxied DNS in front of your proxy): nothing changes for OmegaCD; WebSockets pass and API tokens reach it. Your proxy sees Cloudflare's edge as the client: let it restore the real one if `host allow` or login throttling should see real clients. With Caddy, `OMEGACD_CADDYFILE=Caddyfile.cloudflare` in `.env` takes [`proxy/Caddyfile.cloudflare`](deploy/proxy/Caddyfile.cloudflare): it trusts Cloudflare's `CF-Connecting-IP` from Cloudflare's [address ranges](https://www.cloudflare.com/ips/) alone, so a fake one sent from anywhere else isn't believed. The ranges change rarely; compare them with https://www.cloudflare.com/ips-v4 and https://www.cloudflare.com/ips-v6 now and then. With nginx, the same ranges go into `real_ip` (`set_real_ip_from`, `real_ip_header CF-Connecting-IP`). With **Cloudflare Access** in front, keep it to the UI: a Bypass rule for `/api/agents/`, `/api/webhooks/` and API-token calls to `/api/`, which can't log in with a browser (or give the CLI a service token). A **WAF rule** that lets only some addresses reach OmegaCD must leave out `/.well-known/acme-challenge/` (`… and not starts_with(http.request.uri.path, "/.well-known/acme-challenge/")`): Let's Encrypt checks the domain from addresses of its own, and Caddy never gets its certificate otherwise.
 
@@ -872,8 +952,8 @@ The keys, from the code's own table (`go test ./internal/config` checks this one
 | `pollInterval` | `OMEGACD_POLL_INTERVAL` | `3m` | how often Git is polled (a Go duration); 0: webhooks only |
 | `webhookSecret` | `OMEGACD_WEBHOOK_SECRET` | *none, anyone may call the webhooks* | the webhooks' shared secret, the same in your Git host's (a secret) |
 | `trustedProxies` | `OMEGACD_TRUSTED_PROXIES` | *none* | reverse proxies (IPs, CIDRs, a list) whose X-Forwarded-For is believed |
-| `bindPublic` | `OMEGACD_BIND_PUBLIC` | *no* | a listen address not on loopback must be private (plain http); yes: a public one too (Q427) |
-| `caFingerprint` | `OMEGACD_CA_FINGERPRINT` | *a public CA's certificate* | SHA-256 of the private CA OmegaCD's certificate is from (ca.pem): Add Host then says to copy it to the Host (Q482) |
+| `bindPublic` | `OMEGACD_BIND_PUBLIC` | *no* | a listen address not on loopback must be a private one, where it serves plain http; yes: a public one too |
+| `caFingerprint` | `OMEGACD_CA_FINGERPRINT` | *a public CA's certificate* | SHA-256 fingerprint of the private CA OmegaCD's certificate is from (ca.pem): Add Host then has the Host's Agent trust it |
 | `historyKeep` | `OMEGACD_HISTORY_KEEP` | *all* | Sync Operations kept per Application, the deployed one always |
 | `historyMaxAge` | `OMEGACD_HISTORY_MAX_AGE` | *forever* | older Sync Operations are deleted (a Go duration, e.g. 720h) |
 | `sessionIdle` | `OMEGACD_SESSION_IDLE` | `30m` | a UI session ends after so long without a user action; the UI's polling doesn't count |
@@ -971,6 +1051,7 @@ The CLI has no part in `omegacd.yaml`: `OMEGACD_SERVER`, `OMEGACD_TOKEN` and its
 - **API tokens** (`ocd_…`) are shown once and stored only as SHA-256 hashes; the admin password is stored as a bcrypt hash.
 - **The admin's first password** is generated at the first start, never set by a setting, and written only to `initial-admin-password` in the data folder (owner-only; the log says where, never what). The first login must change it, which deletes the file. A lost password: on the Control Plane's machine, `docker compose exec omegacd omegacd reset-admin-password` (Compose) or `sudo omegacd-reset-admin-password` (the `.deb`) writes a new one to the same file, to change at the next login; every session ends, API tokens keep working.
 - **Sessions** are HttpOnly, SameSite=Lax cookies (Secure behind HTTPS) that end after 30 minutes without a user action (the UI's background polling doesn't count) and 12 hours after the login in any case: `sessionIdle`, `sessionMax` in [`omegacd.yaml`](#configuration); an open stream ends with its session. API tokens keep their own expiry. State-changing requests from the browser must carry an `X-Requested-With` header, which cross-site forms cannot send (CSRF protection).
+- **No plain http on the internet**: OmegaCD refuses to start on a public address, or every address of its machine, unless `OMEGACD_BIND_PUBLIC=yes`; a private one works with a warning at every start ([Reverse proxy](#reverse-proxy)).
 - **Login throttling** with exponential backoff per client IP. Behind a reverse proxy, set `OMEGACD_TRUSTED_PROXIES` so the real client IP is used. A failed login is logged at warn with the client's address and the name tried, never the password.
 - **An Agent's state dir is as sensitive as the secrets themselves.** It holds the Host's keys, `signing.key` and `host.key`, and the cache of the Revisions it deployed, their secrets still encrypted; with `host.key` they can be decrypted, so a copy of the whole state dir can deploy the Host's Applications elsewhere, secrets included, offline. Protect it and back it up like the secrets. A copy that connects while the Host's own Agent does locks the Host (the Hosts page shows both connections' machines, to tell them apart); the lock only keeps it from the Control Plane.
 - **Host keys** are always verified for Git over SSH; there is no "accept unknown host" mode.

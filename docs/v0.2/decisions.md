@@ -1607,3 +1607,17 @@ Grilled on 2026-12-13 (Q404–Q420, Q426, Q427; in issue #187). Before building:
   comparing the fingerprint; `install.sh` agent copies the file where its Agent reads it and writes `caFile`. The
   fingerprint is shown to logged-in users only, never downloaded (Q407).
 - **Q483** One branch, a commit per part, one gate and one PR; the homelab rows (Q410) on the next rc, after the merge.
+- Built (2026-12-18):
+  - `public` is Caddy's own choice (Let's Encrypt, ZeroSSL besides, its own CA for `localhost`); `OMEGACD_ACME_CA` takes
+    `tls/public-acme.caddy` instead, through Compose's `${OMEGACD_ACME_CA:+-acme}`. Naming Let's Encrypt explicitly
+    had taken `localhost` off Caddy's own CA.
+  - `files` mounts the folder holding the certificate, the key and what their links point to (certbot's `live/` and
+    `archive/`) at the same path; the reload after a renewal needs `--force`, Caddy skipping an unchanged config.
+  - `omegacd-caddy:2.10-<version>` (Caddy 2.10, caddy-dns/cloudflare v0.2.4), its digest written into that release's
+    `install.sh` and `SHA256SUMS`.
+  - install.sh: `--remove-orphans`, so Caddy stops when a proxy of yours replaces it; `none` as the domain removes it;
+    a domain given on a rerun turns `none` into `caddy`. Moving an Agent between systemd and a container doesn't carry
+    its CA: give `OMEGACD_AGENT_CA_FILE` again.
+  - e2e `https-modes`: `cloudflare-dns` against Cloudflare's real API with a token it refuses, not a stubbed DNS API
+    (caddy-dns/cloudflare has no address to point elsewhere); "another machine" is an address on a Docker network of
+    the test machine, its proxy's own requests not simulated.
