@@ -279,6 +279,41 @@ func (c *Controller) restoreOnHost(ctx context.Context, a domain.Application, op
 	}
 }
 
+// SyncFile reports whether hash is a file of a Sync still Running on host, from its kept render (Q484): its Agent asks
+// again, over a new connection, for a file of a Sync whose connection dropped, a Control Plane restart included.
+func (c *Controller) SyncFile(ctx context.Context, host, hash string) bool {
+	apps, err := c.cfg.Store.ListApps(ctx)
+	if err != nil {
+		c.cfg.Log.ErrorContext(ctx, "list applications", "err", err)
+		return false
+	}
+	for _, a := range apps {
+		if a.Host != host || a.Kind != domain.KindCompose {
+			continue
+		}
+		ops, err := c.cfg.Store.ListOps(ctx, a.Name)
+		if err != nil {
+			c.cfg.Log.ErrorContext(ctx, "list sync operations", "app", a.Name, "err", err)
+			continue
+		}
+		for _, op := range ops {
+			if op.Phase != domain.OpRunning || op.TreeHash == "" {
+				continue
+			}
+			files, err := c.cfg.Store.Render(ctx, op.TreeHash)
+			if err != nil {
+				c.cfg.Log.WarnContext(ctx, "the render of a running sync", "app", a.Name, "op", op.ID, "err", err)
+				continue
+			}
+			if slices.ContainsFunc(files, func(f domain.File) bool { return f.SHA256 == hash }) {
+				return true
+			}
+		}
+	}
+	c.cfg.Log.DebugContext(ctx, "not a file of a sync running on the host", "host", host, "blob", hash)
+	return false
+}
+
 // closeLost closes app's Running Sync Operations that are neither active on its Host's Agent nor being run here as
 // Unknown (Q116): after a restore from a backup their result went to the Control Plane that is gone; a Desired State
 // lost with a dropped connection never reached the Agent. The Agent's outbox came first, so a result it has is in.

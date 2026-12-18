@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -13,7 +14,9 @@ import (
 	"filippo.io/age"
 
 	"github.com/obleey/omegacd/internal/agents"
+	"github.com/obleey/omegacd/internal/blob"
 	"github.com/obleey/omegacd/internal/domain"
+	"github.com/obleey/omegacd/internal/logging"
 	agentv1 "github.com/obleey/omegacd/internal/proto/agent/v1"
 	"github.com/obleey/omegacd/internal/wire"
 )
@@ -108,11 +111,11 @@ func TestRegistryAuthOnTheAgent(t *testing.T) {
 		})
 		return q
 	}
-	if creds, err := registryAuth(answering(sealedFor(mine)), mine)(ctx, []string{"r.example.com"}); err != nil ||
+	if creds, err := registryAuth(answering(sealedFor(mine)).ask, mine)(ctx, []string{"r.example.com"}); err != nil ||
 		len(creds) != 1 || creds[0].Password != "p" || creds[0].Registry != "r.example.com" {
 		t.Fatalf("%+v %v", creds, err)
 	}
-	if _, err := registryAuth(answering(sealedFor(other)), mine)(ctx, []string{"r.example.com"}); err == nil ||
+	if _, err := registryAuth(answering(sealedFor(other)).ask, mine)(ctx, []string{"r.example.com"}); err == nil ||
 		!strings.Contains(err.Error(), "don't decrypt with this Host's key") {
 		t.Fatalf("sealed to another key: %v", err)
 	}
@@ -125,8 +128,66 @@ func TestRegistryAuthOnTheAgent(t *testing.T) {
 	_, q := peer(t, func(e *agentv1.Envelope) *agentv1.Envelope {
 		return &agentv1.Envelope{ReplyTo: e.Id, Body: &agentv1.Envelope_Error{Error: &agentv1.Error{Message: "no"}}}
 	})
-	if _, err := registryAuth(q, mine)(ctx, []string{"docker.io"}); err == nil {
+	if _, err := registryAuth(q.ask, mine)(ctx, []string{"docker.io"}); err == nil {
 		t.Fatal("an error answer gave credentials")
+	}
+}
+
+// Q484: a Sync's request whose connection drops is asked again on the next connection approved, saying so; with none
+// back within redialWait the Sync fails saying that. An answer that is an error, or the Sync's end, isn't asked again.
+func TestSyncLinkOutlivesItsConnection(t *testing.T) {
+	ctx := t.Context()
+	logs := &logging.Buffer{}
+	ag := New(nil, nil, nil, nil, nil, slog.New(slog.NewTextHandler(logs, nil)))
+	authReq := func() *agentv1.Envelope {
+		return &agentv1.Envelope{Body: &agentv1.Envelope_RegistryAuthRequest{RegistryAuthRequest: &agentv1.RegistryAuthRequest{}}}
+	}
+	asked := make(chan struct{}, 1)
+	first, q1 := peer(t, func(*agentv1.Envelope) *agentv1.Envelope { asked <- struct{}{}; return nil })
+	_, q2 := peer(t, func(e *agentv1.Envelope) *agentv1.Envelope {
+		return &agentv1.Envelope{ReplyTo: e.Id, Body: &agentv1.Envelope_RegistryAuth{RegistryAuth: &agentv1.RegistryAuth{}}}
+	})
+	ag.links.approved(link{q: q1})
+	go func() { // the Control Plane killed while the request waits, then back
+		<-asked
+		first.Close()
+		time.Sleep(50 * time.Millisecond)
+		ag.links.approved(link{q: q2})
+	}()
+	s := &syncLink{ag: ag, cur: link{q: q1}}
+	if a, err := s.ask(ctx, authReq()); err != nil || a.GetRegistryAuth() == nil {
+		t.Fatalf("asked again on the next connection: %v %v", a, err)
+	}
+	if s.cur.q != q2 || !strings.Contains(logs.String(), "dropped mid-Sync: asking again once it is back") {
+		t.Fatalf("the Sync goes on over the new connection, saying so:\n%s", logs)
+	}
+
+	_, refusing := peer(t, func(e *agentv1.Envelope) *agentv1.Envelope {
+		return &agentv1.Envelope{ReplyTo: e.Id, Body: &agentv1.Envelope_Error{Error: &agentv1.Error{Message: "no"}}}
+	})
+	if _, err := (&syncLink{ag: ag, cur: link{q: refusing}}).ask(ctx, authReq()); err == nil || err.Error() != "no" {
+		t.Fatalf("an error answer is the answer: %v", err)
+	}
+
+	defer func(w time.Duration) { redialWait = w }(redialWait)
+	redialWait = 50 * time.Millisecond
+	gone, q3 := peer(t, func(*agentv1.Envelope) *agentv1.Envelope { return nil })
+	gone.Close()
+	<-gone.Done()
+	ag.links.approved(link{q: q3}) // the newest is the one gone: nothing to ask again on
+	if _, err := (&syncLink{ag: ag, cur: link{q: q3}}).ask(ctx, authReq()); err == nil || !strings.Contains(err.Error(), "wasn't back within 50ms") {
+		t.Fatalf("no connection back in time: %v", err)
+	}
+	cctx, cancel := context.WithCancel(ctx)
+	time.AfterFunc(20*time.Millisecond, cancel)
+	if _, err := (&syncLink{ag: ag, cur: link{q: q3}}).ask(cctx, authReq()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("the Sync ends while it waits: %v", err)
+	}
+	if _, err := (&syncLink{ag: ag, cur: link{q: q3}}).ask(cctx, authReq()); err == nil || errors.Is(err, errDropped) {
+		t.Fatalf("a Sync already ended doesn't wait for a connection: %v", err)
+	}
+	if _, err := newBlobs(gone).fetch(ctx, blob.Hash([]byte("x"))); !errors.Is(err, errDropped) {
+		t.Fatalf("a blob asked over a connection gone: %v", err)
 	}
 }
 

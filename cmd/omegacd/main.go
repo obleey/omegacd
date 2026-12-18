@@ -274,6 +274,7 @@ func run(log *slog.Logger) error {
 		c.OnBack = func() { ctl.SourceBack(ctx) }
 	}
 	hub.Blob = ctl.Blob // the files as rendered, secrets still encrypted: only the Agent decrypts (Q19)
+	hub.SyncFile = ctl.SyncFile
 	hub.Reported, hub.Resynced, hub.Removed, hub.Progress, hub.Status, hub.HostChanged = ctl.AgentReported, ctl.Resynced,
 		ctl.AgentRemoved, ctl.AgentProgress, ctl.AgentStatusChanged, ctl.HostChanged
 

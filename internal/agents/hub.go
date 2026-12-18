@@ -75,6 +75,9 @@ type Hub struct {
 	Resynced func(ctx context.Context, host string, apps map[string]string, active []uint64)
 	// Removed is told an Agent reported, from its outbox, an Application removed (Q83); may be nil
 	Removed func(ctx context.Context, host, app string)
+	// SyncFile reports whether hash is a file of a Sync still Running on host (Q484): an Agent whose connection dropped
+	// mid-Sync asks again over the next one, which wasn't sent that Desired State; may be nil
+	SyncFile func(ctx context.Context, host, hash string) bool
 	// Progress is told of a Sync's progress on an Agent (Q87); may be nil
 	Progress func(ctx context.Context, app string, p domain.ProgressEvent)
 	// Status is told an Application's report from its Agent was stored (M4-02); may be nil
@@ -246,7 +249,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case e.GetKeyRotation() != nil:
 			h.rotated(ctx, host.Name, s, e.Id, e.GetKeyRotation())
 		case e.GetBlobRequest() != nil:
-			go h.serveBlobs(ctx, s, e.Id, e.GetBlobRequest())
+			go h.serveBlobs(ctx, host.Name, s, e.Id, e.GetBlobRequest())
 		case e.GetSyncOperationReport() != nil:
 			r := e.GetSyncOperationReport()
 			s.mu.Lock()
@@ -1033,14 +1036,19 @@ func registryHost(r string) string {
 }
 
 // serveBlobs sends the blobs the Agent asks for, each from the offset it already has: only files of Desired States
-// it was sent. A blob it can't have is answered with an Error to the request.
-func (h *Hub) serveBlobs(ctx context.Context, s *session, id uint64, req *agentv1.BlobRequest) {
+// it was sent, or of a Sync still Running on its Host, sent over a connection that dropped (Q484). A blob it can't
+// have is answered with an Error to the request.
+func (h *Hub) serveBlobs(ctx context.Context, host string, s *session, id uint64, req *agentv1.BlobRequest) {
 	for i, sum := range req.Sha256 {
 		hash := hex.EncodeToString(sum)
 		s.mu.Lock()
 		ok := s.files[hash]
 		s.mu.Unlock()
-		err := fmt.Errorf("blob %s: not a file of a Desired State sent to this Agent", hash)
+		if !ok && h.SyncFile != nil && h.SyncFile(ctx, host, hash) {
+			h.log.DebugContext(ctx, "blob of a sync running on the agent's host, sent over a connection that dropped", "blob", hash)
+			ok = true
+		}
+		err := fmt.Errorf("blob %s: not a file of a Sync of this Agent's Host", hash)
 		var b []byte
 		if ok && h.Blob != nil {
 			b, err = h.Blob(ctx, hash)

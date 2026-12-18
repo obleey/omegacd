@@ -1607,6 +1607,14 @@ Grilled on 2026-12-13 (Q404–Q420, Q426, Q427; in issue #187). Before building:
   comparing the fingerprint; `install.sh` agent copies the file where its Agent reads it and writes `caFile`. The
   fingerprint is shown to logged-in users only, never downloaded (Q407).
 - **Q483** One branch, a commit per part, one gate and one PR; the homelab rows (Q410) on the next rc, after the merge.
+- **Q484** A Sync outlives its connection (refines Q346; found by the gate on e0ef4c9, `chaos` on ubuntu2404-arm64: the
+  Control Plane killed 52 ms into a deploy, while the Agent asked it for the registries' credentials, failed the Sync).
+  The Agent asks a request whose connection dropped (a file, the registries' credentials) again over the next
+  connection approved, waiting up to 2 minutes for it: a Control Plane restarting, not one gone for good, as the Agent's
+  lock stays held meanwhile (Self-Heal waits); none back by then fails the Sync, saying so. The Control Plane serves an
+  Agent, besides the files of the Desired States sent on that connection, the files of a Sync still Running on its Host,
+  from that Sync's kept render (Q120), so a Control Plane restarted mid-Sync serves them too; no other Host's files.
+  Re-sending the Desired State instead was weighed: an Agent that finished meanwhile would deploy it twice.
 - Built (2026-12-18):
   - `public` is Caddy's own choice (Let's Encrypt, ZeroSSL besides, its own CA for `localhost`); `OMEGACD_ACME_CA` takes
     `tls/public-acme.caddy` instead, through Compose's `${OMEGACD_ACME_CA:+-acme}`. Naming Let's Encrypt explicitly

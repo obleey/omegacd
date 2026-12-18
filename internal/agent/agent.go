@@ -36,6 +36,7 @@ type Agent struct {
 
 	recorded  chan struct{} // an outbox entry was recorded: send it now if connected (M3-06)
 	reports   *reporter     // status reports to the Control Plane (M4-02)
+	links     *links        // the approved connection's, for a Sync whose own dropped (Q484)
 	deploying sync.Map      // the ops of Desired States being deployed: one sent again (a resync) isn't deployed twice
 
 	importHost func() (importHost, error) // the engine omegacd import reads the stacks from (M6-05)
@@ -72,6 +73,7 @@ func New(db *DB, cache *Cache, work *WorkDir, secrets *Secrets, engine domain.En
 		ag.self = self()
 	}
 	ag.reports = &reporter{ag: ag, pending: map[string]bool{}}
+	ag.links = &links{next: make(chan struct{})}
 	return ag
 }
 
