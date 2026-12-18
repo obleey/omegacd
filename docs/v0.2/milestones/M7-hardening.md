@@ -267,7 +267,7 @@ naming its App of Apps and its definitions file.
 `app set`.
 
 ### M7-12 · HTTPS and proxies on real networks
-**Status:** built (2026-12-18); the homelab rows (Q410) on the next rc
+**Status:** done (2026-12-18, PR #200); the homelab rows (Q410) on the next rc
 **Depends on:** M7-10
 
 Internal DNS, a company's own proxy, a homelab without inbound ports (Q404–Q420, Q426, Q427, Q481–Q483; issue #187):

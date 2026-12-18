@@ -126,8 +126,9 @@ check "an X-Forwarded-For from another address is ignored, said once, naming tha
 
 # --- a proxy installed on this machine: the network's fixed gateway trusted, configs printed
 setup compose.yaml:proxy/host.yaml OMEGACD_PROXY=external OMEGACD_PROXY_AT=host
-check "external on this machine: OmegaCD's network on a fixed subnet, its gateway trusted, on loopback again (Q413)" \
+check "external on this machine: OmegaCD's network on a fixed subnet, recreated for it, said, its gateway trusted, on loopback again (Q413)" \
   '[ "$(docker network inspect -f "{{range .IPAM.Config}}{{.Subnet}}{{end}}" ${CP}_default)" = 172.30.253.0/24 ] && [ "$(envof OMEGACD_TRUSTED_PROXIES)" = 172.30.253.1 ] &&
+   grep -q "proxy/host.yaml fixes it on 172.30.253.0/24: recreating it" "$T/install.out" &&
    [ "$(docker port $CP-omegacd-1 8080)" = 127.0.0.1:18080 ] && ! grep -q "^OMEGACD_BIND=" "$CPD/.env" || { cat "$T/install.out"; false; }'
 login 198.51.100.9 127.0.0.1:18080
 check "a proxy here is trusted: its X-Forwarded-For taken as the client, no warning (Q413)" \

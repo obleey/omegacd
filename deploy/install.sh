@@ -475,6 +475,17 @@ EOF
 	[ -z "$old" ] || ok "moved $(printf '%s\n' "$old" | cut -d= -f1 | tr '\n' ' ')from .env into omegacd.yaml (Q395)"
 	# Git over SSH checks the Git host's key here, mounted into the Source Server (Q368); one already there is kept
 	if [ ! -e known_hosts ]; then known_hosts >known_hosts.new && mv known_hosts.new known_hosts; fi
+	# an older Compose (Debian 13's 2.26) keeps a network whose settings changed: proxy/host.yaml's subnet wouldn't take
+	# and OmegaCD would trust a gateway the proxy's requests don't come from (Q413); down recreates it, volumes kept
+	if [ "$files" = compose.yaml:proxy/host.yaml ]; then
+		want="$(dotenv OMEGACD_NET | grep . || echo 172.30.253).0/24"
+		net="$(docker compose config 2>/dev/null | sed -n 's/^name: //p')_default"
+		have=$(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' "$net" 2>/dev/null | awk '{ print $1 }')
+		if [ -n "$have" ] && [ "$have" != "$want" ]; then
+			say "OmegaCD's network $net is on $have, proxy/host.yaml fixes it on $want: recreating it (OmegaCD down a moment)"
+			docker compose down --remove-orphans
+		fi
+	fi
 	docker compose up -d --pull missing --remove-orphans # Caddy gone with it, for a proxy of yours
 
 	say "Starting OmegaCD…"
