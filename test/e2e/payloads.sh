@@ -29,7 +29,7 @@ start_source() {
   for _ in $(seq 50); do curl -s --cacert "$T/tls/ca.pem" https://127.0.0.1:19090/ -o /dev/null; [ $? -ne 7 ] && break; sleep 0.2; done
 }
 mkdir -p "$T/bad" && touch "$T/bad/payloads"
-out=$(OMEGACD_DATA=$T/bad OMEGACD_AGE_KEY_FILE=$T/bad.key "$BIN" 2>&1)
+out=$(OMEGACD_ADDR=127.0.0.1:18080 OMEGACD_DATA=$T/bad OMEGACD_AGE_KEY_FILE=$T/bad.key "$BIN" 2>&1)
 check "a store for the files it delivers it can't make stops the start, naming the setting" 'echo "$out" | grep -q "data dir: .*payloads.*(OMEGACD_DATA)"'
 start_source
 start_control_plane() { # extra settings as NAME=value arguments
