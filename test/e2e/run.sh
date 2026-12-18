@@ -22,8 +22,7 @@ for s in "${scripts[@]}"; do
 	SKIP*) printf '· %s: %s\n' "$s" "${last#SKIP  }" ;;
 	*)
 		printf '✗ %s\n' "$s"
-		printf '%s\n' "$out" | grep -E '^(FAIL|PASS)  ' | sed 's/^/    /'
-		printf '%s\n' "$out" | sed -n '/^--- /,$p' | sed 's/^/    /' # the logs a script prints when it fails
+		printf '%s\n' "$out" | sed 's/^/    /' # all of it: what a failing check prints is the cause
 		failed+=("$s")
 		;;
 	esac
