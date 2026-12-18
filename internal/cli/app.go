@@ -109,16 +109,81 @@ func (c *CLI) appGet(ctx context.Context, args []string) error {
 	return nil
 }
 
-func (c *CLI) printApp(v domain.AppView) {
-	var policy []string
-	for _, p := range []struct {
-		on   bool
-		name string
-	}{{v.AutoSync, "auto-sync"}, {v.SelfHeal, "self-heal"}, {v.Prune, "prune"}, {v.PruneVolumes, "prune-volumes"}} {
-		if p.on {
-			policy = append(policy, p.name)
+// appSet changes a hand-made Application's Sync Policy, only the flags given (M7-11, Q421–Q425); the server refuses a
+// Child Application (its policy is in Git) and a policy the UI doesn't allow.
+func (c *CLI) appSet(ctx context.Context, args []string) error {
+	var o opts
+	fs := c.flags("app set", &o)
+	autoSync := fs.Bool("auto-sync", false, "Auto-Sync: each new revision synced by itself")
+	selfHeal := fs.Bool("self-heal", false, "Self-Heal: changes made on the Host undone (needs Auto-Sync)")
+	prune := fs.Bool("prune", false, "Prune: what Git no longer declares removed")
+	pruneVolumes := fs.Bool("prune-volumes", false, "with Prune, its undeclared volumes too")
+	pos, err := parse(fs, args, 1, 1)
+	if err != nil {
+		return err
+	}
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	if !given["auto-sync"] && !given["self-heal"] && !given["prune"] && !given["prune-volumes"] {
+		return errors.New("app set changes the Sync Policy: give --auto-sync, --self-heal, --prune or --prune-volumes (=false turns one off)")
+	}
+	cl, err := c.client(o)
+	if err != nil {
+		return err
+	}
+	v, err := c.getApp(ctx, cl, pos[0])
+	if err != nil {
+		return err
+	}
+	a := v.Application
+	// a sub-option goes off with its option, as in the UI (Q479): unless given itself, which the server then refuses
+	var also []string
+	if given["auto-sync"] && !*autoSync && !given["self-heal"] && a.SelfHeal {
+		a.SelfHeal, also = false, append(also, "Self-Heal off with Auto-Sync")
+	}
+	if given["prune"] && !*prune && !given["prune-volumes"] && a.PruneVolumes {
+		a.PruneVolumes, also = false, append(also, "Prune volumes off with Prune")
+	}
+	for name, set := range map[string]struct {
+		to *bool
+		v  bool
+	}{"auto-sync": {&a.AutoSync, *autoSync}, "self-heal": {&a.SelfHeal, *selfHeal}, "prune": {&a.Prune, *prune}, "prune-volumes": {&a.PruneVolumes, *pruneVolumes}} {
+		if given[name] {
+			*set.to = set.v
 		}
 	}
+	if err := cl.do(ctx, "PUT", appPath(pos[0]), a, &v); err != nil {
+		return err
+	}
+	if o.output == "json" {
+		return c.printJSON(v)
+	}
+	fmt.Fprintf(c.Stdout, "%s: Sync policy %s\n", v.Name, policyOf(v.Application))
+	if len(also) > 0 {
+		fmt.Fprintf(c.Stdout, "(%s)\n", strings.Join(also, "; "))
+	}
+	return nil
+}
+
+// policyOf is an Application's Sync Policy in words (Q425): "auto-sync, self-heal, prune (volumes no)", or "manual".
+func policyOf(a domain.Application) string {
+	var policy []string
+	if a.AutoSync {
+		policy = append(policy, "auto-sync")
+	}
+	if a.SelfHeal {
+		policy = append(policy, "self-heal")
+	}
+	if a.Prune {
+		policy = append(policy, "prune (volumes "+map[bool]string{true: "yes", false: "no"}[a.PruneVolumes]+")")
+	}
+	if len(policy) == 0 {
+		return "manual (no Auto-Sync, Self-Heal or Prune)"
+	}
+	return strings.Join(policy, ", ")
+}
+
+func (c *CLI) printApp(v domain.AppView) {
 	sync := c.paint(statusColor(string(v.SyncStatus)), string(v.SyncStatus))
 	if v.SyncMessage != "" {
 		sync += " (" + v.SyncMessage + ")"
@@ -129,7 +194,7 @@ func (c *CLI) printApp(v domain.AppView) {
 	lines := [][2]string{
 		{"Name", v.Name}, {"Kind", v.Kind}, {"Parent", v.Parent}, {"Repository", v.RepoURL}, {"Path", v.Path},
 		{"Target revision", v.TargetRevision}, {"Compose files", cmp.Or(strings.Join(v.ComposeFiles, ", "), "auto ("+strings.Join(domain.DefaultComposeFiles, ", ")+")")},
-		{"Profiles", strings.Join(v.Profiles, ", ")}, {hostsLabel(v), hostsOf(v, ", ")}, {"Work dir", v.WorkDir}, {"Sync policy", strings.Join(policy, ", ")},
+		{"Profiles", strings.Join(v.Profiles, ", ")}, {hostsLabel(v), hostsOf(v, ", ")}, {"Work dir", v.WorkDir}, {"Sync policy", policyOf(v.Application)},
 		{"Sync status", sync}, {"Health", c.paint(statusColor(string(v.Health)), string(v.Health))},
 		{"Target SHA", shortSHA(v.TargetSHA)}, {"Deployed SHA", shortSHA(v.DeployedSHA)},
 	}

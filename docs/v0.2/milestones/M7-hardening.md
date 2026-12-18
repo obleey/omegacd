@@ -251,7 +251,7 @@ Source Server runs standalone; nothing listens on a non-loopback port 8080 after
 (deploy-compose, systemd, import) cover it; the gate is green.
 
 ### M7-11 · Sync Policy from the CLI (app set)
-**Status:** todo
+**Status:** done (2026-12-15)
 **Depends on:** M7-10
 
 Found on 2026-12-13 in the real-world run (#62): the CLI can't change an Application's Sync Policy. Turning on
@@ -265,3 +265,16 @@ naming its App of Apps and its definitions file.
 
 **Done when:** unit and e2e tests for each flag and each refusal; `app get` shows the policy; the README's CLI table lists
 `app set`.
+
+### M7-13 · UI sessions: idle logout and a maximum lifetime
+**Status:** done (2026-12-15)
+**Depends on:** M7-04's findings 36–43 PR
+**Issue:** [#190](https://github.com/obleey/omegacd/issues/190)
+
+An open UI never logged out: every background poll slid its session. A UI session now ends after 30 minutes without
+a user action (Q429, `controlPlane.sessionIdle`) and 12 hours after its login in any case (Q430,
+`controlPlane.sessionMax`); API tokens keep their own expiry.
+
+**Done when:** unit tests for the sliding only on user actions, the idle end and the maximum lifetime; an e2e test
+where polling alone doesn't keep a session and an idle one gets a 401 (the UI's login page); both settings in README →
+Configuration.

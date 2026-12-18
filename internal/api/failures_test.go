@@ -68,12 +68,12 @@ func TestAuthStoreFailures(t *testing.T) {
 	}
 
 	e.store.mu.Lock()
-	for h := range e.store.sessions { // an hour into the session: it slides
-		e.store.sessions[h] = time.Now().Add(sessionTTL - 2*time.Hour)
+	for h := range e.store.sessions { // ten minutes left: a user's request slides it (Q429)
+		e.store.sessions[h] = time.Now().Add(10 * time.Minute)
 	}
 	e.store.mu.Unlock()
 	e.store.breaks("ExtendSession", errLocked)
-	e.expect("GET", "/api/apps", "", 200)
+	e.expect("GET", "/api/apps", "", 200, activeHeader, "1")
 	e.store.breaks("GetSession", errLocked)
 	e.expect("GET", "/api/apps", "", 401)
 	for _, want := range []string{`level=ERROR msg="extend session" err="database is locked"`,

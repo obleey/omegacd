@@ -35,9 +35,12 @@
 	let prune = $state(init?.prune ?? false);
 	let pruneVolumes = $state(init?.pruneVolumes ?? false);
 	let askVolumes = $state(false);
-	// Prune volumes is a sub-option of Prune: turning Prune off turns it off too
+	// a sub-option goes off with its option: Prune volumes with Prune, Self-Heal with Auto-Sync (Q479)
 	$effect(() => {
 		if (!prune) pruneVolumes = false;
+	});
+	$effect(() => {
+		if (!autoSync) selfHeal = false;
 	});
 	let adopt = $state(init?.adopt ?? false);
 	let kind = $state(init?.kind || 'compose');
@@ -349,8 +352,8 @@ prune: false</pre>
 			<label for="f-auto">Auto-Sync <span class="hint">Sync automatically when the Repository moves to a new Revision.</span></label>
 		</div>
 		<div class="check">
-			<input id="f-heal" type="checkbox" bind:checked={selfHeal} />
-			<label for="f-heal">Self-Heal <span class="hint">Sync automatically when the Live State drifts without a new Revision.</span></label>
+			<input id="f-heal" type="checkbox" bind:checked={selfHeal} disabled={!autoSync} />
+			<label for="f-heal">Self-Heal <span class="hint">{autoSync ? 'Sync automatically when the Live State drifts without a new Revision.' : 'requires Auto-Sync'}</span></label>
 		</div>
 		<div class="check">
 			<input id="f-prune" type="checkbox" bind:checked={prune} />

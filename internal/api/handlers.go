@@ -175,6 +175,9 @@ func sse(w http.ResponseWriter) *http.ResponseController {
 }
 
 func (s *server) events(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	s.sessionWatch(ctx, r, cancel)
 	ch, unsubscribe := s.Controller.Subscribe()
 	defer unsubscribe()
 	rc := sse(w)
@@ -184,7 +187,7 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 	defer ping.Stop()
 	for {
 		select {
-		case <-r.Context().Done():
+		case <-ctx.Done():
 			return
 		case <-ping.C:
 			io.WriteString(w, ": ping\n\n")
@@ -213,6 +216,7 @@ func (s *server) logs(w http.ResponseWriter, r *http.Request) {
 	follow := q.Get("follow") == "1" || q.Get("follow") == "true"
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
+	s.sessionWatch(ctx, r, cancel)
 	pr, pw := io.Pipe()
 	defer pr.Close()
 	go func() {

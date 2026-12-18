@@ -50,6 +50,7 @@ type fakeStore struct {
 	mustChange   bool
 	tokens       map[string]domain.APIToken
 	sessions     map[string]time.Time
+	ends         map[string]time.Time // a session's end (Q430); none: idle only
 }
 
 type fakeSource struct {
@@ -83,13 +84,19 @@ func (s *fakeStore) breaks(method string, err error) {
 // broken is method's error; the caller holds s.mu.
 func (s *fakeStore) broken(method string) error { return s.fail[method] }
 
-func (s *fakeStore) CreateSession(_ context.Context, h string, exp time.Time) error {
+func (s *fakeStore) CreateSession(_ context.Context, h string, exp, ends time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.broken("CreateSession"); err != nil {
 		return err
 	}
-	s.sessions[h] = exp
+	if s.ends == nil {
+		s.ends = map[string]time.Time{}
+	}
+	if ends.Before(exp) {
+		exp = ends
+	}
+	s.sessions[h], s.ends[h] = exp, ends
 	return nil
 }
 
@@ -114,6 +121,9 @@ func (s *fakeStore) ExtendSession(_ context.Context, h string, exp time.Time) er
 	}
 	if _, ok := s.sessions[h]; !ok {
 		return domain.ErrNotFound
+	}
+	if e, ok := s.ends[h]; ok && e.Before(exp) { // never past its end, as the store (Q430)
+		exp = e
 	}
 	s.sessions[h] = exp
 	return nil
@@ -576,15 +586,36 @@ func TestSessionSlidingExpiry(t *testing.T) {
 		t.Fatalf("session key %q is not a sha256 hex", h)
 	}
 	fresh := e.store.sessions[h]
-	e.expect("GET", "/api/auth/me", "", 200)
+	if d := time.Until(fresh); d > 30*time.Minute || d < 29*time.Minute {
+		t.Fatalf("a new session expires in %v, want 30m (Q429)", d)
+	}
+	if d := time.Until(e.store.ends[h]); d > 12*time.Hour || d < 11*time.Hour {
+		t.Fatalf("a new session ends in %v, want 12h (Q430)", d)
+	}
+	e.expect("GET", "/api/auth/me", "", 200, activeHeader, "1")
 	if !e.store.sessions[h].Equal(fresh) {
 		t.Fatal("fresh session was rewritten")
 	}
-	e.store.sessions[h] = time.Now().Add(time.Hour)
-	e.expect("GET", "/api/auth/me", "", 200)
-	if time.Until(e.store.sessions[h]) < 23*time.Hour {
-		t.Fatal("stale session was not extended")
+	// ten minutes left: polling keeps it as it is, a user's request slides it to 30 minutes (Q429)
+	e.store.sessions[h] = time.Now().Add(10 * time.Minute)
+	e.expect("GET", "/api/apps", "", 200)
+	if time.Until(e.store.sessions[h]) > 11*time.Minute {
+		t.Fatal("polling slid the session")
 	}
+	e.expect("GET", "/api/apps", "", 200, activeHeader, "1")
+	if time.Until(e.store.sessions[h]) < 29*time.Minute {
+		t.Fatal("a user's request didn't slide the session")
+	}
+	// never past its end, however active (Q430)
+	e.store.ends[h] = time.Now().Add(5 * time.Minute)
+	e.store.sessions[h] = time.Now().Add(time.Minute)
+	e.expect("GET", "/api/apps", "", 200, activeHeader, "1")
+	if !e.store.sessions[h].Equal(e.store.ends[h]) {
+		t.Fatalf("slid to %v, past its end %v", e.store.sessions[h], e.store.ends[h])
+	}
+	// idle past its expiry: gone, the UI shows the login page on the 401
+	e.store.sessions[h] = time.Now().Add(-time.Second)
+	e.expect("GET", "/api/apps", "", 401, activeHeader, "1")
 }
 
 func TestBearerToken(t *testing.T) {
@@ -1322,4 +1353,38 @@ func TestSourceStatusAPI(t *testing.T) {
 	if b = e.expect("GET", "/api/settings/source", "", 200); !strings.Contains(b, `"warning":"Source Server v0.1.0 doesn't fit OmegaCD v0.3.0`) {
 		t.Fatalf("another version: %s", b)
 	}
+}
+
+// Q429, Q430: a stream opened while logged in ends once its session does: an idle tab's live events stop, and its next
+// request lands on the login page.
+func TestStreamEndsWithSession(t *testing.T) {
+	old := sessionCheck
+	sessionCheck = 20 * time.Millisecond
+	t.Cleanup(func() { sessionCheck = old })
+	e := newEnv(t, false)
+	e.login()
+	req, _ := http.NewRequestWithContext(t.Context(), "GET", e.srv.URL+"/api/events", nil)
+	resp, err := e.c.Do(req)
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatalf("events: %v %v", resp, err)
+	}
+	defer resp.Body.Close()
+	ended := make(chan struct{})
+	go func() { io.Copy(io.Discard, resp.Body); close(ended) }()
+	select {
+	case <-ended:
+		t.Fatal("the stream ended with its session live")
+	case <-time.After(100 * time.Millisecond):
+	}
+	e.store.mu.Lock()
+	for h := range e.store.sessions {
+		e.store.sessions[h] = time.Now().Add(-time.Second)
+	}
+	e.store.mu.Unlock()
+	select {
+	case <-ended:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the stream outlived its session")
+	}
+	e.expect("GET", "/api/apps", "", 401)
 }

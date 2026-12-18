@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# End-to-end: UI sessions (M7-13, Q429, Q430) on a real server with short limits (3 s idle, 8 s at most): the UI's
+# polling alone doesn't keep a session, a user's requests (X-Omegacd-Active) do, never past its maximum; an API token
+# isn't affected; limits that aren't durations are refused at the start.
+set -u # shellcheck disable=SC2034 # check reads out and rc through eval
+BIN=${OMEGACD_BIN:-$(cd "$(dirname "$0")/../.." && pwd)/bin/omegacd}
+. "$(dirname "$0")/admin.sh"
+T=$(mktemp -d "${TMPDIR:-/tmp}/omegacd-e2es.XXXX")
+API=http://127.0.0.1:18080/api
+fail=0
+check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fail=1; fi; }
+mkdir -p "$T/data" && age-keygen -o "$T/age.key" 2>/dev/null
+
+LIMIT=$(command -v timeout || command -v gtimeout) # macOS has neither: a refusal ends by itself
+out=$(OMEGACD_ADDR=127.0.0.1:18080 OMEGACD_DATA=$T/data OMEGACD_AGE_KEY_FILE=$T/age.key OMEGACD_SESSION_IDLE=0 ${LIMIT:+$LIMIT 20} "$BIN" 2>&1); rc=$?
+check "a session limit that isn't a duration above 0 is refused at the start, saying so" \
+  '[ $rc -ne 0 ] && echo "$out" | grep -q "OMEGACD_SESSION_IDLE must be a duration above 0"'
+out=$(OMEGACD_ADDR=127.0.0.1:18080 OMEGACD_DATA=$T/data OMEGACD_AGE_KEY_FILE=$T/age.key OMEGACD_SESSION_MAX=soon ${LIMIT:+$LIMIT 20} "$BIN" 2>&1); rc=$?
+check "and so is a maximum that isn't one" '[ $rc -ne 0 ] && echo "$out" | grep -q "OMEGACD_SESSION_MAX must be a duration above 0"'
+
+OMEGACD_ADDR=127.0.0.1:18080 OMEGACD_DATA=$T/data OMEGACD_AGE_KEY_FILE=$T/age.key OMEGACD_SESSION_IDLE=3s OMEGACD_SESSION_MAX=8s \
+  "$BIN" > "$T/server.log" 2>&1 &
+SRV=$!
+trap 'kill $SRV 2>/dev/null; wait $SRV 2>/dev/null; rm -rf "$T"' EXIT
+for _ in $(seq 50); do curl -sf $API/version >/dev/null && break; sleep 0.2; done
+admin_login "$API" "$T/data"
+get() { curl -s -o /dev/null -w '%{http_code}' -b "$T/j" "$@" $API/apps; } # [HEADER...]: as the UI asks
+login() { curl -sf -c "$T/j" -H 'Content-Type: application/json' -d "{\"username\":\"admin\",\"password\":\"$ADMIN_PW\"}" $API/auth/login >/dev/null; }
+
+# polling alone, a request a second without the header: the session ends 3 s after the login all the same
+login
+codes=""; for _ in 1 2 3 4 5; do codes="$codes$(get) "; sleep 1; done
+check "the UI's polling alone doesn't keep a session: it ends after sessionIdle (Q429)" '[ "${codes%% *}" = 200 ] && [ "$(get)" = 401 ]'
+
+# a user's requests keep it going, past sessionIdle, until sessionMax
+login; t0=$(date +%s)
+codes=""; for _ in 1 2 3 4 5 6; do codes="$codes$(get -H 'X-Omegacd-Active: 1') "; sleep 1; done
+check "a user's requests keep the session past sessionIdle (Q429)" '[ "$codes" = "200 200 200 200 200 200 " ]'
+while [ $(( $(date +%s) - t0 )) -lt 9 ]; do get -H 'X-Omegacd-Active: 1' >/dev/null; sleep 1; done
+check "and it ends at sessionMax after its login, active or not (Q430)" '[ "$(get -H "X-Omegacd-Active: 1")" = 401 ]'
+check "an API token isn't affected" '[ "$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $OMEGACD_TOKEN" $API/apps)" = 200 ]'
+check "no password or token in the log (Q62)" '! grep -qF -e "$ADMIN_PW" -e "$OMEGACD_TOKEN" "$T/server.log"'
+
+[ $fail -eq 0 ] && echo "ALL PASSED" || tail -20 "$T/server.log"
+exit $fail

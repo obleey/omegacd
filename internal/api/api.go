@@ -44,7 +44,10 @@ type Config struct {
 	Backup func(ctx context.Context, w io.Writer) error
 	// InitialPasswordFile holds the admin's first password, deleted when it is changed (Q300); empty: none
 	InitialPasswordFile string
-	Log                 *slog.Logger // nil: nothing logged
+	// SessionIdle ends a UI session after so long without a user action (Q429, controlPlane.sessionIdle); 0: 30m.
+	// SessionMax ends it so long after its login, active or not (Q430, controlPlane.sessionMax); 0: 12h.
+	SessionIdle, SessionMax time.Duration
+	Log                     *slog.Logger // nil: nothing logged
 }
 
 type server struct {
@@ -56,6 +59,7 @@ type server struct {
 
 func New(cfg Config) http.Handler {
 	cfg.Log = cmp.Or(cfg.Log, logging.Discard)
+	cfg.SessionIdle, cfg.SessionMax = cmp.Or(cfg.SessionIdle, 30*time.Minute), cmp.Or(cfg.SessionMax, 12*time.Hour)
 	s := &server{Config: cfg, logins: map[string]loginState{}}
 	mux := http.NewServeMux()
 

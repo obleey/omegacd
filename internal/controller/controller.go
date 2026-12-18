@@ -701,6 +701,9 @@ func (c *Controller) cachedView(ctx context.Context, a domain.Application) domai
 
 func (c *Controller) CreateApp(ctx context.Context, a domain.Application) (domain.AppView, error) {
 	a.Parent, a.NotInGit = "", false
+	if err := checkPolicy(a); err != nil {
+		return domain.AppView{}, err
+	}
 	if err := c.checkNew(ctx, &a); err != nil {
 		return domain.AppView{}, err
 	}
@@ -734,8 +737,15 @@ func (c *Controller) UpdateApp(ctx context.Context, a domain.Application) (domai
 	if err != nil {
 		return domain.AppView{}, err
 	}
-	if old.Parent != "" {
-		return domain.AppView{}, fmt.Errorf("%w: managed by App of Apps %q; change it in Git", domain.ErrInvalid, old.Parent)
+	if old.Parent != "" { // where to change it instead: its App of Apps' definitions (Q423)
+		where := "Git"
+		if p, err := c.cfg.Store.GetApp(ctx, old.Parent); err == nil {
+			where = fmt.Sprintf("the definitions in %s of %s", cmp.Or(p.Path, "."), p.RepoURL)
+		}
+		return domain.AppView{}, fmt.Errorf("%w: managed by App of Apps %q; change it in %s", domain.ErrInvalid, old.Parent, where)
+	}
+	if err := checkPolicy(a); err != nil {
+		return domain.AppView{}, err
 	}
 	a.Kind = cmp.Or(a.Kind, old.Kind)
 	if err := normalize(&a); err != nil {
@@ -754,6 +764,18 @@ func (c *Controller) UpdateApp(ctx context.Context, a domain.Application) (domai
 		return domain.AppView{}, err
 	}
 	return c.reconcile(ctx, a), nil
+}
+
+// checkPolicy refuses a Sync Policy the UI doesn't allow (M7-11, Q422): Self-Heal needs Auto-Sync, Prune volumes needs
+// Prune. Only for what people set through the API: Applications from Git keep normalize's leniency.
+func checkPolicy(a domain.Application) error {
+	switch {
+	case a.SelfHeal && !a.AutoSync:
+		return fmt.Errorf("%w: Self-Heal needs Auto-Sync: turn both on", domain.ErrInvalid)
+	case a.PruneVolumes && !a.Prune:
+		return fmt.Errorf("%w: Prune volumes needs Prune: turn both on", domain.ErrInvalid)
+	}
+	return nil
 }
 
 // checkUpdate carries over what an update may not change. Adopt may: an Agent checks it only before its first deploy

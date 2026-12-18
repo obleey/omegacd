@@ -1567,3 +1567,29 @@ Docker, then rebuilt with rootful Docker for rows 2, 3, 6 and 8 again. All passe
   and decided, M7-13 changing the UI; M7-12 (HTTPS and proxies); M8-01–M8-04 and the toasts (#191) on the final
   behavior; M7-05 (docs and screenshots of the finished UI); M7-08 (the security review of the finished product); row
   15 (a week of normal use) on that rc; M8-05 (release notes) and M8-06 (v0.2.0). M7-07 (Forgejo) whenever suits.
+
+## Sync Policy from the CLI (M7-11, 2026-12-15)
+
+Built as grilled (Q421–Q425). Two notes from building it:
+- **Q479** Q422 rested on a wrong reading of the UI: its switch kept Self-Heal on, inactive, when Auto-Sync went off
+  (its form didn't check at all). Now one rule, as Prune volumes already had: turning Auto-Sync off turns Self-Heal
+  off, in the switch, the form (Self-Heal disabled without Auto-Sync) and `app set --auto-sync=false`, which says
+  so; the API's create and update refuse Self-Heal without Auto-Sync and Prune volumes without Prune. An Application
+  from Git keeps being taken as written (Prune volumes without Prune dropped, Self-Heal without Auto-Sync inert), so a
+  definitions file that worked before still does.
+- Q423: a Child Application doesn't know its single definitions file (its App of Apps reads every one in its path), so
+  the refusal names the App of Apps and that path in its repository.
+- **Q480** (M7-04 finding 75) `app delete --forget` on a Child Application still in Git is refused, as a plain delete
+  is: its App of Apps would create it again at its next Sync, on an offline Host in a loop. Not while that App of Apps
+  is being deleted: forgetting a child on a Host gone for good is how its delete finishes.
+
+## UI sessions (M7-13, 2026-12-15)
+
+Built as grilled (Q429, Q430). How:
+- The UI marks the API requests it makes within a minute of a click, a key or a back/forward navigation
+  (`X-Omegacd-Active`); only those slide a session, to `sessionIdle` from now, never past its end (the login plus
+  `sessionMax`, kept with the session in the database). Polling alone doesn't, so an idle tab's next request gets a
+  401 and the UI's login page.
+- An open stream (the live events, followed logs) checks its session every 15 s without sliding it and ends with it,
+  so an idle tab doesn't keep receiving live state.
+- Sessions from before the upgrade have no end: idle only, nobody logged out by the upgrade.

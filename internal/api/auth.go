@@ -25,10 +25,12 @@ import (
 const (
 	adminUser     = "admin"
 	sessionCookie = "omegacd_session"
-	sessionTTL    = 24 * time.Hour
-	maxBackoff    = 5 * time.Minute
-	maxLogins     = 10000 // tracked client IPs
-	maxPassword   = 72    // bcrypt reads no more (Q148)
+	// activeHeader marks a request the UI makes while someone uses it (Q429): only those slide a session, the UI's
+	// background polling doesn't
+	activeHeader = "X-Omegacd-Active"
+	maxBackoff   = 5 * time.Minute
+	maxLogins    = 10000 // tracked client IPs
+	maxPassword  = 72    // bcrypt reads no more (Q148)
 )
 
 // InitialPasswordFile is the file in the data dir that holds the admin's generated first password until it is
@@ -145,7 +147,7 @@ func (s *server) auth(next http.Handler) http.Handler {
 			return
 		}
 		c, err := r.Cookie(sessionCookie)
-		if err != nil || !s.touchSession(r.Context(), c.Value) {
+		if err != nil || !s.touchSession(r.Context(), c.Value, r.Header.Get(activeHeader) != "") {
 			writeStatus(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
@@ -168,8 +170,10 @@ func (s *server) auth(next http.Handler) http.Handler {
 	})
 }
 
-// touchSession reports whether token is a live session and slides its expiry, writing at most hourly.
-func (s *server) touchSession(ctx context.Context, token string) bool {
+// touchSession reports whether token is a live session, and on a user's request (active) slides its expiry to
+// sessionIdle from now, never past its end (the store's), writing at most once a minute, or a tenth of sessionIdle
+// when that is shorter (Q429, Q430).
+func (s *server) touchSession(ctx context.Context, token string, active bool) bool {
 	h := sessionHash(token)
 	exp, err := s.Store.GetSession(ctx, h)
 	if err != nil {
@@ -178,12 +182,39 @@ func (s *server) touchSession(ctx context.Context, token string) bool {
 		}
 		return false
 	}
-	if time.Until(exp) < sessionTTL-time.Hour {
-		if err := s.Store.ExtendSession(ctx, h, time.Now().Add(sessionTTL)); err != nil {
+	if next := time.Now().Add(s.SessionIdle); active && next.Sub(exp) >= min(time.Minute, s.SessionIdle/10) {
+		if err := s.Store.ExtendSession(ctx, h, next); err != nil {
 			s.Log.ErrorContext(ctx, "extend session", "err", err)
 		}
 	}
 	return true
+}
+
+// sessionCheck is how often a stream checks its UI session is still live; tests shorten it.
+var sessionCheck = 15 * time.Second
+
+// sessionWatch cancels a stream when its UI session ends (Q429, Q430): one opened while logged in doesn't outlive the
+// session. Checked every sessionCheck, never sliding it; a request by API token isn't watched (checked at its start).
+func (s *server) sessionWatch(ctx context.Context, r *http.Request, cancel context.CancelFunc) {
+	c, err := r.Cookie(sessionCookie)
+	if err != nil || strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+		return
+	}
+	go func() {
+		t := time.NewTicker(sessionCheck)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				if !s.touchSession(ctx, c.Value, false) {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
 }
 
 // recordFailure bumps ip's backoff and drops entries idle longer than maxBackoff, so escalation survives
@@ -251,7 +282,8 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	b := make([]byte, 32)
 	rand.Read(b)
 	token := hex.EncodeToString(b)
-	if err := s.Store.CreateSession(r.Context(), sessionHash(token), time.Now().Add(sessionTTL)); err != nil {
+	now := time.Now()
+	if err := s.Store.CreateSession(r.Context(), sessionHash(token), now.Add(s.SessionIdle), now.Add(s.SessionMax)); err != nil {
 		writeError(w, err)
 		return
 	}

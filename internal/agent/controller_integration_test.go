@@ -147,7 +147,17 @@ func TestAgentDrivenByControlPlane(t *testing.T) {
 	}
 
 	// create and Sync: the secret decrypted on the Agent, the file from Git mounted
-	if _, err := ctl.CreateApp(ctx, domain.Application{Name: name, RepoURL: repo, Path: "app", Host: "edge", SelfHeal: true, Prune: true}); err != nil {
+	if _, err := ctl.CreateApp(ctx, domain.Application{Name: name, RepoURL: repo, Path: "app", Host: "edge", Prune: true}); err != nil {
+		t.Fatal(err)
+	}
+	// Self-Heal without Auto-Sync, as a definitions file in Git may have it (the API refuses it, Q422): the Agent heals
+	// drift while each Sync stays this test's own
+	a, err := st.GetApp(ctx, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.SelfHeal = true
+	if err := st.UpdateApp(ctx, a); err != nil {
 		t.Fatal(err)
 	}
 	first, err := ctl.Sync(ctx, name, domain.SyncRequest{})

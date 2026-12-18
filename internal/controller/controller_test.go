@@ -910,14 +910,24 @@ func TestPruneVolumesIsASubOptionOfPrune(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
 	a := app("web")
-	a.PruneVolumes = true // without Prune: normalized away
-	if v, err := r.c.CreateApp(ctx, a); err != nil || v.PruneVolumes {
-		t.Fatalf("create: pruneVolumes=%v, %v", v.PruneVolumes, err)
+	a.PruneVolumes = true // without Prune: refused through the API, as the UI does (M7-11, Q422)
+	if _, err := r.c.CreateApp(ctx, a); !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "Prune volumes needs Prune") {
+		t.Fatalf("create without prune: %v", err)
 	}
-	if got, _ := r.st.GetApp(ctx, "web"); got.PruneVolumes {
-		t.Fatal("pruneVolumes without prune was saved")
+	a.PruneVolumes = false
+	if _, err := r.c.CreateApp(ctx, a); err != nil {
+		t.Fatal(err)
 	}
+	a.PruneVolumes = true
+	if _, err := r.c.UpdateApp(ctx, a); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("update without prune: %v", err)
+	}
+	a.SelfHeal = true // and Self-Heal without Auto-Sync
 	a.Prune = true
+	if _, err := r.c.UpdateApp(ctx, a); !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "Self-Heal needs Auto-Sync") {
+		t.Fatalf("self-heal without auto-sync: %v", err)
+	}
+	a.SelfHeal = false
 	if v, err := r.c.UpdateApp(ctx, a); err != nil || !v.PruneVolumes {
 		t.Fatalf("update with prune: pruneVolumes=%v, %v", v.PruneVolumes, err)
 	}
@@ -1210,8 +1220,13 @@ func TestSyncThroughAgent(t *testing.T) {
 	r, ag := agentRig(t)
 	ctx := t.Context()
 	a := app("web")
-	a.Host, a.WorkDir, a.SelfHeal, a.Prune, a.Profiles = "edge", "/srv/apps", true, true, []string{"debug"}
+	a.Host, a.WorkDir, a.Prune, a.Profiles = "edge", "/srv/apps", true, []string{"debug"}
 	if _, err := r.c.CreateApp(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	stored, _ := r.st.GetApp(ctx, "web")
+	stored.SelfHeal = true // as a definition in Git may have it without Auto-Sync; the API refuses that (Q422)
+	if err := r.st.UpdateApp(ctx, stored); err != nil {
 		t.Fatal(err)
 	}
 	id, err := r.c.Sync(ctx, "web", domain.SyncRequest{})

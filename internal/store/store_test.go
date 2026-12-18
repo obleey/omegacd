@@ -318,10 +318,10 @@ func TestAdmin(t *testing.T) {
 func TestSessions(t *testing.T) {
 	s, path := open(t)
 	exp := time.Now().Add(time.Hour).Truncate(time.Microsecond).UTC()
-	must(t, s.CreateSession(ctx, "a", exp))
-	must(t, s.CreateSession(ctx, "b", exp))
-	must(t, s.CreateSession(ctx, "c", exp))
-	wantErr(t, s.CreateSession(ctx, "a", exp), domain.ErrAlreadyExists)
+	must(t, s.CreateSession(ctx, "a", exp, exp.Add(time.Hour)))
+	must(t, s.CreateSession(ctx, "b", exp, exp.Add(time.Hour)))
+	must(t, s.CreateSession(ctx, "c", exp, exp.Add(time.Hour)))
+	wantErr(t, s.CreateSession(ctx, "a", exp, exp), domain.ErrAlreadyExists)
 	got, err := s.GetSession(ctx, "a")
 	must(t, err)
 	if !got.Equal(exp) {
@@ -334,7 +334,7 @@ func TestSessions(t *testing.T) {
 	_, err = s.GetSession(ctx, "a")
 	wantErr(t, err, domain.ErrNotFound)
 	wantErr(t, s.ExtendSession(ctx, "nope", exp), domain.ErrNotFound)
-	must(t, s.CreateSession(ctx, "d", exp)) // purges expired "a"
+	must(t, s.CreateSession(ctx, "d", exp, exp.Add(time.Hour))) // purges expired "a"
 	var n int
 	must(t, s.db.QueryRow(`SELECT count(*) FROM sessions WHERE hash = 'a'`).Scan(&n))
 	if n != 0 {
@@ -348,6 +348,29 @@ func TestSessions(t *testing.T) {
 	must(t, s.DeleteSessionsExcept(ctx, "b"))
 	_, err = s.GetSession(ctx, "c")
 	wantErr(t, err, domain.ErrNotFound)
+
+	// Q430: never past its end: created with an expiry beyond it, slid beyond it, or ended while it would still slide
+	end := time.Now().Add(time.Minute).Truncate(time.Microsecond).UTC()
+	must(t, s.CreateSession(ctx, "e", end.Add(time.Hour), end))
+	if got, _ := s.GetSession(ctx, "e"); !got.Equal(end) {
+		t.Fatalf("created past its end: expires %v, want %v", got, end)
+	}
+	must(t, s.ExtendSession(ctx, "e", end.Add(time.Hour)))
+	if got, _ := s.GetSession(ctx, "e"); !got.Equal(end) {
+		t.Fatalf("slid past its end: expires %v, want %v", got, end)
+	}
+	must(t, s.CreateSession(ctx, "f", exp, time.Now().Add(-time.Second)))
+	_, err = s.GetSession(ctx, "f")
+	wantErr(t, err, domain.ErrNotFound)
+	// a session from before ends_at (0): idle only, slid as before
+	must(t, s.db.QueryRow(`SELECT 1`).Err())
+	_, dbErr := s.db.Exec(`INSERT INTO sessions (hash, expires_at) VALUES ('old', ?)`, exp.UnixNano())
+	must(t, dbErr)
+	later := exp.Add(time.Hour)
+	must(t, s.ExtendSession(ctx, "old", later))
+	if got, _ := s.GetSession(ctx, "old"); !got.Equal(later) {
+		t.Fatalf("an old session: expires %v, want %v", got, later)
+	}
 
 	s.Close()
 	s2, err := Open(path, s.sealer)
@@ -851,7 +874,7 @@ func TestClosedStore(t *testing.T) {
 		"CreateInvite":            func() error { _, err := s.CreateInvite(ctx, "edge", time.Now()); return err }(),
 		"Enroll":                  func() error { _, err := s.Enroll(ctx, "x", key, "age1x", time.Now()); return err }(),
 		"ListTokens":              func() error { _, err := s.ListTokens(ctx); return err }(),
-		"CreateSession":           s.CreateSession(ctx, "h", time.Now()),
+		"CreateSession":           s.CreateSession(ctx, "h", time.Now(), time.Now()),
 		"FinishOp":                s.FinishOp(ctx, 1, domain.OpFailed, ""),
 		"Backup":                  s.Backup(ctx, filepath.Join(t.TempDir(), "b.db")),
 	} {

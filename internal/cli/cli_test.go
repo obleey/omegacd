@@ -909,3 +909,61 @@ func TestDeletingShown(t *testing.T) {
 		t.Fatalf("get: %+v", r)
 	}
 }
+
+// M7-11 (Q421–Q425): app set changes only the flags given, by the Application as the server has it; without a flag it
+// says what to give; the server's refusals reach the user as they are.
+func TestAppSet(t *testing.T) {
+	web := domain.AppView{Application: domain.Application{Name: "web", Kind: "compose", Host: "edge", RepoURL: "https://g/r.git",
+		Path: "apps/web", TargetRevision: "main", Prune: true, PruneVolumes: true}}
+	saved := web
+	saved.AutoSync, saved.SelfHeal = true, true
+	f, srv := newAPI(t, map[string]any{"GET /api/apps/web": web, "PUT /api/apps/web": saved})
+	r := run(t, srv, nil, "", "app", "set", "web", "--auto-sync", "--self-heal=true", "--prune-volumes=false")
+	if r.code != 0 || !strings.Contains(r.stdout, "web: Sync policy auto-sync, self-heal, prune (volumes yes)") {
+		t.Fatalf("%+v", r)
+	}
+	var sent domain.Application
+	json.Unmarshal([]byte(f.bodies[len(f.bodies)-1]), &sent)
+	if !sent.AutoSync || !sent.SelfHeal || !sent.Prune || sent.PruneVolumes || sent.RepoURL != web.RepoURL || sent.Path != web.Path {
+		t.Fatalf("sent %+v: only the flags given change", sent)
+	}
+	if r := run(t, srv, nil, "", "app", "set", "web"); r.code != 1 || !strings.Contains(r.stderr, "give --auto-sync, --self-heal, --prune or --prune-volumes") {
+		t.Fatalf("no flag: %+v", r)
+	}
+	if r := run(t, srv, nil, "", "app", "set", "--prune"); r.code != 2 {
+		t.Fatalf("no name: %+v", r)
+	}
+	_, refuses := newAPI(t, map[string]any{"GET /api/apps/web": web, "PUT /api/apps/web": http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "invalid: Self-Heal needs Auto-Sync: turn both on"})
+	})})
+	if r := run(t, refuses, nil, "", "app", "set", "web", "--self-heal"); r.code != 1 || !strings.Contains(r.stderr, "Self-Heal needs Auto-Sync") {
+		t.Fatalf("refused: %+v", r)
+	}
+	if r := run(t, srv, nil, "", "app", "set", "web", "--prune", "-o", "json"); r.code != 0 || !strings.Contains(r.stdout, `"autoSync": true`) {
+		t.Fatalf("json: %+v", r)
+	}
+	if r := run(t, nil, nil, "", "app", "set", "web", "--prune"); r.code != 1 {
+		t.Fatalf("no server: %+v", r)
+	}
+	if r := run(t, srv, nil, "", "app", "set", "gone", "--prune"); r.code != 1 {
+		t.Fatalf("unknown app: %+v", r)
+	}
+	// Q479: --auto-sync=false and --prune=false take their sub-option along, saying so
+	on := domain.AppView{Application: domain.Application{Name: "on", AutoSync: true, SelfHeal: true, Prune: true, PruneVolumes: true}}
+	f2, s2 := newAPI(t, map[string]any{"GET /api/apps/on": on, "PUT /api/apps/on": domain.AppView{Application: domain.Application{Name: "on"}}})
+	if r := run(t, s2, nil, "", "app", "set", "on", "--auto-sync=false", "--prune=false"); r.code != 0 ||
+		!strings.Contains(r.stdout, "(Self-Heal off with Auto-Sync; Prune volumes off with Prune)") {
+		t.Fatalf("sub-options: %+v", r)
+	}
+	var off domain.Application
+	json.Unmarshal([]byte(f2.bodies[len(f2.bodies)-1]), &off)
+	if off.AutoSync || off.SelfHeal || off.Prune || off.PruneVolumes {
+		t.Fatalf("sent %+v", off)
+	}
+	manual := domain.AppView{Application: domain.Application{Name: "m"}}
+	_, m := newAPI(t, map[string]any{"GET /api/apps/m": manual})
+	if r := run(t, m, nil, "", "app", "get", "m"); !strings.Contains(r.stdout, "manual (no Auto-Sync, Self-Heal or Prune)") {
+		t.Fatalf("get, manual: %+v", r)
+	}
+}
