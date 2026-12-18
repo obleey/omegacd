@@ -69,9 +69,12 @@ check "a rerun keeps the mode and Caddy's CA, and doesn't restart OmegaCD for it
    [ "$(docker inspect -f "{{.State.StartedAt}}" $CP-omegacd-1)" = "$STARTED" ] || { cat "$T/install.out"; false; }'
 check "the proxy's network outside Docker's default pools, 172.30.0.0/16 taken meanwhile (Q494)" \
   '[ "$(docker network inspect -f "{{range .IPAM.Config}}{{.Subnet}}{{end}}" ${CP}_omegacd-proxy)" = 172.16.255.0/29 ] && [ "$(envof OMEGACD_TRUSTED_PROXIES)" = 172.16.255.2 ]'
-# an install from before Q494, its proxy's network on the old default, keeps it on a rerun
+# an install from before Q494, its proxy's network on the old default, keeps it on a rerun; 172.30.0.0/17 held while
+# it is made, so Docker can't number the project's own network 172.30.0.0/16 over it (Debian's Docker 26, in rotation)
 docker network rm $BUSY >/dev/null; (cd "$CPD" && docker compose -p $CP down --remove-orphans >/dev/null 2>&1) # .env's COMPOSE_FILE: Caddy's network too
-setup "$CADDYF:$T/ports.yaml" OMEGACD_PROXY_NET=172.30.255 # as the old default made it; not in .env
+docker network create --subnet 172.30.0.0/17 $BUSY >/dev/null
+setup "$CADDYF:$T/ports.yaml" OMEGACD_PROXY_NET=172.30.255 || { echo "    the install from before failed:"; sed 's/^/    /' "$T/install.out"; } # as the old default made it; not in .env
+docker network rm $BUSY >/dev/null
 setup "$CADDYF:$T/ports.yaml"
 check "an install from before keeps its proxy's network on 172.30.255.0/29, written into .env, saying so (Q494)" \
   'grep -qx OMEGACD_PROXY_NET=172.30.255 "$CPD/.env" && grep -q "stays on 172.30.255.0/29, as it was" "$T/install.out" &&
