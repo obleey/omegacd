@@ -29,6 +29,8 @@ setup() {
 }
 envof() { docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' $CP-omegacd-1 | sed -n "s/^$1=//p"; }
 logs() { docker logs $CP-omegacd-1 2>&1; }
+# login XFF ADDRESS: a failed login there with X-Forwarded-For XFF, which OmegaCD logs with the client it took
+login() { curl -s -o /dev/null -H 'Content-Type: application/json' -H "X-Forwarded-For: $1" -d '{"username":"e2e-nobody","password":"wrong"}' "http://$2/api/auth/login"; }
 served() { openssl s_client -connect 127.0.0.1:18443 -servername $DOM </dev/null 2>/dev/null | openssl x509 -noout -serial; }
 cleanup() {
   cp_ down -v >/dev/null 2>&1
@@ -91,9 +93,18 @@ setup "$CADDYF:proxy/caddy-cloudflare-dns.yaml:$T/ports.yaml" OMEGACD_DOMAIN=ome
 check "cloudflare-dns: Caddy runs omegacd-caddy with the token from .env, 0600, Caddy's alone (Q406)" \
   '[ "$(docker inspect -f {{.Config.Image}} $CP-caddy-1)" = $CADDY ] && grep -qx "CLOUDFLARE_API_TOKEN=$TOKEN" "$CPD/.env" && [ "$(stat -c %a "$CPD/.env")" = 600 ] && [ -z "$(envof CLOUDFLARE_API_TOKEN)" ] || { cat "$T/install.out"; false; }'
 check "a public CA now: no ca.pem, no caFingerprint left for Add Host (Q482)" '[ ! -e "$CPD/ca.pem" ] && ! grep -q "^  caFingerprint: [0-9A-F]" "$CPD/omegacd.yaml"'
-check "a token Cloudflare refuses is named as the cause, no port advice (Q409)" \
-  'grep -q "Cloudflare refused CLOUDFLARE_API_TOKEN" "$T/install.out" && ! grep -q "ports 80 and 443" "$T/install.out" || { cat "$T/install.out"; cp_ logs caddy 2>&1 | tail -5; false; }'
-check "the token is in no output or log (Q62)" '! { cat "$T/install.out"; cp_ logs 2>&1; } | grep -qF "$TOKEN"'
+check "no certificate in time: the token and its zone named, no port advice (Q409)" \
+  'grep -q "CLOUDFLARE_API_TOKEN needs Zone -> DNS -> Edit on the zone omegacd-e2e.example.com is in" "$T/install.out" && ! grep -q "ports 80 and 443" "$T/install.out" || { cat "$T/install.out"; docker logs $CP-caddy-1 2>&1 | tail -5; false; }'
+# Let's Encrypt refuses example.com's names before Caddy asks Cloudflare: a stand-in logs what caddy-dns/cloudflare
+# says of a refused token (libdns/cloudflare: "got error status: HTTP %d: %+v", Cloudflare's errors) and of a zone
+printf 'services:\n  caddy:\n    image: busybox:1.38\n    command: ["sh", "-c", "echo \x27%s\x27 >&2; exec sleep 3600"]\n' \
+  'could not get certificate: presenting for challenge: got error status: HTTP 400: [{Code:6003 Message:Invalid request headers}]' > "$T/cf-token.yaml"
+setup "$CADDYF:proxy/caddy-cloudflare-dns.yaml:$T/ports.yaml:$T/cf-token.yaml" OMEGACD_CADDY_IMAGE=$CADDY OMEGACD_HTTPS_WAIT=5
+check "a token Cloudflare refuses is named as the cause (Q409)" 'grep -q "Cloudflare refused CLOUDFLARE_API_TOKEN" "$T/install.out" || { cat "$T/install.out"; false; }'
+sed -i "s/got error status: HTTP 400: \[{Code:6003 Message:Invalid request headers}\]/expected 1 zone, got 0 for example.com./" "$T/cf-token.yaml"
+setup "$CADDYF:proxy/caddy-cloudflare-dns.yaml:$T/ports.yaml:$T/cf-token.yaml" OMEGACD_CADDY_IMAGE=$CADDY OMEGACD_HTTPS_WAIT=5
+check "and a zone the token can't edit, as no zone for the name (Q409)" 'grep -q "no zone for omegacd-e2e.example.com that CLOUDFLARE_API_TOKEN can edit" "$T/install.out" || { cat "$T/install.out"; false; }'
+check "the token is in no output or log (Q62)" '! { cat "$T/install.out"; logs; } | grep -qF "$TOKEN"'
 
 # --- a proxy on another machine: this machine's address on their network bound, the proxy's alone trusted; a public one
 # refused. Their network: a Docker network of this machine's, the proxy an address on it
@@ -108,17 +119,19 @@ check "external on another machine: this machine's address on its network bound,
    grep -q "Point your proxy at http://$LAN:18080" "$T/install.out" && [ -z "$(docker ps -aq --filter name=$CP-caddy-1)" ] && ! grep -q "^OMEGACD_DOMAIN=" "$CPD/.env" || { cat "$T/install.out"; false; }'
 check "and warns it is plain http between them (Q418), the Control Plane too, at its start (Q427)" \
   'grep -q "plain http: keep that network private" "$T/install.out" && logs | grep -q "serving plain http on $LAN (OMEGACD_BIND)"'
+login 198.51.100.9 $LAN:18080; login 198.51.100.8 $LAN:18080
 check "an X-Forwarded-For from another address is ignored, said once, naming that address (Q415)" \
-  'curl -sf -H "X-Forwarded-For: 198.51.100.9" http://$LAN:18080/api/version >/dev/null && curl -sf -H "X-Forwarded-For: 198.51.100.8" http://$LAN:18080/api/version >/dev/null &&
-   [ "$(logs | grep -c "X-Forwarded-For from an address not in trustedProxies")" = 1 ] && logs | grep "not in trustedProxies" | grep -q "from=[0-9]" && ! logs | grep -q "from=$PX"'
+  '[ "$(logs | grep -c "X-Forwarded-For from an address not in trustedProxies")" = 1 ] && logs | grep "not in trustedProxies" | grep -q "from=[0-9]" &&
+   ! logs | grep -q "from=$PX" && ! logs | grep "login failed" | grep -q "client=198.51.100" || { logs | grep -e trustedProxies -e "login failed"; false; }'
 
 # --- a proxy installed on this machine: the network's fixed gateway trusted, configs printed
 setup compose.yaml:proxy/host.yaml OMEGACD_PROXY=external OMEGACD_PROXY_AT=host
 check "external on this machine: OmegaCD's network on a fixed subnet, its gateway trusted, on loopback again (Q413)" \
   '[ "$(docker network inspect -f "{{range .IPAM.Config}}{{.Subnet}}{{end}}" ${CP}_default)" = 172.30.253.0/24 ] && [ "$(envof OMEGACD_TRUSTED_PROXIES)" = 172.30.253.1 ] &&
    [ "$(docker port $CP-omegacd-1 8080)" = 127.0.0.1:18080 ] && ! grep -q "^OMEGACD_BIND=" "$CPD/.env" || { cat "$T/install.out"; false; }'
-check "a proxy here is trusted: its X-Forwarded-For taken, no warning (Q413)" \
-  'curl -sf -H "X-Forwarded-For: 198.51.100.9" http://127.0.0.1:18080/api/version >/dev/null && ! logs | grep -q "not in trustedProxies"'
+login 198.51.100.9 127.0.0.1:18080
+check "a proxy here is trusted: its X-Forwarded-For taken as the client, no warning (Q413)" \
+  'logs | grep "login failed" | grep -q "client=198.51.100.9" && ! logs | grep -q "not in trustedProxies" || { logs | grep -e trustedProxies -e "login failed"; false; }'
 check "and install.sh prints configs for nginx, Caddy and Traefik, and that any local process is trusted (Q413, Q416)" \
   'grep -q "nginx:   location / { proxy_pass http://127.0.0.1:18080; proxy_http_version 1.1; proxy_set_header Upgrade" "$T/install.out" && grep -q "Caddy:   " "$T/install.out" &&
    grep -q "Traefik: " "$T/install.out" && grep -q "any process on this machine can name a client" "$T/install.out"'
