@@ -1629,3 +1629,6 @@ Grilled on 2026-12-13 (Q404–Q420, Q426, Q427; in issue #187). Before building:
   - e2e `https-modes`: `cloudflare-dns` against Cloudflare's real API with a token it refuses, not a stubbed DNS API
     (caddy-dns/cloudflare has no address to point elsewhere); "another machine" is an address on a Docker network of
     the test machine, its proxy's own requests not simulated.
+- **Q493** (refines Q418; found by CI on PR #200, its runners behind NAT) A proxy on another machine at a public
+  address is refused as well, not only this machine's address on the route to it: a machine behind NAT reaches a public
+  proxy from a private address, and the plain http still crosses the internet. `OMEGACD_BIND_PUBLIC=yes` allows both.

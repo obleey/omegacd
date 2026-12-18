@@ -112,7 +112,7 @@ docker network create --subnet 172.31.251.0/24 $LANNET >/dev/null
 out=$(env COMPOSE_PROJECT_NAME=$CP OMEGACD_VERSION=v0.0.0-e2e OMEGACD_RAW="file://$ROOT/deploy" OMEGACD_IMAGE=$IMAGE OMEGACD_MODE=full OMEGACD_DIR="$CPD" \
   OMEGACD_PORT=18080 OMEGACD_PROXY=external OMEGACD_PROXY_AT=machine OMEGACD_PROXY_IP=1.1.1.1 OMEGACD_DOMAIN=none sh "$ROOT/deploy/install.sh" 2>&1 </dev/null); rc=$?
 check "external: a proxy reached over a public address is refused, plain http on the internet (Q418)" \
-  '[ $rc -ne 0 ] && echo "$out" | grep -q "is a public address: OmegaCD would serve plain http on the internet" && grep -qx OMEGACD_TLS=cloudflare-dns "$CPD/.env" || { echo "$out"; false; }'
+  '[ $rc -ne 0 ] && echo "$out" | grep -q "1.1.1.1 is a public address: OmegaCD would serve plain http on the internet" && grep -qx OMEGACD_TLS=cloudflare-dns "$CPD/.env" || { echo "$out"; false; }'
 setup compose.yaml OMEGACD_PROXY=external OMEGACD_PROXY_AT=machine OMEGACD_PROXY_IP=$PX OMEGACD_DOMAIN=none
 check "external on another machine: this machine's address on its network bound, the proxy's alone trusted, Caddy gone (Q412)" \
   'grep -qx OMEGACD_BIND=$LAN "$CPD/.env" && [ "$(docker port $CP-omegacd-1 8080)" = $LAN:18080 ] && [ "$(envof OMEGACD_TRUSTED_PROXIES)" = $PX ] &&

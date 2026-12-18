@@ -292,6 +292,9 @@ proxy_external() {
 	machine)
 		ask OMEGACD_PROXY_IP "The proxy's address, as this machine sees it" "$(dotenv OMEGACD_PROXY_IP)"
 		[ -n "$OMEGACD_PROXY_IP" ] || die "OMEGACD_PROXY_IP: the proxy's address"
+		# a public proxy address is the internet between them, even when this machine's own address is a private one
+		# behind NAT, as on most clouds (Q493)
+		bindable "$OMEGACD_PROXY_IP"
 		OMEGACD_BIND=${OMEGACD_BIND:-$(ip -4 route get "$OMEGACD_PROXY_IP" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')}
 		[ -n "$OMEGACD_BIND" ] || die "no route to $OMEGACD_PROXY_IP: set OMEGACD_BIND to this machine's address on the proxy's network"
 		bindable "$OMEGACD_BIND"
