@@ -1593,3 +1593,17 @@ Built as grilled (Q429, Q430). How:
 - An open stream (the live events, followed logs) checks its session every 15 s without sliding it and ends with it,
   so an idle tab doesn't keep receiving live state.
 - Sessions from before the upgrade have no end: idle only, nobody logged out by the upgrade.
+
+## HTTPS and proxies on real networks (M7-12, 2026-12-18)
+
+Grilled on 2026-12-13 (Q404–Q420, Q426, Q427; in issue #187). Before building:
+- **Q481** Q427's rule in a container: `compose.yaml` passes `OMEGACD_BIND`, the address its port is published on, into
+  the Control Plane's container, which checks that address when it is set, else its own listen address. An unspecified
+  address in a container without `OMEGACD_BIND` (a bare `docker run -p`) isn't checked: its exposure is `-p`'s, and it
+  says so in its log.
+- **Q482** A private CA reaches Add Host as a setting: `install.sh` (`internal`, `files`) writes
+  `controlPlane.caFingerprint`, the SHA-256 fingerprint of `ca.pem`. With it set, Add Host's commands add
+  `OMEGACD_AGENT_CA_FILE=/etc/omegacd/ca.pem` and say to copy `ca.pem` from the Control Plane's folder to the Host first,
+  comparing the fingerprint; `install.sh` agent copies the file where its Agent reads it and writes `caFile`. The
+  fingerprint is shown to logged-in users only, never downloaded (Q407).
+- **Q483** One branch, a commit per part, one gate and one PR; the homelab rows (Q410) on the next rc, after the merge.

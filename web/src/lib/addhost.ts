@@ -7,17 +7,29 @@ export function imageTag(version: string): string {
 	return m ? m[1] : 'latest';
 }
 
-/** The Agent's command line on the Host, as omegacd host add prints it. */
-export function agentCommand(url: string, invite: string): string {
-	return `OMEGACD_AGENT_CONTROL_PLANE=${url} OMEGACD_AGENT_INVITE=${invite} omegacd agent`;
+/** Where Add Host's commands have the Host keep a private CA's certificate (Q482), as omegacd host add says. */
+export const agentCAFile = '/etc/omegacd/ca.pem';
+
+/** The Agent's command line on the Host, as omegacd host add prints it; ca: OmegaCD's certificate is from a private
+ * CA, whose certificate the Host keeps at agentCAFile (Q482). */
+export function agentCommand(url: string, invite: string, ca = false): string {
+	return `${ca ? `OMEGACD_AGENT_CA_FILE=${agentCAFile} ` : ''}OMEGACD_AGENT_CONTROL_PLANE=${url} OMEGACD_AGENT_INVITE=${invite} omegacd agent`;
+}
+
+/** What to do first on a private CA (Q482): copy ca.pem to the Host, where the tab's command reads it, and compare its
+ * fingerprint; "" on a public CA (no fingerprint). */
+export function caStep(fingerprint: string, tab: 'install' | 'docker' | 'cli'): string {
+	if (!fingerprint) return '';
+	const where = tab === 'docker' ? 'into the omegacd-agent folder the commands make, next to compose.agent.yaml' : `to ${agentCAFile}`;
+	return `OmegaCD's certificate is from a private CA. First copy ca.pem from OmegaCD's folder on its machine ${where} on the Host, and check its SHA-256 fingerprint is ${fingerprint} (sha256sum ca.pem, or openssl x509 -noout -fingerprint -sha256 -in ca.pem).`;
 }
 
 /** install.sh of this release in agent mode (Q268): systemd from the .deb, or a container, for whichever engine the
  * Host has; "" for a development build, which no release has. */
-export function installAgent(url: string, invite: string, version: string): string {
+export function installAgent(url: string, invite: string, version: string, ca = false): string {
 	const tag = imageTag(version);
 	if (tag === 'latest') return '';
-	return `curl -fsSL https://github.com/obleey/omegacd/releases/download/v${tag}/install.sh | OMEGACD_MODE=agent OMEGACD_AGENT_CONTROL_PLANE=${url} OMEGACD_AGENT_INVITE=${invite} sh`;
+	return `curl -fsSL https://github.com/obleey/omegacd/releases/download/v${tag}/install.sh | OMEGACD_MODE=agent ${ca ? `OMEGACD_AGENT_CA_FILE=${agentCAFile} ` : ''}OMEGACD_AGENT_CONTROL_PLANE=${url} OMEGACD_AGENT_INVITE=${invite} sh`;
 }
 
 /** What installAgent's command asks on the Host (Q366): the UI can't tell the Host's OS, so it says which to pick. */
@@ -29,16 +41,18 @@ export const installAsks =
  * with the address and the invite, 0640 for the container joining its group (Q389, Q391); and a .env with Compose's
  * variables, the engine socket's group among them, which only the Host knows. Never root (Q236); a rootless engine
  * takes the lines the file's comment gives (Q240). */
-export function composeAgent(url: string, invite: string, version: string): string {
+export function composeAgent(url: string, invite: string, version: string, ca = false): string {
 	const tag = imageTag(version);
 	const ref = tag === 'latest' ? 'main' : `v${tag}`;
+	const raw = `https://raw.githubusercontent.com/obleey/omegacd/${ref}/deploy`;
 	return [
 		'mkdir -p omegacd-agent && cd omegacd-agent',
-		`curl -fsSLO https://raw.githubusercontent.com/obleey/omegacd/${ref}/deploy/compose.agent.yaml`,
+		`curl -fsSLO ${raw}/compose.agent.yaml`,
+		...(ca ? [`curl -fsSLO ${raw}/compose.agent-ca.yaml`] : []),
 		"(umask 077; printf 'agent:\\n  controlPlane: %s\\n  invite: %s\\n' \\",
 		`  ${url} ${invite} > omegacd.yaml) && chmod 0640 omegacd.yaml`,
 		'cat > .env <<EOF',
-		'COMPOSE_FILE=compose.agent.yaml',
+		`COMPOSE_FILE=compose.agent.yaml${ca ? ':compose.agent-ca.yaml' : ''}`,
 		`OMEGACD_IMAGE=ghcr.io/obleey/omegacd:${tag}`,
 		'OMEGACD_DOCKER_GID=$(stat -c %g /var/run/docker.sock)',
 		'OMEGACD_CONFIG_GID=$(id -g)',

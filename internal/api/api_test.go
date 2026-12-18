@@ -954,9 +954,11 @@ func TestClientIP(t *testing.T) {
 	if _, err := ParseTrustedProxies("10.0.0.0/8,nope"); err == nil {
 		t.Fatal("want error")
 	}
-	s := &server{Config: Config{TrustedProxies: trusted}}
+	var logs bytes.Buffer
+	s := &server{Config: Config{TrustedProxies: trusted, Log: slog.New(slog.NewTextHandler(&logs, nil))}}
 	for _, tc := range []struct{ remote, xff, want string }{
 		{"203.0.113.9:1234", "1.2.3.4", "203.0.113.9"},                // untrusted peer: XFF ignored
+		{"203.0.113.8:1234", "1.2.3.5", "203.0.113.8"},                // and said once only (Q415)
 		{"10.1.2.3:1234", "1.2.3.4", "1.2.3.4"},                       // trusted proxy
 		{"10.1.2.3:1234", "6.6.6.6, 1.2.3.4, 192.168.1.1", "1.2.3.4"}, // spoofed left-most entry ignored
 		{"10.1.2.3:1234", "", "10.1.2.3"},
@@ -971,6 +973,9 @@ func TestClientIP(t *testing.T) {
 		if got := s.clientIP(r); got != tc.want {
 			t.Errorf("%s %q: got %s, want %s", tc.remote, tc.xff, got, tc.want)
 		}
+	}
+	if n := strings.Count(logs.String(), "X-Forwarded-For from an address not in trustedProxies"); n != 1 || !strings.Contains(logs.String(), "from=203.0.113.9") {
+		t.Errorf("want the untrusted X-Forwarded-For logged once, naming its sender (Q415):\n%s", logs.String())
 	}
 }
 
@@ -1036,7 +1041,13 @@ func TestEnrollmentAPI(t *testing.T) {
 	e.expect("POST", "/api/settings/hosts/web/invite", "", 401) // an admin's
 	e.login()
 	if b := e.expect("POST", "/api/settings/hosts/web/invite", "", 201); !strings.Contains(b, `"invite":"omegacd-invite-abc"`) ||
-		!strings.Contains(b, `"expiresAt":"2026-11-09T12:00:00Z"`) {
+		!strings.Contains(b, `"expiresAt":"2026-11-09T12:00:00Z"`) || strings.Contains(b, "caFingerprint") {
+		t.Fatal(b)
+	}
+	// on a private CA, the invite says which certificate the Host's Agent must be given (Q482)
+	ca := newEnvWith(t, false, func(c *Config) { c.CAFingerprint = "SHA256:ca" })
+	ca.login()
+	if b := ca.expect("POST", "/api/settings/hosts/web/invite", "", 201); !strings.Contains(b, `"caFingerprint":"SHA256:ca"`) {
 		t.Fatal(b)
 	}
 	e.expect("POST", "/api/settings/hosts/Bad/invite", "", 400)

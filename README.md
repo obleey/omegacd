@@ -872,6 +872,8 @@ The keys, from the code's own table (`go test ./internal/config` checks this one
 | `pollInterval` | `OMEGACD_POLL_INTERVAL` | `3m` | how often Git is polled (a Go duration); 0: webhooks only |
 | `webhookSecret` | `OMEGACD_WEBHOOK_SECRET` | *none, anyone may call the webhooks* | the webhooks' shared secret, the same in your Git host's (a secret) |
 | `trustedProxies` | `OMEGACD_TRUSTED_PROXIES` | *none* | reverse proxies (IPs, CIDRs, a list) whose X-Forwarded-For is believed |
+| `bindPublic` | `OMEGACD_BIND_PUBLIC` | *no* | a listen address not on loopback must be private (plain http); yes: a public one too (Q427) |
+| `caFingerprint` | `OMEGACD_CA_FINGERPRINT` | *a public CA's certificate* | SHA-256 of the private CA OmegaCD's certificate is from (ca.pem): Add Host then says to copy it to the Host (Q482) |
 | `historyKeep` | `OMEGACD_HISTORY_KEEP` | *all* | Sync Operations kept per Application, the deployed one always |
 | `historyMaxAge` | `OMEGACD_HISTORY_MAX_AGE` | *forever* | older Sync Operations are deleted (a Go duration, e.g. 720h) |
 | `sessionIdle` | `OMEGACD_SESSION_IDLE` | `30m` | a UI session ends after so long without a user action; the UI's polling doesn't count |

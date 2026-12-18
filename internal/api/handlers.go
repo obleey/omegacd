@@ -429,7 +429,11 @@ func (s *server) listHosts(w http.ResponseWriter, r *http.Request) {
 // inviteHost adds a Host by name, or gives a Host no Agent has enrolled for yet a new invite (Q22, Q73).
 func (s *server) inviteHost(w http.ResponseWriter, r *http.Request) {
 	invite, expires, err := s.Controller.InviteHost(r.Context(), r.PathValue("name"))
-	respond(w, http.StatusCreated, map[string]any{"invite": invite, "expiresAt": expires}, err)
+	res := map[string]any{"invite": invite, "expiresAt": expires}
+	if s.CAFingerprint != "" { // the Host's Agent needs the private CA's certificate, copied by hand (Q482)
+		res["caFingerprint"] = s.CAFingerprint
+	}
+	respond(w, http.StatusCreated, res, err)
 }
 
 // approveHost approves the Host's Agent; the request names the fingerprint the admin compared (Q28).

@@ -658,6 +658,7 @@ func TestImportRecipientFlagAndErrors(t *testing.T) {
 func TestHostEnrollment(t *testing.T) {
 	f, srv := newAPI(t, map[string]any{
 		"POST /api/settings/hosts/web/invite":  map[string]any{"invite": "omegacd-invite-abc", "expiresAt": time.Now().Add(time.Hour)},
+		"POST /api/settings/hosts/db/invite":   map[string]any{"invite": "omegacd-invite-d", "expiresAt": time.Now().Add(time.Hour), "caFingerprint": "SHA256:ca"},
 		"POST /api/settings/hosts/web/approve": nil,
 		"GET /api/settings/hosts": []domain.HostView{
 			{Host: domain.Host{Name: "web", Fingerprint: "SHA256:abc", AgeRecipient: "age1web"}},
@@ -683,6 +684,11 @@ func TestHostEnrollment(t *testing.T) {
 	if r.code != 0 || !strings.Contains(r.stdout, "OMEGACD_AGENT_CONTROL_PLANE="+srv.URL+" OMEGACD_AGENT_INVITE=omegacd-invite-abc omegacd agent") ||
 		!strings.Contains(r.stdout, "omegacd host approve web") {
 		t.Fatalf("add: %+v", r)
+	}
+	// a private CA: its certificate copied to the Host first, compared by its fingerprint, and named to the Agent (Q482)
+	if r := run(t, srv, nil, "", "host", "add", "db"); r.code != 0 || !strings.Contains(r.stdout, "copy ca.pem from OmegaCD's folder to the Host as /etc/omegacd/ca.pem") ||
+		!strings.Contains(r.stdout, "SHA256:ca") || !strings.Contains(r.stdout, "OMEGACD_AGENT_CA_FILE=/etc/omegacd/ca.pem OMEGACD_AGENT_CONTROL_PLANE=") {
+		t.Fatalf("add, private CA: %+v", r)
 	}
 	r = run(t, srv, nil, "", "host", "list")
 	for _, want := range []string{"to approve SHA256:abc", "age1web", "approved SHA256:def", "invited",

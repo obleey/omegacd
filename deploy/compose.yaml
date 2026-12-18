@@ -40,11 +40,16 @@ services:
 
   omegacd:
     image: *image
-    ports: # this machine only (Q400): an Agent beside it (Q238); everyone else through a TLS proxy, deploy/proxy
-      - "127.0.0.1:${OMEGACD_PORT:-8080}:8080"
+    ports: # this machine only (Q400): an Agent beside it (Q238); everyone else through a TLS proxy, deploy/proxy. A
+      # proxy on another machine: OMEGACD_BIND in .env, this machine's private address on its network (Q412)
+      - "${OMEGACD_BIND:-127.0.0.1}:${OMEGACD_PORT:-8080}:8080"
     group_add: ["${OMEGACD_CONFIG_GID:-10001}"]
     environment:
       OMEGACD_CONFIG: /config/omegacd.yaml # its controlPlane: section
+      # where its port is published, checked at its start: loopback, or a private address unless OMEGACD_BIND_PUBLIC
+      # is yes (Q427, Q481)
+      OMEGACD_BIND: ${OMEGACD_BIND:-127.0.0.1}
+      OMEGACD_BIND_PUBLIC: ${OMEGACD_BIND_PUBLIC:-}
       OMEGACD_SOURCE_SERVER: https://source-server:9090 # this file's Source Server, whatever omegacd.yaml says
     volumes:
       - ${OMEGACD_DATA:-omegacd-data}:/data # a named volume, or an absolute path to a folder owned by uid 10001
