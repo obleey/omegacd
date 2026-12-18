@@ -2080,10 +2080,15 @@ func TestSyncFile(t *testing.T) {
 	ctx := t.Context()
 	var logs bytes.Buffer
 	r.c.cfg.Log = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	r.st.mu.Lock()
+	r.st.hosts["other"] = domain.Host{Name: "other"}
+	r.st.mu.Unlock()
 	for name, host := range map[string]string{"web": "edge", "db": "other"} {
 		a := app(name)
 		a.Host = host
-		r.c.CreateApp(ctx, a)
+		if _, err := r.c.CreateApp(ctx, a); err != nil {
+			t.Fatal(err)
+		}
 		r.waitIdle(t, name)
 	}
 	for tree, sum := range map[string]string{"tree-run": "aa", "tree-done": "bb", "tree-db": "cc"} {
