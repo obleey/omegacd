@@ -23,7 +23,7 @@ cleanup() {
 trap cleanup EXIT
 
 PW=$(python3 -c 'import secrets; print(secrets.token_urlsafe(12))')
-age-keygen -o "$T/age.key" 2>/dev/null
+"$BIN" keygen --out "$T/age.key" >/dev/null 2>&1
 OMEGACD_ADDR=127.0.0.1:18080 OMEGACD_DATA=$T/data OMEGACD_AGE_KEY_FILE=$T/age.key \
   OMEGACD_POLL_INTERVAL=1h "$BIN" > "$T/server.log" 2>&1 &
 SRV=$!

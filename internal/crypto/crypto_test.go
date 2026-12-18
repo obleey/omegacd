@@ -101,7 +101,7 @@ func TestUnusableKeyAndSealed(t *testing.T) {
 	if err := os.WriteFile(path, []byte(pq.String()+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LoadIdentity(path); err == nil || !strings.Contains(err.Error(), "post-quantum key (age-keygen -pq) isn't supported") {
+	if _, err := LoadIdentity(path); err == nil || !strings.Contains(err.Error(), "post-quantum key isn't supported (age-keygen makes one by default since age 1.4); make one with omegacd keygen") {
 		t.Fatalf("pq key: %v", err)
 	}
 	id, _ := age.GenerateX25519Identity()

@@ -40,7 +40,7 @@ docker push -q $REG/private/busybox:1 >/dev/null
 docker rmi $REG/private/busybox:1 >/dev/null # the Agent must pull it
 unset DOCKER_CONFIG
 
-age-keygen -o "$T/age.key" 2>/dev/null
+"$BIN" keygen --out "$T/age.key" >/dev/null 2>&1
 OMEGACD_ADDR=127.0.0.1:18080 OMEGACD_DATA=$T/data OMEGACD_AGE_KEY_FILE=$T/age.key \
   OMEGACD_POLL_INTERVAL=1h "$BIN" > "$T/server.log" 2>&1 &
 PIDS+=($!)

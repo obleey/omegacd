@@ -8,7 +8,7 @@ fail=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fail=1; fi; }
 trap 'rm -rf "$T"' EXIT
 
-age-keygen -o "$T/age.key" 2>/dev/null
+"$BIN" keygen --out "$T/age.key" >/dev/null 2>&1
 mkdir -p "$T/data"
 # what v0.1 left: its migrations counted to 16
 python3 -c 'import sqlite3,sys; d=sqlite3.connect(sys.argv[1]); d.executescript("CREATE TABLE apps (name TEXT PRIMARY KEY); INSERT INTO apps VALUES (\"web\"); PRAGMA user_version = 16;"); d.close()' "$T/data/omegacd.db"

@@ -70,7 +70,7 @@ check "and edits it: the new value deploys" 'sleep 1; docker logs $(ctr) 2>&1 | 
 check "no secret value in the Control Plane's or the Agent's log" '! grep -qE "$SECRET|$NEW" "$T/server.log" "$AGENT_LOG"'
 
 # another person's key on the list: the file is encrypted for an outdated set (Q196, Q293)
-ANA=$(age-keygen 2>/dev/null | grep -o 'age1[a-z0-9]*')
+ANA=$("$BIN" keygen --out - 2>/dev/null | grep -o 'age1[a-z0-9]*' | head -1)
 "$BIN" secrets key add ana "$ANA" --host box >/dev/null
 out=$("$BIN" app diff $APP 2>&1)
 check "a file encrypted for an outdated set of keys warns, naming it and the rekey" \
