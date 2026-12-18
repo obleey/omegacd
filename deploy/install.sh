@@ -150,7 +150,7 @@ https() {
 	say "Waiting for https://$1 (its certificate)…"
 	set -- "$1" "$2" "${3:-public}"
 	i=0
-	until if [ "$3" = public ]; then curl -fsS -o /dev/null --max-time 5 "https://$1/api/version"; else
+	until if [ "$3" = public ] || [ "$3" = external ]; then curl -fsS --max-time 5 "https://$1/api/version" | grep -q '"version"'; else
 		curl -fsS -o /dev/null --max-time 5 --resolve "$1:443:127.0.0.1" ${CA:+--cacert "$CA"} "https://$1/api/version"
 	fi 2>/dev/null; do
 		i=$((i + 5))
@@ -174,6 +174,7 @@ https() {
 				fi
 				;;
 			internal) warn "  Caddy's own CA: its log says why (no inbound port or public DNS is needed)." ;;
+			external) warn "  your proxy must answer https://$1 and forward it to $TARGET, passing WebSockets (README -> Reverse proxy); $1 must resolve to it." ;;
 			files) warn "  the certificate ($OMEGACD_TLS_CERT) must be for $1 and match its key${CA:+, and ca.pem must be the CA that issued it}." ;;
 			esac
 			return 0
@@ -181,9 +182,35 @@ https() {
 		sleep 5
 	done
 	bold "OmegaCD is at https://$1"
-	[ "$3" = public ] || getent ahosts "$1" >/dev/null 2>&1 ||
+	[ "$3" = public ] || [ "$3" = external ] || getent ahosts "$1" >/dev/null 2>&1 ||
 		warn "$1 doesn't resolve on this machine: point it at this machine in your DNS, for browsers and Hosts."
 	[ -z "$CA" ] || bold "Its CA is $OMEGACD_DIR/ca.pem, SHA-256 fingerprint $(fingerprint_of "$CA"): give it to browsers; each Host's Agent gets it too, Add Host says how (Q407)."
+}
+
+# external_next: what a proxy of yours forwards to, and who OmegaCD then trusts to name a client (Q412-Q414); TARGET is
+# that address, for https's hints
+external_next() {
+	case $OMEGACD_PROXY_AT in
+	machine)
+		TARGET=http://$OMEGACD_BIND:$OMEGACD_PORT
+		bold "Point your proxy at $TARGET; OmegaCD trusts its X-Forwarded-For from $OMEGACD_PROXY_IP alone."
+		warn "Between the proxy and OmegaCD it is plain http: keep that network private (Q418)."
+		;;
+	host)
+		TARGET=http://127.0.0.1:$OMEGACD_PORT
+		bold "Point your proxy at $TARGET, passing WebSockets (the Agents' connection and the UI's live view), for instance:"
+		# shellcheck disable=SC2016 # nginx's variables, printed as they are
+		say '  nginx:   location / { proxy_pass '"$TARGET"'; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $http_connection; proxy_set_header Host $host; proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for; proxy_set_header X-Forwarded-Proto $scheme; proxy_read_timeout 1h; proxy_buffering off; }'
+		say "  Caddy:   ${OMEGACD_DOMAIN:-omegacd.example.com} { reverse_proxy 127.0.0.1:$OMEGACD_PORT }"
+		say "  Traefik: a file provider's service, loadBalancer.servers url $TARGET (README -> Reverse proxy has all three in full)"
+		warn "OmegaCD trusts X-Forwarded-For from its network's gateway, where Docker forwards the port from: any process on this machine can name a client to it (Q413)."
+		;;
+	container)
+		TARGET=http://omegacd:8080
+		bold "In your proxy, forward to $TARGET: OmegaCD joined the network $OMEGACD_PROXY_NETWORK as omegacd."
+		warn "OmegaCD trusts X-Forwarded-For from $OMEGACD_PROXY_SUBNET: every container on $OMEGACD_PROXY_NETWORK can name a client to it (Q414)."
+		;;
+	esac
 }
 
 # internal_ca: Caddy's own CA's root (OMEGACD_TLS=internal) as ca.pem, made at its first start and kept in its data;
@@ -236,6 +263,49 @@ codeberg.org ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQC8hZi7K1/2E2uBX8gwPRJAHvRAob+
 EOF
 }
 
+# private ADDR: loopback, or an address of a private network (Q418): 10/8, 172.16/12, 192.168/16, or 100.64/10 (a
+# provider's shared range, Tailscale's)
+private() {
+	case $1 in
+	127.* | 10.* | 192.168.* | 172.1[6-9].* | 172.2[0-9].* | 172.3[01].* | 100.6[4-9].* | 100.[7-9][0-9].* | 100.1[01][0-9].* | 100.12[0-7].*) return 0 ;;
+	esac
+	return 1
+}
+
+# bindable ADDR: refused unless private, or with OMEGACD_BIND_PUBLIC=yes (Q418, Q427: the Control Plane checks it too)
+bindable() {
+	private "$1" || [ "${OMEGACD_BIND_PUBLIC:=$(dotenv OMEGACD_BIND_PUBLIC)}" = yes ] ||
+		die "$1 is a public address: OmegaCD would serve plain http on the internet. Use a private network, or set OMEGACD_BIND_PUBLIC=yes to do it anyway (Q418)"
+}
+
+# proxy_external: where a reverse proxy of yours is (Q412-Q414): another machine, which reaches OmegaCD on this one's
+# address on their network, trusted alone; installed on this machine; or a container on its Docker
+proxy_external() {
+	ask OMEGACD_PROXY_AT "Where is that proxy: machine (another machine), host (installed on this one), container (in this machine's Docker)" "$(dotenv OMEGACD_PROXY_AT | grep . || echo machine)"
+	case $OMEGACD_PROXY_AT in
+	machine)
+		ask OMEGACD_PROXY_IP "The proxy's address, as this machine sees it" "$(dotenv OMEGACD_PROXY_IP)"
+		[ -n "$OMEGACD_PROXY_IP" ] || die "OMEGACD_PROXY_IP: the proxy's address"
+		OMEGACD_BIND=${OMEGACD_BIND:-$(ip -4 route get "$OMEGACD_PROXY_IP" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')}
+		[ -n "$OMEGACD_BIND" ] || die "no route to $OMEGACD_PROXY_IP: set OMEGACD_BIND to this machine's address on the proxy's network"
+		bindable "$OMEGACD_BIND"
+		;;
+	host) ;;
+	container)
+		ask OMEGACD_PROXY_NETWORK "The proxy's Docker network (docker network ls)" "$(dotenv OMEGACD_PROXY_NETWORK)"
+		OMEGACD_PROXY_SUBNET=$(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' "$OMEGACD_PROXY_NETWORK" 2>/dev/null | awk '{ print $1 }')
+		[ -n "$OMEGACD_PROXY_SUBNET" ] || die "no Docker network ${OMEGACD_PROXY_NETWORK:-(none given)} with a subnet here (docker network ls)"
+		;;
+	*) die "OMEGACD_PROXY_AT is machine, host or container, not $OMEGACD_PROXY_AT" ;;
+	esac
+}
+
+# bind_lan: no proxy (Q426): this machine only, through an SSH tunnel, or plain http on a private network
+bind_lan() {
+	ask OMEGACD_BIND "Listen on: 127.0.0.1 (this machine only, an SSH tunnel) or this machine's address on your network (plain http)" "$(dotenv OMEGACD_BIND | grep . || echo 127.0.0.1)"
+	bindable "$OMEGACD_BIND"
+}
+
 install_compose() {
 	say "Checking Docker…"
 	have docker || die "Docker is not installed (https://docs.docker.com/engine/install/)"
@@ -248,12 +318,34 @@ install_compose() {
 	ask OMEGACD_DIR "Install folder (compose.yaml, omegacd.yaml, .env)" /opt/omegacd
 	port=$(sed -n 's/^OMEGACD_PORT=//p' "$OMEGACD_DIR/.env" 2>/dev/null | tail -1) # a rerun's default: the port it has
 	ask OMEGACD_PORT "Port for the web UI" "${port:-8080}"
-	# HTTPS through Caddy with the domain given (Q401); a rerun keeps the one it has
+	# HTTPS for the domain given (Q401): Caddy's, or a proxy of yours (Q411); a rerun keeps what it has
 	dom=$(sed -n 's/^OMEGACD_DOMAIN=//p' "$OMEGACD_DIR/.env" 2>/dev/null | tail -1)
 	ask OMEGACD_DOMAIN "Domain for HTTPS (empty: none for now)" "$dom"
 	own "$OMEGACD_DIR"
 	cd "$OMEGACD_DIR"
-	if [ -n "$OMEGACD_DOMAIN" ]; then
+	# what is in front of it (Q411): Caddy here, a proxy of yours, or none; COMPOSE_FILE naming another file of yours
+	# (deploy/proxy's nginx or Traefik, as before) is kept as it is
+	case $(dotenv COMPOSE_FILE) in
+	"" | compose.yaml | *proxy/caddy.yaml* | *proxy/host.yaml* | *proxy/external.yaml*)
+		def=$(dotenv OMEGACD_PROXY)
+		[ -n "$def" ] || case $(dotenv COMPOSE_FILE) in *proxy/caddy.yaml*) def=caddy ;; esac
+		[ -n "$def" ] || if [ -n "$OMEGACD_DOMAIN" ]; then def=caddy; else def=none; fi
+		ask OMEGACD_PROXY "In front of it: caddy (HTTPS here for the domain), external (a reverse proxy of yours), none (this machine only, or plain http on your network)" "$def"
+		;;
+	*)
+		warn "COMPOSE_FILE in .env names a proxy of your own ($(dotenv COMPOSE_FILE)): kept as it is"
+		OMEGACD_PROXY=own
+		;;
+	esac
+	case $OMEGACD_PROXY in
+	caddy) [ -n "$OMEGACD_DOMAIN" ] || die "Caddy needs a domain (OMEGACD_DOMAIN) its certificate is for" ;;
+	none) [ -z "$OMEGACD_DOMAIN" ] || die "HTTPS for $OMEGACD_DOMAIN needs a proxy: OMEGACD_PROXY caddy or external" ;;
+	external) proxy_external ;;
+	own) ;;
+	*) die "OMEGACD_PROXY is caddy, external or none, not $OMEGACD_PROXY" ;;
+	esac
+	[ "$OMEGACD_PROXY" != none ] || bind_lan
+	if [ "$OMEGACD_PROXY" = caddy ]; then
 		# how its certificate comes (Q405); a rerun keeps the mode and what it was given
 		ask OMEGACD_TLS "Certificate: public (Let's Encrypt over ports 80/443), cloudflare-dns (Let's Encrypt through Cloudflare's DNS, no inbound ports), internal (Caddy's own CA, for a name only your network knows), files (your certificate and key)" "$(dotenv OMEGACD_TLS | grep . || echo public)"
 		case $OMEGACD_TLS in
@@ -295,14 +387,13 @@ install_compose() {
 		fi
 	fi
 	fetch "$RAW/compose.yaml" compose.yaml
-	proxy=
-	if [ -n "$OMEGACD_DOMAIN" ]; then
-		cur=$(sed -n 's/^COMPOSE_FILE=//p' .env 2>/dev/null | tail -1)
-		case $cur in
-		*proxy/caddy.yaml* | "") proxy=caddy ;;
-		*) warn "COMPOSE_FILE in .env names a proxy of your own ($cur): kept, Caddy not set up for $OMEGACD_DOMAIN" ;;
-		esac
-	fi
+	proxy= # Caddy, from deploy/proxy
+	[ "$OMEGACD_PROXY" != caddy ] || proxy=caddy
+	files=compose.yaml
+	case $OMEGACD_PROXY:${OMEGACD_PROXY_AT:-} in
+	external:host) mkdir -p proxy && fetch "$RAW/proxy/host.yaml" proxy/host.yaml && files=compose.yaml:proxy/host.yaml ;;
+	external:container) mkdir -p proxy && fetch "$RAW/proxy/external.yaml" proxy/external.yaml && files=compose.yaml:proxy/external.yaml ;;
+	esac
 	if [ -n "$proxy" ]; then
 		mkdir -p proxy/tls
 		for f in caddy.yaml caddy-files.yaml caddy-cloudflare-dns.yaml Caddyfile Caddyfile.cloudflare; do fetch "$RAW/proxy/$f" "proxy/$f"; done
@@ -326,7 +417,7 @@ install_compose() {
 	while IFS= read -r l; do [ -z "$l" ] || set -- "$@" --set "$l"; done <<EOF
 $old
 EOF
-	[ -z "$proxy" ] || set -- "$@" --default "OMEGACD_PUBLIC_URL=https://$OMEGACD_DOMAIN" # Add Host's default (Q403)
+	[ -z "$OMEGACD_DOMAIN" ] || set -- "$@" --default "OMEGACD_PUBLIC_URL=https://$OMEGACD_DOMAIN" # Add Host's default (Q403)
 	# a private CA's fingerprint, for Add Host (Q482); none on a public CA. internal's is set once Caddy made its CA
 	if [ -n "$proxy" ] && [ -s ca.pem ]; then
 		set -- "$@" --set "OMEGACD_CA_FINGERPRINT=$(fingerprint_of ca.pem)"
@@ -342,17 +433,30 @@ EOF
 		umask 077
 		{
 			[ ! -f .env ] || grep -v -e '^OMEGACD_IMAGE=' -e '^OMEGACD_PORT=' -e '^OMEGACD_CONFIG_GID=' .env |
-				if [ -n "$proxy" ]; then
+				if [ "$OMEGACD_PROXY" != own ]; then # what's in front is written below, as asked
 					grep -v -e '^OMEGACD_DOMAIN=' -e '^OMEGACD_CADDYFILE=' -e '^COMPOSE_FILE=' -e '^OMEGACD_TLS=' -e '^OMEGACD_TLS_CERT=' \
-						-e '^OMEGACD_TLS_KEY=' -e '^OMEGACD_TLS_DIR=' -e '^CLOUDFLARE_API_TOKEN=' -e '^OMEGACD_CADDY_IMAGE=' -e '^OMEGACD_ACME_CA='
+						-e '^OMEGACD_TLS_KEY=' -e '^OMEGACD_TLS_DIR=' -e '^CLOUDFLARE_API_TOKEN=' -e '^OMEGACD_CADDY_IMAGE=' -e '^OMEGACD_ACME_CA=' \
+						-e '^OMEGACD_PROXY=' -e '^OMEGACD_PROXY_AT=' -e '^OMEGACD_PROXY_IP=' -e '^OMEGACD_PROXY_NETWORK=' -e '^OMEGACD_PROXY_SUBNET=' \
+						-e '^OMEGACD_BIND=' -e '^OMEGACD_BIND_PUBLIC='
 				else cat; fi |
 				grep -v -e "^OMEGACD_WEBHOOK_SECRET=" -e "^OMEGACD_POLL_INTERVAL=" -e "^OMEGACD_TRUSTED_PROXIES=" -e "^OMEGACD_HISTORY_KEEP=" \
 					-e "^OMEGACD_HISTORY_MAX_AGE=" -e "^OMEGACD_LOG_LEVEL=" -e "^OMEGACD_LOG_FORMAT=" || true
 			echo "OMEGACD_IMAGE=$IMAGE"
 			echo "OMEGACD_PORT=$OMEGACD_PORT"
 			echo "OMEGACD_CONFIG_GID=$gid"
+			if [ "$OMEGACD_PROXY" != own ]; then
+				printf 'OMEGACD_PROXY=%s\nCOMPOSE_FILE=%s\n' "$OMEGACD_PROXY" "$files"
+				[ -z "$OMEGACD_DOMAIN" ] || printf 'OMEGACD_DOMAIN=%s\n' "$OMEGACD_DOMAIN"
+				[ -z "${OMEGACD_PROXY_AT:-}" ] || [ "$OMEGACD_PROXY" != external ] || printf 'OMEGACD_PROXY_AT=%s\n' "$OMEGACD_PROXY_AT"
+				case $OMEGACD_PROXY:${OMEGACD_PROXY_AT:-} in
+				external:machine) printf 'OMEGACD_PROXY_IP=%s\nOMEGACD_BIND=%s\n' "$OMEGACD_PROXY_IP" "$OMEGACD_BIND" ;;
+				external:container) printf 'OMEGACD_PROXY_NETWORK=%s\nOMEGACD_PROXY_SUBNET=%s\n' "$OMEGACD_PROXY_NETWORK" "$OMEGACD_PROXY_SUBNET" ;;
+				none:*) printf 'OMEGACD_BIND=%s\n' "$OMEGACD_BIND" ;;
+				esac
+				[ "${OMEGACD_BIND_PUBLIC:-}" != yes ] || echo OMEGACD_BIND_PUBLIC=yes
+			fi
 			if [ -n "$proxy" ]; then
-				printf 'OMEGACD_DOMAIN=%s\nOMEGACD_CADDYFILE=%s\nCOMPOSE_FILE=%s\nOMEGACD_TLS=%s\n' "$OMEGACD_DOMAIN" "$caddyfile" "$files" "$OMEGACD_TLS"
+				printf 'OMEGACD_CADDYFILE=%s\nOMEGACD_TLS=%s\n' "$caddyfile" "$OMEGACD_TLS"
 				acme=${OMEGACD_ACME_CA:-$(dotenv OMEGACD_ACME_CA)}
 				[ -z "$acme" ] || [ "$OMEGACD_TLS" != public ] || printf 'OMEGACD_ACME_CA=%s\n' "$acme"
 				[ "$OMEGACD_TLS" != cloudflare-dns ] || printf 'OMEGACD_CADDY_IMAGE=%s\nCLOUDFLARE_API_TOKEN=%s\n' "$CADDY_IMAGE" "$CLOUDFLARE_API_TOKEN"
@@ -380,16 +484,28 @@ EOF
 
 	say ""
 	ok "OmegaCD $VERSION is running."
-	bold "On this machine it listens on http://127.0.0.1:$OMEGACD_PORT"
-	say "Everyone else reaches it through a TLS reverse proxy: put one in front before exposing it; deploy/proxy has Caddy, Traefik and nginx (README -> Reverse proxy)."
-	if [ -n "$proxy" ]; then
-		https "$OMEGACD_DOMAIN" "$(public_ip)" "$OMEGACD_TLS"
-	elif [ -z "$OMEGACD_DOMAIN" ]; then
-		# Q402: no plain http over the network; an SSH tunnel from your computer until there is a domain
-		say "No domain yet, so only this machine reaches it. From your computer, through an SSH tunnel:"
-		tunnel "$OMEGACD_PORT"
-		say "For HTTPS, point a domain's DNS name at this machine and run install.sh again with it (OMEGACD_DOMAIN)."
-	fi
+	bind=${OMEGACD_BIND:-127.0.0.1}
+	bold "It listens on http://$bind:$OMEGACD_PORT"
+	case $OMEGACD_PROXY in
+	caddy) https "$OMEGACD_DOMAIN" "$(public_ip)" "$OMEGACD_TLS" ;;
+	external)
+		external_next
+		[ -z "$OMEGACD_DOMAIN" ] || https "$OMEGACD_DOMAIN" "" external # Q415: through your proxy, as everyone reaches it
+		;;
+	none)
+		if [ "$bind" = 127.0.0.1 ]; then
+			# Q402: no plain http over the network; an SSH tunnel from your computer until there is a domain
+			say "Only this machine reaches it. From your computer, through an SSH tunnel:"
+			tunnel "$OMEGACD_PORT"
+			say "For HTTPS, run install.sh again with a domain (OMEGACD_DOMAIN): Caddy gets its certificate, from Let's Encrypt or its own CA (README -> Reverse proxy)."
+		else
+			# Q426: plain http on a private network, said
+			warn "No proxy: logins, API tokens and everything else travel unencrypted on your network to http://$bind:$OMEGACD_PORT."
+			warn "Agents on other machines connect over https only: for them, run install.sh again with a name your network knows, OMEGACD_PROXY=caddy and OMEGACD_TLS=internal (Caddy's own CA)."
+		fi
+		;;
+	own) say "Everyone else reaches it through your proxy, which COMPOSE_FILE in $OMEGACD_DIR/.env names." ;;
+	esac
 	if [ -n "$pw" ]; then bold "Initial admin password: $pw   (log in as admin and change it; until then it is also in /data/initial-admin-password)"; fi
 	warn "Back up its Master Key (age.key in the omegacd-keys volume) apart from your backups."
 	say "Its settings are in $OMEGACD_DIR/omegacd.yaml (README -> Configuration), the webhook secret too (webhookSecret, README -> Webhooks); omegacd config show prints them: cd $OMEGACD_DIR && docker compose exec omegacd omegacd config show"

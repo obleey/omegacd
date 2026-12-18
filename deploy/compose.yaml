@@ -50,6 +50,8 @@ services:
       # is yes (Q427, Q481)
       OMEGACD_BIND: ${OMEGACD_BIND:-127.0.0.1}
       OMEGACD_BIND_PUBLIC: ${OMEGACD_BIND_PUBLIC:-}
+      # a proxy on another machine (Q412): its address alone trusted to name a client; else omegacd.yaml's trustedProxies
+      OMEGACD_TRUSTED_PROXIES: ${OMEGACD_PROXY_IP:-}
       OMEGACD_SOURCE_SERVER: https://source-server:9090 # this file's Source Server, whatever omegacd.yaml says
     volumes:
       - ${OMEGACD_DATA:-omegacd-data}:/data # a named volume, or an absolute path to a folder owned by uid 10001

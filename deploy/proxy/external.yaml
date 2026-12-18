@@ -1,0 +1,18 @@
+# With compose.yaml for a reverse proxy in a container on this machine's Docker (OMEGACD_PROXY=external, Q414): Traefik,
+# Nginx Proxy Manager, a Caddy of yours. OmegaCD joins the proxy's network as omegacd, so the proxy forwards to
+# http://omegacd:8080, and its X-Forwarded-For is trusted from that network's subnet: every container on it can then
+# name a client to OmegaCD. install.sh sets both from the network's name:
+#   OMEGACD_PROXY_NETWORK=proxy               # docker network ls
+#   OMEGACD_PROXY_SUBNET=172.18.0.0/16        # docker network inspect proxy (IPAM.Config.Subnet)
+services:
+  omegacd:
+    environment:
+      OMEGACD_TRUSTED_PROXIES: ${OMEGACD_PROXY_SUBNET:?set OMEGACD_PROXY_SUBNET in .env, the proxy network's subnet}
+    networks:
+      default:
+      proxy: { aliases: [omegacd] }
+
+networks:
+  proxy:
+    external: true
+    name: ${OMEGACD_PROXY_NETWORK:?set OMEGACD_PROXY_NETWORK in .env, the proxy's Docker network}
