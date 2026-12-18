@@ -33,7 +33,7 @@ if [ "$(uname)" != Linux ]; then
 fi
 
 age-keygen -o "$T/age.key" 2>/dev/null
-OMEGACD_ADDR=:18080 OMEGACD_DATA=$T/data OMEGACD_AGE_KEY_FILE=$T/age.key \
+OMEGACD_ADDR=:18080 OMEGACD_BIND_PUBLIC=yes OMEGACD_DATA=$T/data OMEGACD_AGE_KEY_FILE=$T/age.key \
   OMEGACD_POLL_INTERVAL=1h "$BIN" > "$T/server.log" 2>&1 &
 SRV=$!
 for _ in $(seq 50); do curl -sf $API/version >/dev/null && break; sleep 0.2; done

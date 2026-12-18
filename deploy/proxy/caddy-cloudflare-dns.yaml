@@ -1,0 +1,7 @@
+# With proxy/caddy.yaml for OMEGACD_TLS=cloudflare-dns (Q405, Q406): Caddy with caddy-dns/cloudflare, built and
+# published with each OmegaCD release, and Cloudflare's API token, kept in .env (0600), Caddy's alone.
+services:
+  caddy:
+    image: ${OMEGACD_CADDY_IMAGE:-ghcr.io/obleey/omegacd-caddy:2.10}
+    environment:
+      CLOUDFLARE_API_TOKEN: "${CLOUDFLARE_API_TOKEN:?set CLOUDFLARE_API_TOKEN in .env, a token with Zone → DNS → Edit on its zone}"

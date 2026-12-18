@@ -193,3 +193,43 @@ func TestListenPort(t *testing.T) {
 		}
 	}
 }
+
+// Q427, Q481: where the Control Plane is reached over plain http, checked at its start
+func TestListenCheck(t *testing.T) {
+	for _, tc := range []struct {
+		addr, bind, public string
+		container          bool
+		want               string // "": fine, quiet; "warn"/"info": a message at that level; else the error's start
+	}{
+		{"127.0.0.1:8080", "", "", false, ""},
+		{"localhost:8080", "", "", false, ""},
+		{"[::1]:8080", "", "", false, ""},
+		{":8080", "127.0.0.1", "", true, ""},        // Compose: published on loopback
+		{":8080", "", "", true, "info"},             // a bare docker run: -p decides
+		{"10.0.0.5:8080", "", "", false, "warn"},    // private: plain http on that network
+		{":8080", "192.168.1.9", "", true, "warn"},  // Compose on the LAN
+		{"100.100.1.2:8080", "", "", false, "warn"}, // a provider's shared range, Tailscale's
+		{":8080", "", "", false, "OMEGACD_ADDR=:8080 listens on every address"},
+		{"0.0.0.0:8080", "", "", false, "OMEGACD_ADDR=0.0.0.0:8080 listens on every address"},
+		{":8080", "203.0.113.9", "", true, "OMEGACD_BIND=203.0.113.9 is a public address"},
+		{":8080", "203.0.113.9", "yes", true, "warn"},
+		{":8080", "", "yes", false, "warn"},
+		{":8080", "omegacd.lan", "", true, `OMEGACD_BIND "omegacd.lan": an IP address`},
+		{"nope", "", "", false, `OMEGACD_ADDR "nope"`},
+	} {
+		msg, level, err := listenCheck(tc.addr, tc.bind, tc.public, tc.container)
+		got := ""
+		switch {
+		case err != nil:
+			got = err.Error()
+		case msg != "":
+			got = strings.ToLower(level.String())
+		}
+		if tc.want == "" && got != "" || tc.want != "" && !strings.HasPrefix(got, tc.want) {
+			t.Errorf("%+v: got %q, want %q", tc, got, tc.want)
+		}
+	}
+	if !inContainer(t.TempDir()) || inContainer(filepath.Join(t.TempDir(), "none")) {
+		t.Error("inContainer: a marker that exists, and one that doesn't")
+	}
+}

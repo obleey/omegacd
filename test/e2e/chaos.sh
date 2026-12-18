@@ -2,7 +2,8 @@
 # End-to-end: no data loss when things die (M7-03, Q345–Q349). An Agent deploys two apps through a standalone Source
 # Server: web, whose migration takes a few seconds and whose data lives in a volume, and still, which never changes and
 # must never be recreated. The Control Plane is killed (SIGKILL) mid-Sync, and closes that Sync from the Agent's report
-# once it is back; the Source Server is killed, a new Revision refused until it is back; the Agent is killed mid-deploy,
+# once it is back; killed before the Agent fetched a Sync's files, the Agent fetches them from it once it is back
+# (Q484); the Source Server is killed, a new Revision refused until it is back; the Agent is killed mid-deploy,
 # its Sync Running until it is back and then Unknown, and restarted it keeps its apps with their data; the Source
 # Server's repo cache is overwritten with garbage, and the next Sync works: a fetch brings what the cache lost, or the
 # repair of Q348 clones it again (which one depends on how go-git reads the damage; the unit tests cover the repair).
@@ -44,7 +45,7 @@ start_source() {
   for _ in $(seq 50); do curl -s --cacert "$T/tls/ca.pem" https://127.0.0.1:19090/ -o /dev/null; [ $? -ne 7 ] && break; sleep 0.2; done
 }
 start_control_plane() {
-  OMEGACD_ADDR=127.0.0.1:18080 OMEGACD_DATA=$T/data OMEGACD_AGE_KEY_FILE=$T/age.key OMEGACD_POLL_INTERVAL=1h \
+  OMEGACD_LOG_LEVEL=debug OMEGACD_ADDR=127.0.0.1:18080 OMEGACD_DATA=$T/data OMEGACD_AGE_KEY_FILE=$T/age.key OMEGACD_POLL_INTERVAL=1h \
     OMEGACD_SOURCE_SERVER=https://127.0.0.1:19090 OMEGACD_SOURCE_TLS_DIR=$T/tls "$BIN" >> "$T/server.log" 2>&1 &
   SRV=$!
   for _ in $(seq 50); do curl -sf $API/version >/dev/null && break; sleep 0.2; done
@@ -110,12 +111,30 @@ start_control_plane
 check "restarted, it closes that Sync from the Agent's report: Succeeded (Q346)" 'waitfor "[ \"\$(newest)\" = \"$OP Succeeded\" ]"'
 check "web keeps its data, still its container" 'kept && "$BIN" app get chaos-web | grep -q "Synced"'
 
+# --- the Control Plane killed before the Agent fetched the Sync's files (Q484): the Agent stopped (SIGSTOP) while the
+# Desired State goes, so it reads it only once the Control Plane is gone; it waits for the next connection, fetches the
+# files and asks for the registries' credentials over it, from the Control Plane restarted, and finishes that Sync
+next v2b
+read -r BEFORE _ <<< "$(newest)"
+kill -STOP $AGENT
+"$BIN" app sync chaos-web >/dev/null 2>&1
+waitfor 'read -r OP _ <<< "$(newest)"; [ "$OP" -gt "$BEFORE" ]'
+check "a Sync's Desired State goes to the Agent stopped" 'waitfor "grep \"desired state to the agent\" \"$T/server.log\" | grep -q \"op=$OP \""'
+sleep 1 # logged before it is sent
+kill -9 $SRV; mark "Control Plane" $SRV; wait $SRV 2>/dev/null
+kill -CONT $AGENT
+check "the Control Plane killed before the Agent fetched the Sync's files: it waits for the next connection" \
+  'waitfor "grep -q \"dropped mid-Sync: asking again once it is back\" \"$AGENT_LOG\""'
+start_control_plane
+check "restarted, the Agent fetches them from it and finishes that Sync: Succeeded (Q484)" \
+  'waitfor "[ \"\$(newest)\" = \"$OP Succeeded\" ]" && waitfor "serves \"web v2b\"" && kept'
+
 # --- the Source Server killed (Q347)
 kill -9 $SRC; mark "Source Server" $SRC; wait $SRC 2>/dev/null
 next v3
 out=$("$BIN" app sync chaos-web --wait --timeout 1m 2>&1); rc=$?
 check "with the Source Server killed, a new Revision is refused, saying why" '[ $rc -ne 0 ] && echo "$out" | grep -qi "source server" || { echo "$out" >&2; false; }'
-check "the apps run on untouched" 'serves "web v2" && kept'
+check "the apps run on untouched" 'serves "web v2b" && kept'
 start_source
 # found again within seconds: the Control Plane retries a restarted Source Server at most 5 s apart (Q124)
 waitfor 'out=$("$BIN" app sync chaos-web --wait --timeout 3m 2>&1); rc=$?; ! echo "$out" | grep -q "unreachable (OMEGACD_SOURCE_SERVER)"' 30

@@ -1593,3 +1593,49 @@ Built as grilled (Q429, Q430). How:
 - An open stream (the live events, followed logs) checks its session every 15 s without sliding it and ends with it,
   so an idle tab doesn't keep receiving live state.
 - Sessions from before the upgrade have no end: idle only, nobody logged out by the upgrade.
+
+## HTTPS and proxies on real networks (M7-12, 2026-12-18)
+
+Grilled on 2026-12-13 (Q404–Q420, Q426, Q427; in issue #187). Before building:
+- **Q481** Q427's rule in a container: `compose.yaml` passes `OMEGACD_BIND`, the address its port is published on, into
+  the Control Plane's container, which checks that address when it is set, else its own listen address. An unspecified
+  address in a container without `OMEGACD_BIND` (a bare `docker run -p`) isn't checked: its exposure is `-p`'s, and it
+  says so in its log.
+- **Q482** A private CA reaches Add Host as a setting: `install.sh` (`internal`, `files`) writes
+  `controlPlane.caFingerprint`, the SHA-256 fingerprint of `ca.pem`. With it set, Add Host's commands add
+  `OMEGACD_AGENT_CA_FILE=/etc/omegacd/ca.pem` and say to copy `ca.pem` from the Control Plane's folder to the Host first,
+  comparing the fingerprint; `install.sh` agent copies the file where its Agent reads it and writes `caFile`. The
+  fingerprint is shown to logged-in users only, never downloaded (Q407).
+- **Q483** One branch, a commit per part, one gate and one PR; the homelab rows (Q410) on the next rc, after the merge.
+- **Q484** A Sync outlives its connection (refines Q346; found by the gate on e0ef4c9, `chaos` on ubuntu2404-arm64: the
+  Control Plane killed 52 ms into a deploy, while the Agent asked it for the registries' credentials, failed the Sync).
+  The Agent asks a request whose connection dropped (a file, the registries' credentials) again over the next
+  connection approved, waiting up to 2 minutes for it: a Control Plane restarting, not one gone for good, as the Agent's
+  lock stays held meanwhile (Self-Heal waits); none back by then fails the Sync, saying so. The Control Plane serves an
+  Agent, besides the files of the Desired States sent on that connection, the files of a Sync still Running on its Host,
+  from that Sync's kept render (Q120), so a Control Plane restarted mid-Sync serves them too; no other Host's files.
+  Re-sending the Desired State instead was weighed: an Agent that finished meanwhile would deploy it twice.
+- Built (2026-12-18):
+  - `public` is Caddy's own choice (Let's Encrypt, ZeroSSL besides, its own CA for `localhost`); `OMEGACD_ACME_CA` takes
+    `tls/public-acme.caddy` instead, through Compose's `${OMEGACD_ACME_CA:+-acme}`. Naming Let's Encrypt explicitly
+    had taken `localhost` off Caddy's own CA.
+  - `files` mounts the folder holding the certificate, the key and what their links point to (certbot's `live/` and
+    `archive/`) at the same path; the reload after a renewal needs `--force`, Caddy skipping an unchanged config.
+  - `omegacd-caddy:2.10-<version>` (Caddy 2.10, caddy-dns/cloudflare v0.2.4), its digest written into that release's
+    `install.sh` and `SHA256SUMS`.
+  - install.sh: `--remove-orphans`, so Caddy stops when a proxy of yours replaces it; `none` as the domain removes it;
+    a domain given on a rerun turns `none` into `caddy`. Moving an Agent between systemd and a container doesn't carry
+    its CA: give `OMEGACD_AGENT_CA_FILE` again.
+  - e2e `https-modes`: `cloudflare-dns` against Cloudflare's real API with a token it refuses, not a stubbed DNS API
+    (caddy-dns/cloudflare has no address to point elsewhere); "another machine" is an address on a Docker network of
+    the test machine, its proxy's own requests not simulated.
+- **Q493** (refines Q418; found by CI on PR #200, its runners behind NAT) A proxy on another machine at a public
+  address is refused as well, not only this machine's address on the route to it: a machine behind NAT reaches a public
+  proxy from a private address, and the plain http still crosses the internet. `OMEGACD_BIND_PUBLIC=yes` allows both.
+- **Q494** (found by the gate on 4c3d36c: Debian 13's Docker 26 hands out the next address pool after a network is
+  deleted, so late in a run a project's network took 172.30.0.0/16 and the Caddy network's fixed 172.30.255.0/29 no
+  longer fitted) The fixed subnets leave Docker's default address pools (172.17-31.0.0/16, 192.168.0.0/16): the proxy's
+  network is 172.16.255.0/29 (`OMEGACD_PROXY_NET`), `proxy/host.yaml`'s 172.16.253.0/24 (`OMEGACD_NET`); no network
+  Docker numbers itself takes them, on any version, however many there are. An install whose proxy network is on the
+  old default keeps it: install.sh writes `OMEGACD_PROXY_NET=172.30.255` into `.env` and says so, so an upgrade moves
+  no network (an older Compose wouldn't recreate it). A subnet clash with a LAN or VPN on 172.16 stays the settings'.

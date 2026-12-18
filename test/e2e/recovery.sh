@@ -57,7 +57,7 @@ history() { "$BIN" app history $1 -o json; }
 api() { curl -sf -H "Authorization: Bearer $OMEGACD_TOKEN" -H 'X-Requested-With: omegacd' -H 'Content-Type: application/json' "$@"; }
 
 touch "$T/file"
-out=$(OMEGACD_DATA=$T/data OMEGACD_AGE_KEY_FILE=$T/file/age.key "$BIN" 2>&1)
+out=$(OMEGACD_ADDR=127.0.0.1:18080 OMEGACD_DATA=$T/data OMEGACD_AGE_KEY_FILE=$T/file/age.key "$BIN" 2>&1)
 check "a Master Key it can't make stops the start, naming the setting" 'echo "$out" | grep -q "master key: .*(OMEGACD_AGE_KEY_FILE)"'
 out=$(OMEGACD_DATA=$T/data OMEGACD_HISTORY_KEEP=0 "$BIN" 2>&1)
 check "so does a retention that keeps nothing (Q112)" 'echo "$out" | grep -q OMEGACD_HISTORY_KEEP'

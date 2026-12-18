@@ -1,0 +1,4 @@
+# OMEGACD_TLS=internal (Q405, Q407): Caddy's own CA, for a name only your network knows (omegacd.home.lan). Its root
+# certificate is ca.pem in OmegaCD's folder (install.sh copies it from Caddy's data): browsers and Hosts trust it once
+# given it; the Agents through OMEGACD_AGENT_CA_FILE (Add Host says how)
+tls internal

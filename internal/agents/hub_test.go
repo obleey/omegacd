@@ -750,7 +750,7 @@ func TestDeploy(t *testing.T) {
 	other := sha256.Sum256([]byte("another Host's file"))
 	req := &agentv1.Envelope{Body: &agentv1.Envelope_BlobRequest{BlobRequest: &agentv1.BlobRequest{Sha256: [][]byte{other[:]}}}}
 	c.Send(ctx, req)
-	if e := next(t, got); e.ReplyTo != req.Id || !strings.Contains(e.GetError().GetMessage(), "not a file of a Desired State sent to this Agent") {
+	if e := next(t, got); e.ReplyTo != req.Id || !strings.Contains(e.GetError().GetMessage(), "not a file of a Sync of this Agent's Host") {
 		t.Fatalf("a blob outside its Desired States: %v", e)
 	}
 	waitLog(t, logs, `level=WARN msg="blob for an agent" blob=`+hex.EncodeToString(other[:]))
@@ -765,6 +765,28 @@ func TestDeploy(t *testing.T) {
 	c.Close() // the connection drops before the report
 	if err := <-done; !errors.Is(err, ErrDisconnected) {
 		t.Fatalf("dropped mid-Sync: %v", err)
+	}
+
+	// Q484: on the next connection the Agent asks again for a file of the Sync still Running on its Host, which this
+	// connection wasn't sent; the Control Plane says which files those are, and none of another Host's
+	asked := map[string]string{}
+	h.SyncFile = func(_ context.Context, host, hash string) bool {
+		asked[hash] = host
+		return host == "web" && hash == hex.EncodeToString(sums["compose.yaml"])
+	}
+	c, _ = agent(t, url, key, "", nil)
+	got = reading(c)
+	c.Send(ctx, &agentv1.Envelope{Body: &agentv1.Envelope_BlobRequest{BlobRequest: &agentv1.BlobRequest{Sha256: [][]byte{sums["compose.yaml"]}}}})
+	if e := next(t, got); !bytes.Equal(e.GetBlobChunk().GetData(), files["compose.yaml"]) {
+		t.Fatalf("a file of the Sync still Running on its Host: %v", e)
+	}
+	req = &agentv1.Envelope{Body: &agentv1.Envelope_BlobRequest{BlobRequest: &agentv1.BlobRequest{Sha256: [][]byte{other[:]}}}}
+	c.Send(ctx, req)
+	if e := next(t, got); e.ReplyTo != req.Id || !strings.Contains(e.GetError().GetMessage(), "not a file of a Sync of this Agent's Host") {
+		t.Fatalf("a file of no Sync of its Host: %v", e)
+	}
+	if asked[hex.EncodeToString(other[:])] != "web" {
+		t.Fatalf("asked about %v", asked)
 	}
 }
 

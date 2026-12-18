@@ -1,0 +1,10 @@
+# With compose.agent.yaml when OmegaCD's certificate is from a private CA (OMEGACD_TLS internal or files, Q482): the
+# CA's certificate, ca.pem from OmegaCD's folder, copied next to this file and compared by its SHA-256 fingerprint
+# (Add Host shows it), trusted by the Agent besides the system's. In .env:
+#   COMPOSE_FILE=compose.agent.yaml:compose.agent-ca.yaml
+services:
+  agent:
+    environment:
+      OMEGACD_AGENT_CA_FILE: /config/ca.pem
+    volumes:
+      - ./ca.pem:/config/ca.pem:ro

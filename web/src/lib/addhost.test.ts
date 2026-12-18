@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { agentCommand, composeAgent, httpWarning, imageTag, installAgent, installAsks, reachWarning } from './addhost.ts';
+import { agentCommand, caStep, composeAgent, httpWarning, imageTag, installAgent, installAsks, reachWarning } from './addhost.ts';
 
 test('the image is this version, a development build the latest release', () => {
 	assert.equal(imageTag('v0.2.0'), '0.2.0');
@@ -38,6 +38,19 @@ test('install.sh is the release\'s, in agent mode; a development build has none'
 		'curl -fsSL https://github.com/obleey/omegacd/releases/download/v0.2.0-rc.1/install.sh | OMEGACD_MODE=agent OMEGACD_AGENT_CONTROL_PLANE=https://cd.example.com OMEGACD_AGENT_INVITE=omegacd-invite-x sh'
 	);
 	assert.equal(installAgent('https://cd.example.com', 'i', '(devel)'), '');
+});
+
+test('a private CA: each command names its certificate, copied to the Host first and compared (Q482)', () => {
+	assert.equal(caStep('', 'install'), '', 'a public CA: nothing to copy');
+	for (const tab of ['install', 'cli'] as const)
+		assert.ok(caStep('SHA256:ab', tab).includes('to /etc/omegacd/ca.pem on the Host') && caStep('SHA256:ab', tab).includes('SHA256:ab'), tab);
+	assert.ok(caStep('SHA256:ab', 'docker').includes('next to compose.agent.yaml'));
+	assert.ok(agentCommand('https://cd.lan', 'i', true).startsWith('OMEGACD_AGENT_CA_FILE=/etc/omegacd/ca.pem OMEGACD_AGENT_CONTROL_PLANE=https://cd.lan '));
+	assert.ok(installAgent('https://cd.lan', 'i', 'v0.2.0', true).includes('OMEGACD_MODE=agent OMEGACD_AGENT_CA_FILE=/etc/omegacd/ca.pem OMEGACD_AGENT_CONTROL_PLANE='));
+	const c = composeAgent('https://cd.lan', 'i', 'v0.2.0', true);
+	assert.ok(c.includes('curl -fsSLO https://raw.githubusercontent.com/obleey/omegacd/v0.2.0/deploy/compose.agent-ca.yaml'));
+	assert.ok(c.includes('COMPOSE_FILE=compose.agent.yaml:compose.agent-ca.yaml'));
+	assert.ok(!composeAgent('https://cd.lan', 'i', 'v0.2.0').includes('compose.agent-ca.yaml'), 'a public CA: no override');
 });
 
 test('Add Host says what install.sh asks: systemd where apt is, or container (Q366)', () => {

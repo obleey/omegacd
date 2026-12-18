@@ -10,11 +10,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
+	"net"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -25,6 +28,7 @@ import (
 	"github.com/obleey/omegacd/internal/agents"
 	"github.com/obleey/omegacd/internal/crypto"
 	"github.com/obleey/omegacd/internal/domain"
+	"github.com/obleey/omegacd/internal/logging"
 	agentv1 "github.com/obleey/omegacd/internal/proto/agent/v1"
 	"github.com/obleey/omegacd/internal/store"
 )
@@ -176,6 +180,86 @@ func TestAgentSyncsThroughHub(t *testing.T) {
 	}
 	if _, err := ag.db.GetApp(ctx, name); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("the Agent still has it: %v", err)
+	}
+}
+
+// conns is a listener that keeps its connections, to drop them all as a Control Plane killed does.
+type conns struct {
+	net.Listener
+	mu  sync.Mutex
+	all []net.Conn
+}
+
+func (l *conns) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err == nil {
+		l.mu.Lock()
+		l.all = append(l.all, c)
+		l.mu.Unlock()
+	}
+	return c, err
+}
+
+func (l *conns) drop() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, c := range l.all {
+		c.Close()
+	}
+}
+
+// Q484 against a real engine: the connection drops while the Agent fetches a Sync's files; it asks again once it is
+// connected again, and the Sync finishes.
+func TestAgentSyncOutlivesItsConnection(t *testing.T) {
+	ag, src, recipient := testAgent(t)
+	agentLog := &logging.Buffer{}
+	ag.log = slog.New(slog.NewTextHandler(agentLog, nil))
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Log(agentLog)
+		}
+	})
+	hostKey := ag.secrets.sources[0].(SOPS).HostKey
+	ctx := t.Context()
+	name := appName(t)
+	t.Cleanup(func() { ag.Remove(context.Background(), name, true) })
+	id, _ := age.GenerateX25519Identity()
+	st, err := store.Open(filepath.Join(t.TempDir(), "omegacd.db"), crypto.NewSealer(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	hub := agents.New(st, nil)
+	srv := httptest.NewUnstartedServer(hub)
+	l := &conns{Listener: srv.Listener}
+	srv.Listener = l
+	srv.Start()
+	defer srv.Close()
+	var dropped atomic.Bool
+	hub.Blob = func(_ context.Context, hash string) ([]byte, error) {
+		if dropped.CompareAndSwap(false, true) {
+			l.drop() // the Control Plane killed mid-Sync
+			return nil, errors.New("gone")
+		}
+		return src.fetch(hash)
+	}
+	invite, _ := st.CreateInvite(ctx, "edge", time.Now().Add(time.Hour))
+	key, _ := SigningKey(t.TempDir())
+	go ag.Connect(ctx, Connection{URL: srv.URL, Invite: invite, Key: key, AgeRecipient: recipient, HostKey: hostKey})
+	eventually(t, "the Agent enrolled", func() bool { h, _ := st.GetHost(ctx, "edge"); return h.Fingerprint != "" })
+	hub.Approve(ctx, "edge", domain.Fingerprint(key.Public().(ed25519.PublicKey)))
+	r := src.revision(name, "r1", map[string]string{"compose.yaml": strings.Replace(compose, "%s", "", 1), "conf.txt": "conf v1"})
+	hub.SyncFile = func(_ context.Context, host, hash string) bool { // the controller's answer: the Sync still Running
+		return host == "edge" && slices.ContainsFunc(r.Files, func(f domain.File) bool { return f.SHA256 == hash })
+	}
+	eventually(t, "the Sync taken", func() bool {
+		err := hub.Deploy(ctx, "edge", desiredState(App{Name: name}, r, 1))
+		return !errors.Is(err, agents.ErrNotApproved) && !errors.Is(err, agents.ErrOffline)
+	})
+	eventually(t, "the Sync finished over the next connection", func() bool { a, err := ag.db.GetApp(ctx, name); return err == nil && a.Revision == "r1" })
+	if !dropped.Load() || !strings.Contains(agentLog.String(), "dropped mid-Sync: asking again once it is back") ||
+		!strings.Contains(logs(t, ag, name), "conf v1") {
+		t.Fatalf("dropped mid-Sync %v, then deployed, saying so:\n%s", dropped.Load(), agentLog)
 	}
 }
 

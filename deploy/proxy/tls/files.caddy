@@ -1,0 +1,4 @@
+# OMEGACD_TLS=files (Q405, Q420): your certificate (the full chain) and key, read where they are: OMEGACD_TLS_CERT and
+# OMEGACD_TLS_KEY in .env, mounted at the same paths by proxy/caddy-files.yaml. Caddy doesn't watch them: after a renewal
+# run docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile (certbot: as its deploy hook)
+tls {$OMEGACD_TLS_CERT} {$OMEGACD_TLS_KEY}

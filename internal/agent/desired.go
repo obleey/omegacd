@@ -58,13 +58,13 @@ func (b *blobs) fetch(ctx context.Context, hash string) ([]byte, error) {
 	b.asked[req.Id] = hash
 	b.mu.Unlock()
 	if err != nil {
-		return nil, err
+		return nil, dropped(ctx, err)
 	}
 	select {
 	case r := <-got:
 		return r.data, r.err
 	case <-b.conn.Done():
-		return nil, fmt.Errorf("blob %s: the connection to the Control Plane dropped", hash)
+		return nil, fmt.Errorf("blob %s: %w", hash, errDropped)
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
@@ -205,7 +205,7 @@ func (q *requests) ask(ctx context.Context, e *agentv1.Envelope) (*agentv1.Envel
 	q.wait[e.Id] = got
 	q.mu.Unlock()
 	if err != nil {
-		return nil, err
+		return nil, dropped(ctx, err)
 	}
 	select {
 	case a := <-got:
@@ -214,10 +214,21 @@ func (q *requests) ask(ctx context.Context, e *agentv1.Envelope) (*agentv1.Envel
 		}
 		return a, nil
 	case <-q.conn.Done():
-		return nil, errors.New("the connection to the Control Plane dropped")
+		return nil, errDropped
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+// errDropped is a request whose connection ended before its answer: a Sync asks it again on the next one (Q484).
+var errDropped = errors.New("the connection to the Control Plane dropped")
+
+// dropped is a request's Send error: the Sync's end as it is, otherwise the connection gone.
+func dropped(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return err
+	}
+	return errDropped
 }
 
 // answer takes e if it answers one of q's requests.
@@ -234,7 +245,7 @@ func (q *requests) answer(e *agentv1.Envelope) bool {
 
 // registryAuth asks the Control Plane for the registries' credentials and decrypts them with the Host Key, in
 // memory, for this Sync only (Q85, Q86): they are never written or logged.
-func registryAuth(q *requests, hostKey *age.X25519Identity) func(context.Context, []string) ([]domain.RegistryCredential, error) {
+func registryAuth(ask func(context.Context, *agentv1.Envelope) (*agentv1.Envelope, error), hostKey *age.X25519Identity) func(context.Context, []string) ([]domain.RegistryCredential, error) {
 	return func(ctx context.Context, registries []string) ([]domain.RegistryCredential, error) {
 		if len(registries) == 0 {
 			return nil, nil
@@ -242,7 +253,7 @@ func registryAuth(q *requests, hostKey *age.X25519Identity) func(context.Context
 		if hostKey == nil {
 			return nil, errors.New("no Host Key to open registry credentials with")
 		}
-		a, err := q.ask(ctx, &agentv1.Envelope{Body: &agentv1.Envelope_RegistryAuthRequest{RegistryAuthRequest: &agentv1.RegistryAuthRequest{
+		a, err := ask(ctx, &agentv1.Envelope{Body: &agentv1.Envelope_RegistryAuthRequest{RegistryAuthRequest: &agentv1.RegistryAuthRequest{
 			Registries: registries}}})
 		if err != nil {
 			return nil, err
@@ -257,6 +268,87 @@ func registryAuth(q *requests, hostKey *age.X25519Identity) func(context.Context
 		}
 		return out, nil
 	}
+}
+
+// link is one connection's requests and blob fetches.
+type link struct {
+	b *blobs
+	q *requests
+}
+
+// links holds the approved connection's link, for a Sync whose own connection dropped (Q484).
+type links struct {
+	mu   sync.Mutex
+	cur  link
+	next chan struct{} // closed, and replaced, when a connection is approved
+}
+
+func (l *links) approved(cur link) {
+	l.mu.Lock()
+	l.cur = cur
+	close(l.next)
+	l.next = make(chan struct{})
+	l.mu.Unlock()
+}
+
+// after is the approved connection's link once it isn't the one that dropped, waiting up to redialWait for it.
+func (l *links) after(ctx context.Context, dropped *requests) (link, error) {
+	t := time.NewTimer(redialWait)
+	defer t.Stop()
+	for {
+		l.mu.Lock()
+		cur, next := l.cur, l.next
+		l.mu.Unlock()
+		if cur.q != nil && cur.q != dropped {
+			return cur, nil
+		}
+		select {
+		case <-next:
+		case <-t.C:
+			return link{}, fmt.Errorf("%s and wasn't back within %s", errDropped, redialWait)
+		case <-ctx.Done():
+			return link{}, ctx.Err()
+		}
+	}
+}
+
+// redialWait is how long a Sync whose connection dropped waits for the next one (Q484): a Control Plane restarting,
+// not one gone for good, as the Agent's lock stays held meanwhile (Self-Heal waits).
+var redialWait = 2 * time.Minute // tests wait less
+
+// syncLink is how a Sync reaches the Control Plane: over the connection its Desired State came on and, once that one
+// drops, the next one approved (Q484), so a Control Plane restarted mid-Sync doesn't fail the Sync (Q346).
+type syncLink struct {
+	ag  *Agent
+	cur link
+}
+
+// over runs f on the Sync's link; on a drop, again on the next connection's, which the Sync keeps.
+func (s *syncLink) over(ctx context.Context, f func(link) error) error {
+	for {
+		err := f(s.cur)
+		if !errors.Is(err, errDropped) {
+			return err
+		}
+		s.ag.log.WarnContext(ctx, "the connection to the Control Plane dropped mid-Sync: asking again once it is back", "err", err, "wait", redialWait)
+		if s.cur, err = s.ag.links.after(ctx, s.cur.q); err != nil {
+			return err
+		}
+	}
+}
+
+func (s *syncLink) fetch(ctx context.Context, hash string) (data []byte, err error) {
+	err = s.over(ctx, func(l link) (err error) { data, err = l.b.fetch(ctx, hash); return err })
+	return data, err
+}
+
+func (s *syncLink) ask(ctx context.Context, e *agentv1.Envelope) (a *agentv1.Envelope, err error) {
+	err = s.over(ctx, func(l link) (err error) {
+		e.Id = 0 // a new id on each connection: the last one's may be taken on this one
+		a, err = l.q.ask(ctx, e)
+		return err
+	})
+	return a, err
 }
 
 // desired deploys a Desired State the Control Plane sent and reports the result, in the Sync Operation's log context
@@ -278,8 +370,9 @@ func (ag *Agent) desired(ctx context.Context, conn *wire.Conn, b *blobs, q *requ
 			conn.Send(ctx, &agentv1.Envelope{Body: &agentv1.Envelope_SyncProgress{SyncProgress: &agentv1.SyncProgress{
 				App: ds.App, Op: ds.Op, Resource: p.Resource, Status: p.Status, Text: p.Text}}})
 		}
-		err = ag.deploy(ctx, a, r, func(hash string) ([]byte, error) { return b.fetch(ctx, hash) },
-			domain.SyncOptions{Progress: progress, Auth: registryAuth(q, hostKey)})
+		s := &syncLink{ag: ag, cur: link{b, q}}
+		err = ag.deploy(ctx, a, r, func(hash string) ([]byte, error) { return s.fetch(ctx, hash) },
+			domain.SyncOptions{Progress: progress, Auth: registryAuth(s.ask, hostKey)})
 	}
 	rep := &agentv1.SyncOperationReport{App: ds.App, Revision: ds.Revision, Op: ds.Op, Checksum: ds.Checksum,
 		Phase: string(domain.OpSucceeded), Message: "synced to " + ds.Revision}

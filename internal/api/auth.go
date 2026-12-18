@@ -108,6 +108,12 @@ func (s *server) clientIP(r *http.Request) string {
 	}
 	remote := ap.Addr().Unmap()
 	if !s.trusted(remote) {
+		// a proxy not in trustedProxies: every client then looks like the proxy, for login throttling and host allow
+		// alike; said once, naming the address (Q415)
+		if r.Header.Get("X-Forwarded-For") != "" && s.xffWarned.CompareAndSwap(false, true) {
+			s.Log.Warn("X-Forwarded-For from an address not in trustedProxies, ignored: if it is your reverse proxy, "+
+				"add it to controlPlane.trustedProxies (OMEGACD_TRUSTED_PROXIES)", "from", remote.String())
+		}
 		return remote.String()
 	}
 	var hops []string

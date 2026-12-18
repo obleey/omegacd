@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/obleey/omegacd/internal/agents"
@@ -33,6 +34,7 @@ type Config struct {
 	Source        domain.Source // holds the Repository credentials; the Control Plane keeps none (Q40)
 	SourceURL     string        // a standalone Source Server's address; empty: in-process
 	PublicURL     string        // where Hosts and people reach this Control Plane (controlPlane.publicURL); "": unknown
+	CAFingerprint string        // the private CA's SHA-256 fingerprint (controlPlane.caFingerprint, Q482); "": a public CA
 	ListenPort    string        // the port it listens on, for Add Host to tell a tunnel's from its own (Q403)
 	WebhookSecret string
 	WebhookParse  func(provider string, h http.Header, body []byte, secret string) ([]string, error)
@@ -55,6 +57,7 @@ type server struct {
 	mu        sync.Mutex
 	logins    map[string]loginState // client IP → failed login backoff
 	lastSweep time.Time
+	xffWarned atomic.Bool // an X-Forwarded-For from an untrusted address was logged (once, Q415)
 }
 
 func New(cfg Config) http.Handler {

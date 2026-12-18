@@ -1,0 +1,10 @@
+# With proxy/caddy.yaml for OMEGACD_TLS=files (Q405, Q420): the folder holding your certificate and key, and what their
+# symlinks point to (certbot's live/ and archive/), mounted read-only at the same path, so a renewal is seen after a
+# reload. install.sh sets OMEGACD_TLS_DIR to it.
+services:
+  caddy:
+    environment:
+      OMEGACD_TLS_CERT: ${OMEGACD_TLS_CERT:?set OMEGACD_TLS_CERT in .env}
+      OMEGACD_TLS_KEY: ${OMEGACD_TLS_KEY:?set OMEGACD_TLS_KEY in .env}
+    volumes:
+      - ${OMEGACD_TLS_DIR:?set OMEGACD_TLS_DIR in .env}:${OMEGACD_TLS_DIR}:ro

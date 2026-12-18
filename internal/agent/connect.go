@@ -222,6 +222,7 @@ func (ag *Agent) serve(ctx context.Context, conn *wire.Conn, c *Connection) erro
 				ag.log.Info("connected to the Control Plane, approved", "host", s.Host, "controlPlane", cp)
 				if ag.db != nil { // an Agent without its state (tests of the connection alone) has nothing to sync
 					ag.reports.connected(conn)
+					ag.links.approved(link{b, q})
 					go ag.keepInSync(ctx, conn)
 				}
 			} else {

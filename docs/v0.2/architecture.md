@@ -136,7 +136,9 @@ only the Control Plane, never Agents or users. A reverse proxy in between must p
   blob requests and chunks, status and drift reports, Sync Operation reports, logs, resync. A later gRPC transport
   swaps only the transport; the WebSocket stays as the fallback.
 - **Only missing files travel**: the Agent asks for the hashes it lacks; a Rollback to a cached Revision sends
-  nothing. Transfers resume by hash after a reconnect.
+  nothing. Transfers resume by hash after a reconnect. A Sync whose connection drops asks again over the next one,
+  up to 2 minutes later (Q484): the Control Plane serves the files of a Sync still Running on the Host from its kept
+  render, after a restart too.
 - **Resync**: on connect and every few minutes the Agent sends its per-app checksums; the Control Plane sends what
   differs (the fallback for missed signals). M3-06: first the Agent's unacknowledged outbox entries, in order, each
   acknowledged and applied once (the Host's last applied seq, in the same transaction); then the checksums: a Desired

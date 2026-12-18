@@ -12,6 +12,7 @@
 }
 
 {$OMEGACD_DOMAIN} {
+	import tls/{$OMEGACD_TLS_FILE:public}.caddy # how the certificate comes (Q405): tls/, per OMEGACD_TLS
 	reverse_proxy omegacd:8080 {
 		header_up X-Forwarded-For {client_ip}
 	}

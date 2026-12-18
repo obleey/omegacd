@@ -121,8 +121,8 @@ setup $CP "$CPD" compose.yaml "$T/cp-cover.yaml" OMEGACD_MODE=full OMEGACD_DIR="
     '[ "$(stat -c %u "$CPD")" = "$(id -u)" ] && [ "$(stat -c %u "$T/opt")" = 0 ] || { cat "$T/install.out"; false; }'
 check "install.sh full brings up deploy/compose.yaml's Control Plane and Source Server, naming the next step (Q233)" \
   'waitfor "curl -sf $API/version >/dev/null" && grep -q "add a Host" "$T/install.out" || { cat "$T/install.out"; false; }'
-check "it names the address on this machine and the proxy for everyone else, not a hostname (M7-04 row 1)" \
-  'grep -q "listens on http://127.0.0.1:18080" "$T/install.out" && grep -q "Everyone else reaches it through a TLS reverse proxy" "$T/install.out"'
+check "it names the address on this machine, which alone reaches it without a proxy, not a hostname (M7-04 row 1, Q411)" \
+  'grep -q "listens on http://127.0.0.1:18080" "$T/install.out" && grep -q "Only this machine reaches it" "$T/install.out" && grep -qx OMEGACD_PROXY=none "$CPD/.env"'
 check "its port on loopback only: no plain http from the network (Q400)" '[ "$(docker port $CP-omegacd-1 8080)" = 127.0.0.1:18080 ]'
 nohttp() { [ -z "$(grep -oE "http://[^ /]+" "$T/install.out" | grep -v -e "^http://127.0.0.1:18080$" -e "^http://localhost:8080$")" ]; }
 check "without a domain, not over SSH, it says how to reach it through an SSH tunnel, what to fill in, and no other http:// address (Q402)" \

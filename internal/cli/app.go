@@ -910,8 +910,9 @@ func (c *CLI) hostAdd(ctx context.Context, args []string) error {
 		return err
 	}
 	var res struct {
-		Invite    string    `json:"invite"`
-		ExpiresAt time.Time `json:"expiresAt"`
+		Invite        string    `json:"invite"`
+		ExpiresAt     time.Time `json:"expiresAt"`
+		CAFingerprint string    `json:"caFingerprint,omitempty"`
 	}
 	if err := cl.do(ctx, "POST", "/api/settings/hosts/"+url.PathEscape(pos[0])+"/invite", nil, &res); err != nil {
 		return err
@@ -919,12 +920,21 @@ func (c *CLI) hostAdd(ctx context.Context, args []string) error {
 	if o.output == "json" {
 		return c.printJSON(res)
 	}
+	ca := ""
+	if res.CAFingerprint != "" { // a private CA: the Agent must be given its certificate, copied by hand (Q482)
+		fmt.Fprintf(c.Stdout, "OmegaCD's certificate is from a private CA: first copy ca.pem from OmegaCD's folder to the Host as "+
+			"%s, and check it is the one with this SHA-256 fingerprint:\n\n  %s\n\n", agentCAFile, res.CAFingerprint)
+		ca = "OMEGACD_AGENT_CA_FILE=" + agentCAFile + " "
+	}
 	fmt.Fprintf(c.Stdout, "Host %s: run its Agent with this invite, once, before %s:\n\n"+
-		"  OMEGACD_AGENT_CONTROL_PLANE=%s OMEGACD_AGENT_INVITE=%s omegacd agent\n\n"+
+		"  %sOMEGACD_AGENT_CONTROL_PLANE=%s OMEGACD_AGENT_INVITE=%s omegacd agent\n\n"+
 		"Then approve it, after comparing the fingerprint the Agent prints with the one omegacd host list shows:\n\n"+
-		"  omegacd host approve %s SHA256:…\n", pos[0], res.ExpiresAt.Local().Format("2006-01-02 15:04"), cl.server, res.Invite, pos[0])
+		"  omegacd host approve %s SHA256:…\n", pos[0], res.ExpiresAt.Local().Format("2006-01-02 15:04"), ca, cl.server, res.Invite, pos[0])
 	return nil
 }
+
+// agentCAFile is where Add Host's commands have the Host keep a private CA's certificate (Q482)
+const agentCAFile = "/etc/omegacd/ca.pem"
 
 // hostAction runs a host command that POSTs to /api/settings/hosts/NAME/action (or DELETEs, action "") and says done.
 func (c *CLI) hostAction(ctx context.Context, cmd, method, action string, args []string, done func(host, fingerprint string) string) error {

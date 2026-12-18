@@ -2073,6 +2073,61 @@ func TestResyncClosesLostOpsAndListsUnmanaged(t *testing.T) {
 	}
 }
 
+// Q484: a file of a Sync still Running on a Host is its Agent's to fetch again over a new connection, from the Sync's
+// kept render; a finished Sync's, another Host's, or a file no Sync has isn't. What the store can't answer is logged.
+func TestSyncFile(t *testing.T) {
+	r, _ := agentRig(t)
+	ctx := t.Context()
+	var logs bytes.Buffer
+	r.c.cfg.Log = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	r.st.mu.Lock()
+	r.st.hosts["other"] = domain.Host{Name: "other"}
+	r.st.mu.Unlock()
+	for name, host := range map[string]string{"web": "edge", "db": "other"} {
+		a := app(name)
+		a.Host = host
+		if _, err := r.c.CreateApp(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+		r.waitIdle(t, name)
+	}
+	for tree, sum := range map[string]string{"tree-run": "aa", "tree-done": "bb", "tree-db": "cc"} {
+		r.st.SaveRender(ctx, tree, []domain.File{{Path: "compose.yaml", SHA256: sum}})
+	}
+	r.st.CreateOp(ctx, domain.SyncOperation{App: "web", TreeHash: "tree-done", Phase: domain.OpSucceeded})
+	r.st.CreateOp(ctx, domain.SyncOperation{App: "web", TreeHash: "tree-run", Phase: domain.OpRunning})
+	r.st.CreateOp(ctx, domain.SyncOperation{App: "db", TreeHash: "tree-db", Phase: domain.OpRunning})
+	r.st.CreateOp(ctx, domain.SyncOperation{App: "web", Phase: domain.OpRunning}) // no render kept for it
+	if !r.c.SyncFile(ctx, "edge", "aa") {
+		t.Fatal("a file of the Sync running on the Host")
+	}
+	for _, hash := range []string{"bb", "cc", "zz"} {
+		if r.c.SyncFile(ctx, "edge", hash) {
+			t.Fatalf("%s: not a file of a Sync running on the Host", hash)
+		}
+	}
+	if !strings.Contains(logs.String(), "not a file of a sync running on the host") {
+		t.Fatalf("refused silently:\n%s", logs.String())
+	}
+	r.st.mu.Lock()
+	r.st.renderErr = errors.New("disk full")
+	r.st.mu.Unlock()
+	r.c.SyncFile(ctx, "edge", "aa")
+	r.st.mu.Lock()
+	r.st.opsErr = errors.New("disk full")
+	r.st.mu.Unlock()
+	r.c.SyncFile(ctx, "edge", "aa")
+	r.st.breaks("ListApps", errors.New("disk full"))
+	if r.c.SyncFile(ctx, "edge", "aa") {
+		t.Fatal("served without the store")
+	}
+	for _, want := range []string{"the render of a running sync", "list sync operations", "list applications"} {
+		if !strings.Contains(logs.String(), want) {
+			t.Fatalf("no %q:\n%s", want, logs.String())
+		}
+	}
+}
+
 // Q119: an Application created over one its Agent already runs at the target's tree is taken over: its first Sync
 // sends nothing and records one Succeeded Sync Operation saying so; later Syncs, and one over another tree, deploy.
 func TestTakeover(t *testing.T) {

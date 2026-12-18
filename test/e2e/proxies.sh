@@ -15,7 +15,8 @@ fail=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fail=1; fi; }
 waitfor() { for _ in $(seq $((${2:-30} * 5))); do eval "$1" && return 0; sleep 0.2; done; return 1; } # CMD [SECONDS]
 # per proxy, side by side: its own project, network, ports
-declare -A NET=([caddy]=172.30.251 [traefik]=172.30.252 [nginx]=172.30.253) HTTPS=([caddy]=18441 [traefik]=18442 [nginx]=18443)
+# the proxies' networks outside Docker's default pools (Q494)
+declare -A NET=([caddy]=172.16.247 [traefik]=172.16.248 [nginx]=172.16.249) HTTPS=([caddy]=18441 [traefik]=18442 [nginx]=18443)
 declare -A HTTP=([caddy]=18481 [traefik]=18482 [nginx]=18483) PORT=([caddy]=18091 [traefik]=18092 [nginx]=18093)
 dc() { local p=$1; shift; docker compose -p e2e-px-$p --project-directory "$T/$p" -f "$T/$p/compose.yaml" -f "$T/$p/proxy/$p.yaml" -f "$T/$p/test.yaml" "$@"; }
 cleanup() {
@@ -65,7 +66,7 @@ for p in $PROXIES; do
 done
 wait
 out=$(docker run --rm -e OMEGACD_DOMAIN=omegacd.example.com -v "$ROOT/deploy/proxy/Caddyfile.cloudflare:/etc/caddy/Caddyfile:ro" \
-  caddy:2.10 caddy validate --config /etc/caddy/Caddyfile 2>&1)
+  -v "$ROOT/deploy/proxy/tls:/etc/caddy/tls:ro" caddy:2.10 caddy validate --config /etc/caddy/Caddyfile 2>&1)
 check "caddy: the Cloudflare variant is a valid Caddyfile (M7-04 row 1)" 'echo "$out" | grep -q "Valid configuration" || { echo "$out" | tail -5; false; }'
 check "caddy.yaml takes it from OMEGACD_CADDYFILE" \
   'OMEGACD_CADDYFILE=Caddyfile.cloudflare dc caddy config 2>/dev/null | grep -q "source: .*/proxy/Caddyfile.cloudflare"'

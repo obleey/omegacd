@@ -1,0 +1,2 @@
+# OMEGACD_TLS=public (Q405): Caddy's own choice, Let's Encrypt (ZeroSSL besides) over ports 80 and 443, which must be
+# open to the internet; a company's own ACME server instead: OMEGACD_ACME_CA in .env, which takes public-acme.caddy

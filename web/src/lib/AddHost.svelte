@@ -2,7 +2,7 @@
 	// Add Host (M5-01, Q37, Q43): a name, the command that enrolls its Agent with a single-use invite, a live wait for
 	// the Agent, its fingerprint compared, Approve.
 	import { api, enc, errMsg, get } from './api.ts';
-	import { agentCommand, composeAgent, httpWarning, installAgent, installAsks, reachWarning } from './addhost.ts';
+	import { agentCommand, caStep, composeAgent, httpWarning, installAgent, installAsks, reachWarning } from './addhost.ts';
 	import Dialog from './Dialog.svelte';
 	import { when } from './display.svelte.ts';
 	import Icon from './Icon.svelte';
@@ -14,6 +14,7 @@
 	let name = $state('');
 	let invite = $state('');
 	let expiresAt = $state('');
+	let caFingerprint = $state(''); // a private CA's, from the invite (Q482)
 	let url = $state(location.origin); // Agents may reach OmegaCD at another name than this browser (Q160)
 	let tab = $state<'install' | 'docker' | 'cli'>('install');
 	let error = $state('');
@@ -25,7 +26,7 @@
 
 	$effect(() => {
 		if (!open) return;
-		name = invite = expiresAt = error = '';
+		name = invite = expiresAt = caFingerprint = error = '';
 		url = location.origin;
 		get<{ version: string; port?: string; publicURL?: string }>('/version')
 			.then((r) => {
@@ -43,18 +44,24 @@
 	let expired = $derived(!!expiresAt && !host?.fingerprint && now > new Date(expiresAt).getTime());
 	let warning = $derived(httpWarning(url.trim()) || reachWarning(url.trim(), port, publicURL));
 	let command = $derived(
-		tab === 'install' ? installAgent(url.trim(), invite, version) : tab === 'cli' ? agentCommand(url.trim(), invite) : composeAgent(url.trim(), invite, version)
+		tab === 'install'
+			? installAgent(url.trim(), invite, version, !!caFingerprint)
+			: tab === 'cli'
+				? agentCommand(url.trim(), invite, !!caFingerprint)
+				: composeAgent(url.trim(), invite, version, !!caFingerprint)
 	);
+	let ca = $derived(caStep(caFingerprint, tab));
 
 	async function getInvite(e?: SubmitEvent) {
 		e?.preventDefault();
 		error = '';
 		busy = true;
 		try {
-			const r = await api<{ invite: string; expiresAt: string }>('POST', `/settings/hosts/${enc(name.trim())}/invite`);
+			const r = await api<{ invite: string; expiresAt: string; caFingerprint?: string }>('POST', `/settings/hosts/${enc(name.trim())}/invite`);
 			name = name.trim();
 			invite = r.invite;
 			expiresAt = r.expiresAt;
+			caFingerprint = r.caFingerprint ?? '';
 		} catch (err) {
 			error = errMsg(err);
 		} finally {
@@ -125,6 +132,7 @@
 					<button type="button" aria-pressed={tab === 'cli'} onclick={() => (tab = 'cli')}><Icon name="terminal" size={15} />Command line</button>
 				</div>
 				{#if command}
+					{#if ca}<p class="small" role="note"><Icon name="lock" size={14} />{ca}</p>{/if}
 					<pre class="cmd">{command}</pre>
 					<div class="row">
 						<button type="button" class="primary" onclick={copy}><Icon name="file-text" size={15} />Copy</button>

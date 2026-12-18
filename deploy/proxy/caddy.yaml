@@ -1,33 +1,38 @@
 # Caddy in front of OmegaCD's Control Plane, with automatic HTTPS (Let's Encrypt), from compose.yaml's folder:
 #   echo OMEGACD_DOMAIN=omegacd.example.com >> .env    # its DNS name points at this machine; ports 80 and 443 open
 #   docker compose -f compose.yaml -f proxy/caddy.yaml up -d
-# OmegaCD trusts X-Forwarded-For from Caddy's address alone, fixed on a network of the two (Q278); if 172.30.255.0/29
-# clashes with a network you have, set another in .env: OMEGACD_PROXY_NET=172.30.254 (the first three numbers).
+# OmegaCD trusts X-Forwarded-For from Caddy's address alone, fixed on a network of the two (Q278); if 172.16.255.0/29
+# clashes with a network you have, set another in .env: OMEGACD_PROXY_NET=172.16.254 (the first three numbers).
 # Behind Cloudflare's proxied DNS: OMEGACD_CADDYFILE=Caddyfile.cloudflare in .env (README → Behind Cloudflare).
 services:
   omegacd:
     environment:
-      OMEGACD_TRUSTED_PROXIES: ${OMEGACD_PROXY_NET:-172.30.255}.2
+      OMEGACD_TRUSTED_PROXIES: ${OMEGACD_PROXY_NET:-172.16.255}.2
     networks:
       default:
-      omegacd-proxy: { ipv4_address: "${OMEGACD_PROXY_NET:-172.30.255}.3" }
+      omegacd-proxy: { ipv4_address: "${OMEGACD_PROXY_NET:-172.16.255}.3" }
 
   caddy:
     image: caddy:2.10
     ports: ["80:80", "443:443", "443:443/udp"]
     environment:
       OMEGACD_DOMAIN: ${OMEGACD_DOMAIN:?set OMEGACD_DOMAIN in .env}
+      # how the certificate comes (Q405): public (Let's Encrypt over 80/443; OMEGACD_ACME_CA for another ACME server),
+      # cloudflare-dns (with proxy/caddy-cloudflare-dns.yaml), internal (Caddy's own CA), files (proxy/caddy-files.yaml)
+      OMEGACD_TLS_FILE: ${OMEGACD_TLS:-public}${OMEGACD_ACME_CA:+-acme} # tls/'s file: public-acme with OMEGACD_ACME_CA
+      OMEGACD_ACME_CA: ${OMEGACD_ACME_CA:-}
     volumes:
       - ./proxy/${OMEGACD_CADDYFILE:-Caddyfile}:/etc/caddy/Caddyfile:ro # behind Cloudflare: Caddyfile.cloudflare
+      - ./proxy/tls:/etc/caddy/tls:ro # one file per OMEGACD_TLS
       - caddy-data:/data # its certificates
     networks:
-      omegacd-proxy: { ipv4_address: "${OMEGACD_PROXY_NET:-172.30.255}.2" } # the one OmegaCD trusts
+      omegacd-proxy: { ipv4_address: "${OMEGACD_PROXY_NET:-172.16.255}.2" } # the one OmegaCD trusts
     restart: unless-stopped
 
 networks:
   omegacd-proxy:
     ipam:
-      config: [{ subnet: "${OMEGACD_PROXY_NET:-172.30.255}.0/29" }] # fixed addresses only: none handed out twice
+      config: [{ subnet: "${OMEGACD_PROXY_NET:-172.16.255}.0/29" }] # fixed addresses only: none handed out twice
 
 volumes:
   caddy-data:
