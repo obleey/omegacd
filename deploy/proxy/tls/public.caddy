@@ -1,0 +1,7 @@
+# OMEGACD_TLS=public (Q405): Let's Encrypt over ports 80 and 443, which must be open to the internet; a company's own
+# ACME server instead: OMEGACD_ACME_CA in .env, its directory URL
+tls {
+	issuer acme {
+		dir {$OMEGACD_ACME_CA:https://acme-v02.api.letsencrypt.org/directory}
+	}
+}

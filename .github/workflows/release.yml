@@ -36,9 +36,41 @@ jobs:
           path: web/build
           retention-days: 1
 
+  # Caddy with caddy-dns/cloudflare for OMEGACD_TLS=cloudflare-dns (Q406): its digest pinned in this release's
+  # install.sh and listed in SHA256SUMS
+  caddy:
+    name: Caddy image (cloudflare-dns)
+    runs-on: ubuntu-24.04
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: deploy/proxy
+          file: deploy/proxy/caddy.Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          # Caddy's version, and with this release's: install.sh pins the digest anyway
+          tags: |
+            ghcr.io/obleey/omegacd-caddy:2.10
+            ghcr.io/obleey/omegacd-caddy:2.10-${{ github.ref_name }}
+          labels: |
+            org.opencontainers.image.title=omegacd-caddy
+            org.opencontainers.image.description=Caddy with caddy-dns/cloudflare, for OmegaCD's OMEGACD_TLS=cloudflare-dns
+            org.opencontainers.image.source=https://github.com/obleey/omegacd
+
   binaries:
     name: Binaries, packages and GitHub Release
-    needs: web
+    needs: [web, caddy]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -52,6 +84,7 @@ jobs:
       - name: Build archives
         env:
           VERSION: ${{ github.ref_name }}
+          CADDY_DIGEST: ${{ needs.caddy.outputs.digest }}
         run: |
           set -euo pipefail
           mkdir -p dist
@@ -68,9 +101,11 @@ jobs:
               [ "$os" != linux ] || make deb DEB_ARCH=$arch DEB_BIN="build/${name}/omegacd" VERSION="$VERSION" DEB_OUT="dist/${name}.deb"
             done
           done
-          # install.sh installs this release (Q234, Q266)
-          sed "s/@VERSION@/${VERSION}/" deploy/install.sh > dist/install.sh
+          # install.sh installs this release (Q234, Q266), and for cloudflare-dns the Caddy image built with it (Q406)
+          case $CADDY_DIGEST in sha256:*) ;; *) echo "no digest from the caddy job: $CADDY_DIGEST" >&2; exit 1 ;; esac
+          sed -e "s/@VERSION@/${VERSION}/" -e "s/@CADDY_DIGEST@/${CADDY_DIGEST}/" deploy/install.sh > dist/install.sh
           (cd dist && sha256sum *.tar.gz *.deb install.sh > SHA256SUMS)
+          echo "${CADDY_DIGEST#sha256:}  ghcr.io/obleey/omegacd-caddy:2.10-${VERSION} (image digest)" >> dist/SHA256SUMS
           cat dist/SHA256SUMS
       - name: Create GitHub Release
         env:
