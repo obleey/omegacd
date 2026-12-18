@@ -217,15 +217,13 @@ func TestListenCheck(t *testing.T) {
 		{":8080", "omegacd.lan", "", true, `OMEGACD_BIND "omegacd.lan": an IP address`},
 		{"nope", "", "", false, `OMEGACD_ADDR "nope"`},
 	} {
-		msg, info, err := listenCheck(tc.addr, tc.bind, tc.public, tc.container)
+		msg, level, err := listenCheck(tc.addr, tc.bind, tc.public, tc.container)
 		got := ""
 		switch {
 		case err != nil:
 			got = err.Error()
-		case info:
-			got = "info"
 		case msg != "":
-			got = "warn"
+			got = strings.ToLower(level.String())
 		}
 		if tc.want == "" && got != "" || tc.want != "" && !strings.HasPrefix(got, tc.want) {
 			t.Errorf("%+v: got %q, want %q", tc, got, tc.want)

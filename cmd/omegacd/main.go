@@ -205,15 +205,13 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	msg, info, err := listenCheck(addr, os.Getenv("OMEGACD_BIND"), strings.ToLower(strings.TrimSpace(os.Getenv("OMEGACD_BIND_PUBLIC"))),
+	msg, level, err := listenCheck(addr, os.Getenv("OMEGACD_BIND"), strings.ToLower(strings.TrimSpace(os.Getenv("OMEGACD_BIND_PUBLIC"))),
 		inContainer("/.dockerenv", "/run/.containerenv"))
 	if err != nil {
 		return err
 	}
-	if info {
-		log.Info(msg)
-	} else if msg != "" {
-		log.Warn(msg)
+	if msg != "" {
+		log.Log(context.Background(), level, msg)
 	}
 	if err := os.MkdirAll(dataDir, 0o750); err != nil {
 		return fmt.Errorf("data dir: %w (set OMEGACD_DATA to a folder this user owns or can create)", err)
@@ -536,47 +534,47 @@ func inContainer(markers ...string) bool {
 // listenCheck is Q427's rule for where the Control Plane is reached over plain http: bind, the address Compose
 // publishes its port on (OMEGACD_BIND, Q481), else addr's host. Loopback: fine. A private address: a warning to log,
 // at every start. A public one, or every address of the machine: refused unless public is "yes", then a warning. In a
-// container without bind, an address of every interface is the container's own: -p decides, said at info (info true).
-func listenCheck(addr, bind, public string, container bool) (msg string, info bool, err error) {
+// container without bind, an address of every interface is the container's own: -p decides, said at info.
+func listenCheck(addr, bind, public string, container bool) (msg string, level slog.Level, err error) {
 	host, name, value := bind, "OMEGACD_BIND", bind
 	if host == "" {
 		h, _, err := net.SplitHostPort(addr)
 		if err != nil {
-			return "", false, fmt.Errorf("OMEGACD_ADDR %q: %w", addr, err)
+			return "", 0, fmt.Errorf("OMEGACD_ADDR %q: %w", addr, err)
 		}
 		host, name, value = h, "OMEGACD_ADDR", addr
 	}
 	host = strings.Trim(host, "[]")
 	if host == "localhost" {
-		return "", false, nil
+		return "", 0, nil
 	}
 	a := netip.IPv4Unspecified()
 	if host != "" {
 		if a, err = netip.ParseAddr(host); err != nil {
-			return "", false, fmt.Errorf("%s %q: an IP address, or localhost", name, host)
+			return "", 0, fmt.Errorf("%s %q: an IP address, or localhost", name, host)
 		}
 	}
 	a = a.Unmap()
 	switch {
 	case a.IsLoopback():
-		return "", false, nil
+		return "", 0, nil
 	case a.IsUnspecified() && container && bind == "":
 		return "listening on every address of this container: where it is reached is the published port's (docker run -p), " +
-			"plain http; publish it on 127.0.0.1 and put a TLS proxy in front (README → Reverse proxy)", true, nil
+			"plain http; publish it on 127.0.0.1 and put a TLS proxy in front (README → Reverse proxy)", slog.LevelInfo, nil
 	}
 	plain := fmt.Sprintf("serving plain http on %s (%s): logins, tokens and the Agents' traffic travel unencrypted on that "+
 		"network; put a TLS proxy in front, or Caddy with OMEGACD_TLS=internal (README → Reverse proxy)", value, name)
 	if a.IsPrivate() || cgnat.Contains(a) {
-		return plain, false, nil
+		return plain, slog.LevelWarn, nil
 	}
 	if public == "yes" {
-		return plain + "; on a public address too (OMEGACD_BIND_PUBLIC=yes)", false, nil
+		return plain + "; on a public address too (OMEGACD_BIND_PUBLIC=yes)", slog.LevelWarn, nil
 	}
 	what := "is a public address"
 	if a.IsUnspecified() {
 		what = "listens on every address of this machine, public ones too"
 	}
-	return "", false, fmt.Errorf("%s=%s %s: OmegaCD would serve plain http on the internet. Listen on 127.0.0.1 or a private "+
+	return "", 0, fmt.Errorf("%s=%s %s: OmegaCD would serve plain http on the internet. Listen on 127.0.0.1 or a private "+
 		"address with a TLS proxy in front (README → Reverse proxy), or set OMEGACD_BIND_PUBLIC=yes to do it anyway (Q427)", name, value, what)
 }
 
