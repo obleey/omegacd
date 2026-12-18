@@ -1,10 +1,19 @@
 // Application actions shared by tiles and list rows; failures surface as toasts.
 import { api, enc, short, type AppView } from './api.ts';
 import { live, note, putApp } from './live.svelte.ts';
-import { toastError } from './toast.svelte.ts';
+import { startedSync } from './ownsyncs.ts';
+import { toast, toastError } from './toast.svelte.ts';
+
+/** Follow a Sync or Rollback this tab started: it toasts if it goes wrong (Q491). */
+export function follow(name: string, r: { opID: number }) {
+	const t = startedSync(r.opID, live.ops[name]);
+	if (t) toast(t.tone, t.title, t.body, t.href);
+}
 
 export const syncApp = (name: string) =>
-	api('POST', `/apps/${enc(name)}/sync`).catch((e) => toastError(e, `Sync of ${name} failed to start`));
+	api<{ opID: number }>('POST', `/apps/${enc(name)}/sync`)
+		.then((r) => follow(name, r))
+		.catch((e) => toastError(e, `Sync of ${name} failed to start`));
 
 // A refresh usually takes a few milliseconds; keep the spinner up long enough to be seen.
 const atLeast = <T>(ms: number, p: Promise<T>) => Promise.all([p, new Promise((r) => setTimeout(r, ms))]).then(([v]) => v);

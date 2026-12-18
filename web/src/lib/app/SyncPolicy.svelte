@@ -3,7 +3,7 @@
 	import { slide } from 'svelte/transition';
 	import { api, enc, type AppView } from '../api.ts';
 	import { putApp } from '../live.svelte.ts';
-	import { toast, toastError } from '../toast.svelte.ts';
+	import { toastError } from '../toast.svelte.ts';
 	import { ms } from '../status.ts';
 	import Dialog from '../Dialog.svelte';
 
@@ -25,7 +25,6 @@
 		putApp({ ...app, ...patch });
 		try {
 			putApp(await api<AppView>('PUT', `/apps/${enc(app.name)}`, { ...before, ...patch }));
-			toast('green', `${names[f]} ${v ? 'on' : 'off'}`, app.name);
 		} catch (e) {
 			putApp(before);
 			toastError(e, `Could not change ${names[f]}`);
