@@ -15,7 +15,8 @@ fail=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fail=1; fi; }
 waitfor() { for _ in $(seq $((${2:-30} * 5))); do eval "$1" && return 0; sleep 0.2; done; return 1; } # CMD [SECONDS]
 # per proxy, side by side: its own project, network, ports
-declare -A NET=([caddy]=172.30.251 [traefik]=172.30.252 [nginx]=172.30.253) HTTPS=([caddy]=18441 [traefik]=18442 [nginx]=18443)
+# the proxies' networks outside Docker's default pools (Q494)
+declare -A NET=([caddy]=172.16.247 [traefik]=172.16.248 [nginx]=172.16.249) HTTPS=([caddy]=18441 [traefik]=18442 [nginx]=18443)
 declare -A HTTP=([caddy]=18481 [traefik]=18482 [nginx]=18483) PORT=([caddy]=18091 [traefik]=18092 [nginx]=18093)
 dc() { local p=$1; shift; docker compose -p e2e-px-$p --project-directory "$T/$p" -f "$T/$p/compose.yaml" -f "$T/$p/proxy/$p.yaml" -f "$T/$p/test.yaml" "$@"; }
 cleanup() {

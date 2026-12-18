@@ -437,6 +437,14 @@ EOF
 	fi
 	settings omegacd.yaml "$@"
 	gid=$(share omegacd.yaml)
+	# the proxy's network left Docker's default address pools for 172.16.255.0/29 (Q494): an install that has it on
+	# the old default keeps it there, written into .env, so an upgrade moves nobody's network
+	keepnet=
+	if [ -z "$(dotenv OMEGACD_PROXY_NET)" ] && [ "$(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}}{{end}}' \
+		"$(docker compose config 2>/dev/null | sed -n 's/^name: //p')_omegacd-proxy" 2>/dev/null)" = 172.30.255.0/29 ]; then
+		keepnet=172.30.255
+		say "The proxy's network stays on 172.30.255.0/29, as it was: OMEGACD_PROXY_NET in .env (Q494)"
+	fi
 	# the Control Plane makes its Master Key at its first start, in the omegacd-keys volume, and keeps it (Q115); a rerun
 	# sets the image, the port and the settings file's group and keeps the rest of .env, such as OMEGACD_DOMAIN and
 	# COMPOSE_FILE (Q267)
@@ -455,6 +463,7 @@ EOF
 			echo "OMEGACD_IMAGE=$IMAGE"
 			echo "OMEGACD_PORT=$OMEGACD_PORT"
 			echo "OMEGACD_CONFIG_GID=$gid"
+			[ -z "$keepnet" ] || echo "OMEGACD_PROXY_NET=$keepnet"
 			if [ "$OMEGACD_PROXY" != own ]; then
 				printf 'OMEGACD_PROXY=%s\nCOMPOSE_FILE=%s\n' "$OMEGACD_PROXY" "$files"
 				[ -z "$OMEGACD_DOMAIN" ] || printf 'OMEGACD_DOMAIN=%s\n' "$OMEGACD_DOMAIN"
@@ -481,7 +490,7 @@ EOF
 	# an older Compose (Debian 13's 2.26) keeps a network whose settings changed: proxy/host.yaml's subnet wouldn't take
 	# and OmegaCD would trust a gateway the proxy's requests don't come from (Q413); down recreates it, volumes kept
 	if [ "$files" = compose.yaml:proxy/host.yaml ]; then
-		want="$(dotenv OMEGACD_NET | grep . || echo 172.30.253).0/24"
+		want="$(dotenv OMEGACD_NET | grep . || echo 172.16.253).0/24"
 		net="$(docker compose config 2>/dev/null | sed -n 's/^name: //p')_default"
 		have=$(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' "$net" 2>/dev/null | awk '{ print $1 }')
 		if [ -n "$have" ] && [ "$have" != "$want" ]; then

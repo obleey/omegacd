@@ -1632,3 +1632,10 @@ Grilled on 2026-12-13 (Q404–Q420, Q426, Q427; in issue #187). Before building:
 - **Q493** (refines Q418; found by CI on PR #200, its runners behind NAT) A proxy on another machine at a public
   address is refused as well, not only this machine's address on the route to it: a machine behind NAT reaches a public
   proxy from a private address, and the plain http still crosses the internet. `OMEGACD_BIND_PUBLIC=yes` allows both.
+- **Q494** (found by the gate on 4c3d36c: Debian 13's Docker 26 hands out the next address pool after a network is
+  deleted, so late in a run a project's network took 172.30.0.0/16 and the Caddy network's fixed 172.30.255.0/29 no
+  longer fitted) The fixed subnets leave Docker's default address pools (172.17-31.0.0/16, 192.168.0.0/16): the proxy's
+  network is 172.16.255.0/29 (`OMEGACD_PROXY_NET`), `proxy/host.yaml`'s 172.16.253.0/24 (`OMEGACD_NET`); no network
+  Docker numbers itself takes them, on any version, however many there are. An install whose proxy network is on the
+  old default keeps it: install.sh writes `OMEGACD_PROXY_NET=172.30.255` into `.env` and says so, so an upgrade moves
+  no network (an older Compose wouldn't recreate it). A subnet clash with a LAN or VPN on 172.16 stays the settings'.

@@ -12,8 +12,8 @@ set -u # no pipefail: grep -q closing the pipe early must not fail a check
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 BIN=${OMEGACD_BIN:-$ROOT/bin/omegacd}
 D=${TMPDIR:-/tmp} T=$(mktemp -d "${D%/}/omegacd-e2eh.XXXX")
-CPD=$T/cp IMAGE=omegacd-e2e:https CADDY=omegacd-e2e:caddy CP=e2e-https DOM=omegacd-e2e.home.arpa
-LANNET=e2e-https-lan LAN=172.31.251.1 PX=172.31.251.2 PXNET=e2e-https-proxy # their network, this machine on it, the proxy
+BUSY=e2e-https-busy CPD=$T/cp IMAGE=omegacd-e2e:https CADDY=omegacd-e2e:caddy CP=e2e-https DOM=omegacd-e2e.home.arpa
+LANNET=e2e-https-lan LAN=172.16.251.1 PX=172.16.251.2 PXNET=e2e-https-proxy # their network, this machine on it, the proxy
 mkdir -p "$T/bc" "$T/le/live/x" "$T/le/archive/x" "$T/tls"
 fail=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fail=1; fi; }
@@ -34,7 +34,7 @@ login() { curl -s -o /dev/null -H 'Content-Type: application/json' -H "X-Forward
 served() { openssl s_client -connect 127.0.0.1:18443 -servername $DOM </dev/null 2>/dev/null | openssl x509 -noout -serial; }
 cleanup() {
   cp_ down -v >/dev/null 2>&1
-  docker network rm $LANNET $PXNET >/dev/null 2>&1
+  docker network rm $LANNET $PXNET $BUSY >/dev/null 2>&1
   docker rmi $IMAGE $CADDY >/dev/null 2>&1
   rm -rf "$T"
 }
@@ -48,7 +48,9 @@ check "omegacd-caddy builds, with Cloudflare's DNS provider (Q406)" \
 printf 'services:\n  caddy:\n    ports: !override ["127.0.0.1:18443:443"]\n' > "$T/ports.yaml"
 CADDYF=compose.yaml:proxy/caddy.yaml
 
-# --- internal: Caddy's own CA, its root as ca.pem, its fingerprint in omegacd.yaml and in an invite
+# --- internal: Caddy's own CA, its root as ca.pem, its fingerprint in omegacd.yaml and in an invite; Docker has handed
+# out 172.30.0.0/16 already, as it does after a dozen networks, and the proxy's network is outside its pools (Q494)
+docker network create --subnet 172.30.0.0/16 $BUSY >/dev/null
 setup "$CADDYF:$T/ports.yaml" OMEGACD_PROXY=caddy OMEGACD_DOMAIN=$DOM OMEGACD_TLS=internal
 FP=$(openssl x509 -noout -fingerprint -sha256 -in "$CPD/ca.pem" 2>/dev/null | sed 's/.*=//')
 check "internal: install.sh says OmegaCD is at https://$DOM, checked against Caddy's CA in ca.pem (Q405, Q407)" \
@@ -65,6 +67,15 @@ setup "$CADDYF:$T/ports.yaml"
 check "a rerun keeps the mode and Caddy's CA, and doesn't restart OmegaCD for it" \
   '[ "$(openssl x509 -noout -fingerprint -sha256 -in "$CPD/ca.pem" | sed "s/.*=//")" = "$FP" ] && grep -qx OMEGACD_TLS=internal "$CPD/.env" &&
    [ "$(docker inspect -f "{{.State.StartedAt}}" $CP-omegacd-1)" = "$STARTED" ] || { cat "$T/install.out"; false; }'
+check "the proxy's network outside Docker's default pools, 172.30.0.0/16 taken meanwhile (Q494)" \
+  '[ "$(docker network inspect -f "{{range .IPAM.Config}}{{.Subnet}}{{end}}" ${CP}_omegacd-proxy)" = 172.16.255.0/29 ] && [ "$(envof OMEGACD_TRUSTED_PROXIES)" = 172.16.255.2 ]'
+# an install from before Q494, its proxy's network on the old default, keeps it on a rerun
+docker network rm $BUSY >/dev/null; (cd "$CPD" && docker compose -p $CP down --remove-orphans >/dev/null 2>&1) # .env's COMPOSE_FILE: Caddy's network too
+setup "$CADDYF:$T/ports.yaml" OMEGACD_PROXY_NET=172.30.255 # as the old default made it; not in .env
+setup "$CADDYF:$T/ports.yaml"
+check "an install from before keeps its proxy's network on 172.30.255.0/29, written into .env, saying so (Q494)" \
+  'grep -qx OMEGACD_PROXY_NET=172.30.255 "$CPD/.env" && grep -q "stays on 172.30.255.0/29, as it was" "$T/install.out" &&
+   [ "$(envof OMEGACD_TRUSTED_PROXIES)" = 172.30.255.2 ] || { cat "$T/install.out" "$CPD/.env"; docker network inspect -f "{{range .IPAM.Config}}{{.Subnet}}{{end}}" ${CP}_omegacd-proxy; false; }'
 
 # --- files: certbot's layout (live/ links to archive/), the CA that issued it for the Agents; a renewal served after a reload
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj /CN=e2e-ca -keyout "$T/tls/ca.key" -out "$T/tls/ca.pem" 2>/dev/null
@@ -108,7 +119,7 @@ check "the token is in no output or log (Q62)" '! { cat "$T/install.out"; logs; 
 
 # --- a proxy on another machine: this machine's address on their network bound, the proxy's alone trusted; a public one
 # refused. Their network: a Docker network of this machine's, the proxy an address on it
-docker network create --subnet 172.31.251.0/24 $LANNET >/dev/null
+docker network create --subnet 172.16.251.0/24 $LANNET >/dev/null
 out=$(env COMPOSE_PROJECT_NAME=$CP OMEGACD_VERSION=v0.0.0-e2e OMEGACD_RAW="file://$ROOT/deploy" OMEGACD_IMAGE=$IMAGE OMEGACD_MODE=full OMEGACD_DIR="$CPD" \
   OMEGACD_PORT=18080 OMEGACD_PROXY=external OMEGACD_PROXY_AT=machine OMEGACD_PROXY_IP=1.1.1.1 OMEGACD_DOMAIN=none sh "$ROOT/deploy/install.sh" 2>&1 </dev/null); rc=$?
 check "external: a proxy reached over a public address is refused, plain http on the internet (Q418)" \
@@ -127,8 +138,8 @@ check "an X-Forwarded-For from another address is ignored, said once, naming tha
 # --- a proxy installed on this machine: the network's fixed gateway trusted, configs printed
 setup compose.yaml:proxy/host.yaml OMEGACD_PROXY=external OMEGACD_PROXY_AT=host
 check "external on this machine: OmegaCD's network on a fixed subnet, recreated for it, said, its gateway trusted, on loopback again (Q413)" \
-  '[ "$(docker network inspect -f "{{range .IPAM.Config}}{{.Subnet}}{{end}}" ${CP}_default)" = 172.30.253.0/24 ] && [ "$(envof OMEGACD_TRUSTED_PROXIES)" = 172.30.253.1 ] &&
-   grep -q "proxy/host.yaml fixes it on 172.30.253.0/24: recreating it" "$T/install.out" &&
+  '[ "$(docker network inspect -f "{{range .IPAM.Config}}{{.Subnet}}{{end}}" ${CP}_default)" = 172.16.253.0/24 ] && [ "$(envof OMEGACD_TRUSTED_PROXIES)" = 172.16.253.1 ] &&
+   grep -q "proxy/host.yaml fixes it on 172.16.253.0/24: recreating it" "$T/install.out" &&
    [ "$(docker port $CP-omegacd-1 8080)" = 127.0.0.1:18080 ] && ! grep -q "^OMEGACD_BIND=" "$CPD/.env" || { cat "$T/install.out"; false; }'
 login 198.51.100.9 127.0.0.1:18080
 check "a proxy here is trusted: its X-Forwarded-For taken as the client, no warning (Q413)" \

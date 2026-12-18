@@ -2,14 +2,14 @@
 # Caddy from apt for instance, pointing at http://127.0.0.1:OMEGACD_PORT. Docker forwards that port from the gateway
 # of OmegaCD's network, so the proxy's X-Forwarded-For is trusted from there, the network fixed on a subnet for it.
 # That trusts every process on this machine to name a client: one that can reach the port can claim any address for
-# login throttling and a Host's allowed addresses. If 172.30.253.0/24 clashes with a network you have, set another in
-# .env: OMEGACD_NET=172.30.252 (the first three numbers).
+# login throttling and a Host's allowed addresses. If 172.16.253.0/24 clashes with a network you have, set another in
+# .env: OMEGACD_NET=172.16.252 (the first three numbers).
 services:
   omegacd:
     environment:
-      OMEGACD_TRUSTED_PROXIES: ${OMEGACD_NET:-172.30.253}.1
+      OMEGACD_TRUSTED_PROXIES: ${OMEGACD_NET:-172.16.253}.1
 
 networks:
   default:
     ipam:
-      config: [{ subnet: "${OMEGACD_NET:-172.30.253}.0/24", gateway: "${OMEGACD_NET:-172.30.253}.1" }]
+      config: [{ subnet: "${OMEGACD_NET:-172.16.253}.0/24", gateway: "${OMEGACD_NET:-172.16.253}.1" }]

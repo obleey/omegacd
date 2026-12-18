@@ -160,7 +160,7 @@ stays unknown (NXDOMAIN) in resolvers for up to the zone's negative TTL (Cloudfl
 and your own included. After switching a record (to Cloudflare's proxy, say), Agents keep the old address until they
 reconnect and their resolver's cache expires: a few minutes, or restart them.
 
-Each puts the proxy and the Control Plane on a network of their own, the proxy at a fixed address, and trusts `X-Forwarded-For` from that address alone (`OMEGACD_TRUSTED_PROXIES`), so the client's address is the real one for login throttling and [`host allow`](#hosts-and-keys) and nobody can claim another. The Control Plane's own port stays open on `127.0.0.1` for an Agent on the same machine. If `172.30.255.0/29` clashes with a network you have, set `OMEGACD_PROXY_NET` (e.g. `172.30.254`). WebSockets and event streams pass through all three; the Agents ping every 30 s, so idle timeouts of a minute or more (nginx's 60 s) don't cut them.
+Each puts the proxy and the Control Plane on a network of their own, the proxy at a fixed address, and trusts `X-Forwarded-For` from that address alone (`OMEGACD_TRUSTED_PROXIES`), so the client's address is the real one for login throttling and [`host allow`](#hosts-and-keys) and nobody can claim another. The Control Plane's own port stays open on `127.0.0.1` for an Agent on the same machine. If `172.16.255.0/29` clashes with a network you have, set `OMEGACD_PROXY_NET` (e.g. `172.16.254`). It sits outside Docker's default address pools, so no network Docker numbers itself takes it (Q494); an install from before keeps `172.30.255.0/29`, written into `.env`. WebSockets and event streams pass through all three; the Agents ping every 30 s, so idle timeouts of a minute or more (nginx's 60 s) don't cut them.
 
 #### Caddy and its certificate
 
@@ -182,7 +182,7 @@ Caddy doesn't watch your files: after a renewal, `docker compose exec caddy cadd
 Where your proxy runs decides how it reaches OmegaCD and whom OmegaCD trusts to name a client (`OMEGACD_PROXY=external`, `OMEGACD_PROXY_AT`):
 
 - **On another machine** (`machine`, with `OMEGACD_PROXY_IP`): OmegaCD's port is published on this machine's address on the network to the proxy (`OMEGACD_BIND` in `.env`) and only the proxy's address is trusted. Between the two it is plain http, so that network must be a private one: a provider's private network, a VPN, your LAN; a public address, the proxy's or this machine's, is refused unless `OMEGACD_BIND_PUBLIC=yes` (Q493).
-- **Installed on this machine** (`host`), nginx or Caddy from apt: the proxy reaches `http://127.0.0.1:8080`, where Docker forwards the port from the gateway of OmegaCD's network; [`proxy/host.yaml`](deploy/proxy/host.yaml) fixes that network on `172.30.253.0/24` (`OMEGACD_NET` for another) and trusts its gateway. Every process on the machine can then name a client to OmegaCD.
+- **Installed on this machine** (`host`), nginx or Caddy from apt: the proxy reaches `http://127.0.0.1:8080`, where Docker forwards the port from the gateway of OmegaCD's network; [`proxy/host.yaml`](deploy/proxy/host.yaml) fixes that network on `172.16.253.0/24` (`OMEGACD_NET` for another) and trusts its gateway. Every process on the machine can then name a client to OmegaCD.
 - **In a container on this machine's Docker** (`container`, with `OMEGACD_PROXY_NETWORK`): Traefik, Nginx Proxy Manager, a Caddy of yours for every site. [`proxy/external.yaml`](deploy/proxy/external.yaml) joins OmegaCD to that network as `omegacd`, so the proxy forwards to `http://omegacd:8080`, and trusts the network's subnet: every container on it can then name a client.
 
 What each proxy needs, with `trustedProxies` as the placement above says (`10.0.0.5:8080` stands for where it reaches OmegaCD). The Agents hold a WebSocket open, pinging every 30 s, and the UI an event stream:
@@ -227,14 +227,14 @@ No open port at all: `cloudflared` beside OmegaCD connects out to Cloudflare, wh
 services:
   omegacd:
     environment:
-      OMEGACD_TRUSTED_PROXIES: 172.30.253.10 # cloudflared, which passes the client's address on
+      OMEGACD_TRUSTED_PROXIES: 172.16.253.10 # cloudflared, which passes the client's address on
   cloudflared:
     image: cloudflare/cloudflared:2026.12.2
     command: ["tunnel", "--no-autoupdate", "run"]
     environment:
       TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?set CLOUDFLARE_TUNNEL_TOKEN in .env}
     networks:
-      default: { ipv4_address: 172.30.253.10 }
+      default: { ipv4_address: 172.16.253.10 }
     restart: unless-stopped
 ```
 
