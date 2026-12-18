@@ -65,7 +65,7 @@ for p in $PROXIES; do
 done
 wait
 out=$(docker run --rm -e OMEGACD_DOMAIN=omegacd.example.com -v "$ROOT/deploy/proxy/Caddyfile.cloudflare:/etc/caddy/Caddyfile:ro" \
-  caddy:2.10 caddy validate --config /etc/caddy/Caddyfile 2>&1)
+  -v "$ROOT/deploy/proxy/tls:/etc/caddy/tls:ro" caddy:2.10 caddy validate --config /etc/caddy/Caddyfile 2>&1)
 check "caddy: the Cloudflare variant is a valid Caddyfile (M7-04 row 1)" 'echo "$out" | grep -q "Valid configuration" || { echo "$out" | tail -5; false; }'
 check "caddy.yaml takes it from OMEGACD_CADDYFILE" \
   'OMEGACD_CADDYFILE=Caddyfile.cloudflare dc caddy config 2>/dev/null | grep -q "source: .*/proxy/Caddyfile.cloudflare"'

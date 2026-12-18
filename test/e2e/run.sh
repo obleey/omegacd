@@ -12,7 +12,7 @@ cd "$(dirname "$0")"
 # at debug, the most a log says: the scripts holding known secrets check that none of them is in it (Q62)
 export OMEGACD_LOG_LEVEL=${OMEGACD_LOG_LEVEL:-debug}
 scripts=("$@")
-[ ${#scripts[@]} -gt 0 ] || scripts=(install-output admin-password sessions mounts compose-views secrets secrets-helper migrations child-rollback adopt import readme-walkthrough webhook source-server source-paths recovery payloads agent enrollment agent-sync agent-ops agent-self ownership chaos deploy-compose proxies old-database startup systemd)
+[ ${#scripts[@]} -gt 0 ] || scripts=(install-output admin-password sessions mounts compose-views secrets secrets-helper migrations child-rollback adopt import readme-walkthrough webhook source-server source-paths recovery payloads agent enrollment agent-sync agent-ops agent-self ownership chaos deploy-compose proxies https-modes old-database startup systemd)
 failed=()
 for s in "${scripts[@]}"; do
 	out=$(bash "./${s%.sh}.sh" 2>&1)

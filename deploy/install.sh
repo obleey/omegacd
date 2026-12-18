@@ -11,6 +11,8 @@
 # It asks for what it needs; for unattended installs set it instead (Q263):
 #   OMEGACD_MODE                  full | agent (or the first argument)
 #   full:   OMEGACD_DIR (/opt/omegacd), OMEGACD_PORT (8080), OMEGACD_DOMAIN (none), OMEGACD_CLOUDFLARE (1: behind its proxy)
+#           OMEGACD_PROXY: caddy (the default with a domain) | external (OMEGACD_PROXY_AT machine with OMEGACD_PROXY_IP,
+#           host, or container with OMEGACD_PROXY_NETWORK) | none (OMEGACD_BIND: 127.0.0.1 or a private address)
 #           with a domain, OMEGACD_TLS: public (Let's Encrypt over 80/443; OMEGACD_ACME_CA another ACME server) |
 #           cloudflare-dns (CLOUDFLARE_API_TOKEN) | internal (Caddy's own CA) | files (OMEGACD_TLS_CERT, OMEGACD_TLS_KEY,
 #           OMEGACD_TLS_CA: the CA that issued them, or none for a public one)
@@ -101,6 +103,9 @@ common() {
 	echo "$c"
 }
 
+# real PATH: PATH with its symlinks resolved, as root where this user may not look
+real() { readlink -f "$1" 2>/dev/null | grep . || asroot readlink -f "$1"; }
+
 # fingerprint_of PEM: a certificate's SHA-256 fingerprint as openssl prints it (AB:CD:…), "" without openssl
 fingerprint_of() { have openssl && openssl x509 -noout -fingerprint -sha256 -in "$1" 2>/dev/null | sed 's/.*=//'; }
 
@@ -143,7 +148,7 @@ tunnel() {
 
 # https DOMAIN IP MODE: waits, bounded, for Caddy's https://DOMAIN to answer with a valid certificate (Q401), else says
 # the likely causes for the certificate's MODE (Q409) and leaves everything running; OMEGACD_HTTPS_WAIT (seconds, 120)
-# is for tests. public goes through DNS, as everyone does; the others ask this machine's Caddy (a name only your
+# and OMEGACD_HTTPS_PORT (Caddy's, 443) are for tests. public goes through DNS, as everyone does; the others ask this machine's Caddy (a name only your
 # network may know), checked against ca.pem when OmegaCD's CA is private
 https() {
 	have curl || { warn "no curl to check https://$1 with: open it yourself"; return 0; }
@@ -151,7 +156,8 @@ https() {
 	set -- "$1" "$2" "${3:-public}"
 	i=0
 	until if [ "$3" = public ] || [ "$3" = external ]; then curl -fsS --max-time 5 "https://$1/api/version" | grep -q '"version"'; else
-		curl -fsS -o /dev/null --max-time 5 --resolve "$1:443:127.0.0.1" ${CA:+--cacert "$CA"} "https://$1/api/version"
+		hp=${OMEGACD_HTTPS_PORT:-443}
+		curl -fsS -o /dev/null --max-time 5 --resolve "$1:$hp:127.0.0.1" ${CA:+--cacert "$CA"} "https://$1:$hp/api/version"
 	fi 2>/dev/null; do
 		i=$((i + 5))
 		if [ $i -ge "${OMEGACD_HTTPS_WAIT:-120}" ]; then
@@ -320,7 +326,8 @@ install_compose() {
 	ask OMEGACD_PORT "Port for the web UI" "${port:-8080}"
 	# HTTPS for the domain given (Q401): Caddy's, or a proxy of yours (Q411); a rerun keeps what it has
 	dom=$(sed -n 's/^OMEGACD_DOMAIN=//p' "$OMEGACD_DIR/.env" 2>/dev/null | tail -1)
-	ask OMEGACD_DOMAIN "Domain for HTTPS (empty: none for now)" "$dom"
+	ask OMEGACD_DOMAIN "Domain for HTTPS (empty: none for now; none: remove it)" "$dom"
+	[ "$OMEGACD_DOMAIN" != none ] || OMEGACD_DOMAIN=
 	own "$OMEGACD_DIR"
 	cd "$OMEGACD_DIR"
 	# what is in front of it (Q411): Caddy here, a proxy of yours, or none; COMPOSE_FILE naming another file of yours
@@ -329,7 +336,8 @@ install_compose() {
 	"" | compose.yaml | *proxy/caddy.yaml* | *proxy/host.yaml* | *proxy/external.yaml*)
 		def=$(dotenv OMEGACD_PROXY)
 		[ -n "$def" ] || case $(dotenv COMPOSE_FILE) in *proxy/caddy.yaml*) def=caddy ;; esac
-		[ -n "$def" ] || if [ -n "$OMEGACD_DOMAIN" ]; then def=caddy; else def=none; fi
+		# a domain given now needs a proxy, Caddy unless said; none without one
+		case $def:$OMEGACD_DOMAIN in :?* | none:?*) def=caddy ;; :* | caddy:) def=none ;; esac
 		ask OMEGACD_PROXY "In front of it: caddy (HTTPS here for the domain), external (a reverse proxy of yours), none (this machine only, or plain http on your network)" "$def"
 		;;
 	*)
@@ -365,10 +373,10 @@ install_compose() {
 			ask OMEGACD_TLS_CA "The CA certificate that issued it, for the Agents (none: a public CA)" "$(if [ -s ca.pem ]; then echo "$PWD/ca.pem"; else echo none; fi)"
 			for f in "$OMEGACD_TLS_CERT" "$OMEGACD_TLS_KEY"; do
 				case $f in /*) ;; *) die "OMEGACD_TLS_CERT and OMEGACD_TLS_KEY are absolute paths, not $f" ;; esac
-				asroot test -f "$f" || die "no file $f"
+				test -f "$f" || asroot test -f "$f" || die "no file $f" # certbot's live/ is root's alone
 			done
 			# their folder with what their symlinks point to (certbot's archive/), mounted where they are (Q420)
-			OMEGACD_TLS_DIR=$(common "$OMEGACD_TLS_CERT" "$OMEGACD_TLS_KEY" "$(asroot readlink -f "$OMEGACD_TLS_CERT")" "$(asroot readlink -f "$OMEGACD_TLS_KEY")")
+			OMEGACD_TLS_DIR=$(common "$OMEGACD_TLS_CERT" "$OMEGACD_TLS_KEY" "$(real "$OMEGACD_TLS_CERT")" "$(real "$OMEGACD_TLS_KEY")")
 			[ "$OMEGACD_TLS_DIR" != / ] || die "keep the certificate and key under one folder (and what their links point to): Caddy mounts it"
 			if [ "$OMEGACD_TLS_CA" = none ]; then
 				rm -f ca.pem # a public CA: none for the Agents
@@ -397,7 +405,7 @@ install_compose() {
 	if [ -n "$proxy" ]; then
 		mkdir -p proxy/tls
 		for f in caddy.yaml caddy-files.yaml caddy-cloudflare-dns.yaml Caddyfile Caddyfile.cloudflare; do fetch "$RAW/proxy/$f" "proxy/$f"; done
-		for f in public cloudflare-dns internal files; do fetch "$RAW/proxy/tls/$f.caddy" "proxy/tls/$f.caddy"; done
+		for f in public public-acme cloudflare-dns internal files; do fetch "$RAW/proxy/tls/$f.caddy" "proxy/tls/$f.caddy"; done
 		caddyfile=Caddyfile
 		case $OMEGACD_CLOUDFLARE in y* | Y* | 1) caddyfile=Caddyfile.cloudflare ;; esac
 		files=compose.yaml:proxy/caddy.yaml
@@ -467,7 +475,7 @@ EOF
 	[ -z "$old" ] || ok "moved $(printf '%s\n' "$old" | cut -d= -f1 | tr '\n' ' ')from .env into omegacd.yaml (Q395)"
 	# Git over SSH checks the Git host's key here, mounted into the Source Server (Q368); one already there is kept
 	if [ ! -e known_hosts ]; then known_hosts >known_hosts.new && mv known_hosts.new known_hosts; fi
-	docker compose up -d --pull missing
+	docker compose up -d --pull missing --remove-orphans # Caddy gone with it, for a proxy of yours
 
 	say "Starting OmegaCD…"
 	i=0

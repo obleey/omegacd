@@ -1,6 +1,6 @@
 # proxy/caddy.yaml's: HTTPS for OMEGACD_DOMAIN, http redirected to it. Caddy passes WebSockets and event streams
 # through and sets X-Forwarded-For and X-Forwarded-Proto itself.
 {$OMEGACD_DOMAIN} {
-	import tls/{$OMEGACD_TLS:public}.caddy # how the certificate comes (Q405): tls/
+	import tls/{$OMEGACD_TLS_FILE:public}.caddy # how the certificate comes (Q405): tls/, per OMEGACD_TLS
 	reverse_proxy omegacd:8080
 }

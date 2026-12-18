@@ -19,8 +19,8 @@ services:
       OMEGACD_DOMAIN: ${OMEGACD_DOMAIN:?set OMEGACD_DOMAIN in .env}
       # how the certificate comes (Q405): public (Let's Encrypt over 80/443; OMEGACD_ACME_CA for another ACME server),
       # cloudflare-dns (with proxy/caddy-cloudflare-dns.yaml), internal (Caddy's own CA), files (proxy/caddy-files.yaml)
-      OMEGACD_TLS: ${OMEGACD_TLS:-public}
-      OMEGACD_ACME_CA: ${OMEGACD_ACME_CA:-https://acme-v02.api.letsencrypt.org/directory}
+      OMEGACD_TLS_FILE: ${OMEGACD_TLS:-public}${OMEGACD_ACME_CA:+-acme} # tls/'s file: public-acme with OMEGACD_ACME_CA
+      OMEGACD_ACME_CA: ${OMEGACD_ACME_CA:-}
     volumes:
       - ./proxy/${OMEGACD_CADDYFILE:-Caddyfile}:/etc/caddy/Caddyfile:ro # behind Cloudflare: Caddyfile.cloudflare
       - ./proxy/tls:/etc/caddy/tls:ro # one file per OMEGACD_TLS

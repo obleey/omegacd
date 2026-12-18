@@ -1,0 +1,6 @@
+# OMEGACD_TLS=public with OMEGACD_ACME_CA in .env (Q405): the certificate from that ACME server (its directory URL)
+tls {
+	issuer acme {
+		dir {$OMEGACD_ACME_CA}
+	}
+}
