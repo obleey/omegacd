@@ -102,9 +102,14 @@ next() { # next VERSION: a new Revision of web, committed and seen
 # --- the Control Plane killed mid-Sync (Q346)
 next v2
 read -r BEFORE _ <<< "$(newest)"
+T0=$(python3 -c 'import time; print(time.time())')
 "$BIN" app sync chaos-web >/dev/null 2>&1
 waitfor 'read -r OP _ <<< "$(newest)"; [ "$OP" -gt "$BEFORE" ]'
 check "a Sync is deploying" '[ "$OP" -gt "$BEFORE" ] && waitfor "deploying $OP"'
+# killed once Compose starts web's containers (migrate's 6 s): the Agent has its files and the registries' answers by
+# then and needs nothing more; a kill before it fetched them is the case below (Q484)
+started() { [ -n "$(docker events --since "$T0" --until "$(date +%s)" --filter label=com.docker.compose.project=chaos-web --filter event=start --format x)" ]; }
+waitfor started
 kill -9 $SRV; mark "Control Plane" $SRV; wait $SRV 2>/dev/null
 check "the Control Plane killed mid-Sync, the Agent finishes it" 'waitfor "serves \"web v2\""'
 start_control_plane

@@ -1667,3 +1667,11 @@ Grilled on 2026-12-13 (Q404–Q420, Q426, Q427; in issue #187). Before building:
 - **Q492** The Playwright check is an e2e script, `test/e2e/ui-toasts.sh`: it sets up a Control Plane, an Agent and a
   repository as the other scripts do, then runs Playwright against them; omegacd-testinfra installs node, pnpm and
   Playwright's Chromium on the gate servers.
+
+## Release (rc.7, 2026-12-19)
+
+- **Q495** (found checking rc.7's release) The release's `sed` filled `@CADDY_DIGEST@` in everywhere, also in the guard
+  that stops an unreleased `install.sh` without an omegacd-caddy image, so rc.7's `install.sh` stopped every
+  `cloudflare-dns` install. The guard's placeholder is split by quotes, which the shell reads the same and `sed` doesn't
+  match. `make release-install` makes the released `install.sh` for the release workflow and for e2e `https-modes`,
+  which installs `cloudflare-dns` with it: the file users download is tested, not only this checkout's.
