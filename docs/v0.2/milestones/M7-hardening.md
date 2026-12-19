@@ -113,6 +113,11 @@ fixed for rc.5 on `fix/m7-04-findings-44-57` (Q432–Q441, Q449, Q450): install.
 (48, 49, 51, 56), `app sync --wait` on an App of Apps (50), the reconnect wait (52), restore docs (53), `login URL`
 (54), recovery from nothing with `adopt` (57), compose-go's log lines (58).
 
+Found on 2026-12-19 (`v0.2.0-rc.8`, row 16a: rw-cp upgraded rc.6 → rc.8 through Git), fixed for rc.9 on
+`fix/m7-04-findings-75-77`: after a takeover `import` names the host's files still holding in plain text what it
+encrypted, to remove (75, Q496); a spent invite in the Agent's settings said harmless (76, Q497); a self-managed
+Control Plane's upgrade is its image tag in Git, a release's other file changes in its notes (77, Q498).
+
 **Done when:** every row of that checklist is run and recorded in TESTING.md with what was found and fixed.
 
 ### M7-05 · Documentation

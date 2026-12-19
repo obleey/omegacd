@@ -136,7 +136,7 @@ fail() { # target $1 (pid $2) failed: it stops, the others go on
   failures+=("$1")
 }
 # Ctrl-C stops the servers' work too, not only the ssh sessions that started it (kill: Ctrl-C may have ended them)
-trap 'echo "=== interrupted: stopping ${running[*]%%:*}"; for e in "${running[@]}"; do kill "${e#*:}" 2>/dev/null || true; stop "${e%%:*}" & done; wait; exit 130' INT TERM
+trap 'echo "=== interrupted: stopping ${running[*]+${running[*]%%:*}}"; for e in ${running[@]+"${running[@]}"}; do kill "${e#*:}" 2>/dev/null || true; stop "${e%%:*}" & done; wait; exit 130' INT TERM
 fill
 while [ ${#running[@]} -gt 0 ]; do
   sleep 5
@@ -147,7 +147,7 @@ while [ ${#running[@]} -gt 0 ]; do
     if kill -0 "$pid" 2>/dev/null; then still+=("$e"); continue; fi
     if wait "$pid"; then echo "=== $t: passed (log: $log)"; stop "$t"; else fail "$t" "$pid" "exited with $?"; fi
   done
-  running=("${still[@]}")
+  running=(${still[@]+"${still[@]}"}) # empty-safe under set -u in macOS's bash 3.2 too
   fill
 done
 [ ${#failures[@]} -eq 0 ] || { echo "=== failed: ${failures[*]}; fix with --only, then the whole suite again before a push"; exit 1; }

@@ -268,6 +268,9 @@ func TestImport(t *testing.T) {
 		"secret   web.env → web.sops.env", "moved    web: DB_PASSWORD", "builder uses build:", "secret   tls/server.pem → tls/server.sops.pem", "secret   config.yaml → config.sops.yaml", "id_ed25519 holds secrets but has no file extension",
 		"takeover recreates its containers once", "managed: already managed by OmegaCD, skipped",
 		"after the takeover /opt/stacks/shop is used only for the data folders above", // Q440
+		// M7-04 finding 75 (Q496): the originals of what is now encrypted, and the compose file a secret moved out of
+		"! after the takeover these still hold in plain text what is now encrypted in Git, remove them: rm /opt/stacks/shop/.env " +
+			"/opt/stacks/shop/compose.yaml /opt/stacks/shop/config.yaml /opt/stacks/shop/db_pass.txt /opt/stacks/shop/tls/server.pem /opt/stacks/shop/web.env",
 	} {
 		if !strings.Contains(report, want) {
 			t.Errorf("report lacks %q:\n%s", want, report)
@@ -327,6 +330,21 @@ func TestImportDryRunOnlyAndExisting(t *testing.T) {
 	}
 	if _, err := run(t, shopHost(), opts{Repo: repo, Force: true, Recipients: rec}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A secret moved out of a compose file into a .env the host never had: the compose file is named to remove, no .env
+// (Q496).
+func TestImportPlainMovedOnly(t *testing.T) {
+	id, _ := age.GenerateX25519Identity()
+	d := "/opt/app"
+	h := &fakeHost{stacks: []Stack{{Name: "app", Dir: d, Files: []string{"compose.yaml"}}}, files: map[string]string{
+		d + "/compose.yaml": "services:\n  web:\n    image: nginx\n    environment:\n      DB_PASSWORD: " + rand.Text() + "\n",
+	}}
+	report, err := run(t, h, opts{Repo: t.TempDir(), Recipients: func() ([]string, error) { return []string{id.Recipient().String()}, nil }})
+	if err != nil || !strings.Contains(report, "moved    web: DB_PASSWORD") ||
+		!strings.Contains(report, "encrypted in Git, remove them: rm /opt/app/compose.yaml\n") {
+		t.Fatalf("%v\n%s", err, report)
 	}
 }
 
@@ -410,8 +428,9 @@ func TestImportControlPlaneSettings(t *testing.T) {
 		!strings.Contains(report, "rule     .sops.yaml: Host cp's secrets in apps/omegacd") {
 		t.Errorf("the Host's rule: %+v %v\n%s", rules, err, report)
 	}
-	// Q440: the folder it ran from, unused after the takeover
-	if !strings.Contains(report, "after the takeover /opt/omegacd is no longer used (it runs from the Agent's work dir)") {
+	// Q440: the folder it ran from, unused after the takeover; its settings, with the webhook secret, to remove (Q496)
+	if !strings.Contains(report, "after the takeover /opt/omegacd is no longer used (it runs from the Agent's work dir)") ||
+		!strings.Contains(report, "these still hold in plain text what is now encrypted in Git, remove them: rm /opt/omegacd/app/omegacd.yaml /opt/omegacd/omegacd.yaml\n") {
 		t.Errorf("where it ran from:\n%s", report)
 	}
 	enc, _ := os.ReadFile(filepath.Join(app, "omegacd.sops.yaml"))

@@ -1675,3 +1675,18 @@ Grilled on 2026-12-13 (Q404–Q420, Q426, Q427; in issue #187). Before building:
   `cloudflare-dns` install. The guard's placeholder is split by quotes, which the shell reads the same and `sed` doesn't
   match. `make release-install` makes the released `install.sh` for the release workflow and for e2e `https-modes`,
   which installs `cloudflare-dns` with it: the file users download is tested, not only this checkout's.
+
+## Row 16a's findings 75–77 (M7-04, 2026-12-19)
+
+rw-cp upgraded itself rc.6 → rc.8 through Git (row 16a ✅, issue #62).
+
+- **Q496** (75) After a takeover, `import` names the host's files that still hold in plain text what it encrypted: the
+  original of each file it encrypted, and a compose file it moved a secret out of; `rm` them, the rest of the folder can
+  stay a backup. rw-cp's `/opt/omegacd/omegacd.yaml` held the webhook secret in use. `import` runs on the Agent, which
+  can't remove a user's files; the README's import section says it too.
+- **Q497** (76) A spent invite stays in the Agent's `omegacd.yaml`: the Control Plane ignores it once the Host is
+  enrolled, so it opens nothing. Said in the setting's help (the README's table); the Agent doesn't write its settings.
+- **Q498** (77) A self-managed Control Plane's upgrade is the image tag in its `.env`, pushed and synced (README:96's
+  bump, through Git); its other files change only when a release's notes say so, with the steps. For rc.8's
+  `proxy/caddy.yaml` (Q494): `OMEGACD_PROXY_NET=172.30.255` in the stack's `.env` first, or Caddy's network moves;
+  `import` doesn't pin it, as `install.sh` does, since nothing in an image-only upgrade moves it.

@@ -277,6 +277,7 @@ type Report struct {
 	Warnings        []string `json:",omitempty"`
 	Recreate        bool     // its containers mount files that now come from Git (every takeover recreates them, Q384)
 	From            string   // the stack's folder on the host, unused after the takeover but for its data folders (Q440)
+	Plain           []string `json:",omitempty"` // host files still holding in plain text what is now encrypted (Q496)
 	RecipientsShort string   `json:",omitempty"`
 }
 
@@ -315,7 +316,13 @@ func (r Report) print(w io.Writer, dryRun bool) {
 	} else {
 		fmt.Fprintln(w, "    takeover recreates its containers once, to give them this OmegaCD's label; volumes and data stay")
 	}
-	// where it ran from: after the takeover it runs from the Agent's work dir (M7-04 finding 51, Q440)
+	// where it ran from: after the takeover it runs from the Agent's work dir (M7-04 finding 51, Q440); what there
+	// still holds its secrets in plain text is said first, to remove, not to keep as a backup (finding 75, Q496)
+	if len(r.Plain) > 0 {
+		plain := slices.Compact(slices.Sorted(slices.Values(r.Plain)))
+		fmt.Fprintf(w, "    ! after the takeover these still hold in plain text what is now encrypted in Git, remove them: rm %s\n",
+			strings.Join(plain, " "))
+	}
 	if r.From == "" {
 		return
 	}
@@ -522,6 +529,9 @@ func planStack(ctx context.Context, h Host, req Request, s Stack, storage map[st
 		if err != nil { // coverage: unreachable, compose-go just loaded the same YAML
 			return r, nil, nil, fmt.Errorf("%s: %w", f, err)
 		}
+		if len(moved) > 0 { // its plain-text secrets stay in the host's copy
+			r.Plain = append(r.Plain, path.Join(s.Dir, f))
+		}
 		compose[f] = b
 		r.Moved = append(r.Moved, moved...)
 		r.Warnings = append(r.Warnings, warns...)
@@ -567,6 +577,9 @@ func planStack(ctx context.Context, h Host, req Request, s Stack, storage map[st
 		}
 		delete(out, rel)
 		out[enc] = b
+		if rel != ".env" || len(files[".env"]) > 0 { // a .env made only of moved secrets has no copy on the host
+			r.Plain = append(r.Plain, path.Join(s.Dir, from[rel]))
+		}
 		// listed once, as the secret it now is, not also as the config file it was (M7-04 finding 48, Q437)
 		r.Config = slices.DeleteFunc(r.Config, func(c string) bool { return c == rel })
 		e := fmt.Sprintf("%s → %s", rel, enc)
