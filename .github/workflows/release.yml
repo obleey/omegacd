@@ -103,7 +103,7 @@ jobs:
           done
           # install.sh installs this release (Q234, Q266), and for cloudflare-dns the Caddy image built with it (Q406)
           case $CADDY_DIGEST in sha256:*) ;; *) echo "no digest from the caddy job: $CADDY_DIGEST" >&2; exit 1 ;; esac
-          sed -e "s/@VERSION@/${VERSION}/" -e "s/@CADDY_DIGEST@/${CADDY_DIGEST}/" deploy/install.sh > dist/install.sh
+          make release-install VERSION="$VERSION" CADDY_DIGEST="$CADDY_DIGEST" OUT=dist/install.sh
           (cd dist && sha256sum *.tar.gz *.deb install.sh > SHA256SUMS)
           echo "${CADDY_DIGEST#sha256:}  ghcr.io/obleey/omegacd-caddy:2.10-${VERSION} (image digest)" >> dist/SHA256SUMS
           cat dist/SHA256SUMS

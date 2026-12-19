@@ -1,4 +1,4 @@
-.PHONY: build web proto deb test test-integration test-engines test-all test-linux cover cover-profiles gate e2e docker run stop up down clean
+.PHONY: build web proto deb release-install test test-integration test-engines test-all test-linux cover cover-profiles gate e2e docker run stop up down clean
 
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X github.com/obleey/omegacd/internal/version.Version=$(VERSION)
@@ -24,6 +24,11 @@ deb:
 	mkdir -p bin/deb
 	$(if $(DEB_BIN),install -m 0755 $(DEB_BIN) bin/deb/omegacd,CGO_ENABLED=0 GOOS=linux GOARCH=$(DEB_ARCH) go build -trimpath -ldflags "$(LDFLAGS)" -o bin/deb/omegacd ./cmd/omegacd)
 	VERSION=$(VERSION) ARCH=$(DEB_ARCH) $(NFPM) package -f packaging/nfpm.yaml -p deb -t $(DEB_OUT)
+
+# install.sh as a release ships it, into OUT: this VERSION, the omegacd-caddy image's CADDY_DIGEST (Q266, Q406); the
+# release workflow and e2e https-modes both make it here (Q495)
+release-install:
+	sed -e "s/@VERSION@/$(VERSION)/" -e "s/@CADDY_DIGEST@/$(CADDY_DIGEST)/" deploy/install.sh > $(OUT)
 
 test:
 	go test ./...

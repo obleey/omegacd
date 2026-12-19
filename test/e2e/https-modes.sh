@@ -19,13 +19,13 @@ fail=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fail=1; fi; }
 waitfor() { for _ in $(seq $((${2:-30} * 5))); do eval "$1" && return 0; sleep 0.2; done; return 1; } # CMD [SECONDS]
 cp_() { docker compose -p $CP --project-directory "$CPD" -f "$CPD/compose.yaml" "$@"; }
-# setup FILES SETTING=VALUE…: this checkout's install.sh in full mode on $CPD, with Compose's files given (Caddy on the
-# test's own port)
+# setup FILES SETTING=VALUE…: this checkout's install.sh (or $INSTALL) in full mode on $CPD, with Compose's files given
+# (Caddy on the test's own port)
 setup() {
   local f=$1; shift
   env COMPOSE_PROJECT_NAME=$CP COMPOSE_FILE="$f" OMEGACD_VERSION=v0.0.0-e2e OMEGACD_RAW="file://$ROOT/deploy" OMEGACD_IMAGE=$IMAGE \
     OMEGACD_MODE=full OMEGACD_DIR="$CPD" OMEGACD_PORT=18080 OMEGACD_HTTPS_PORT=18443 OMEGACD_HTTPS_WAIT=60 SSH_CONNECTION= "$@" \
-    sh "$ROOT/deploy/install.sh" > "$T/install.out" 2>&1 </dev/null
+    sh "${INSTALL:-$ROOT/deploy/install.sh}" > "$T/install.out" 2>&1 </dev/null
 }
 envof() { docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' $CP-omegacd-1 | sed -n "s/^$1=//p"; }
 logs() { docker logs $CP-omegacd-1 2>&1; }
@@ -34,7 +34,7 @@ login() { curl -s -o /dev/null -H 'Content-Type: application/json' -H "X-Forward
 served() { openssl s_client -connect 127.0.0.1:18443 -servername $DOM </dev/null 2>/dev/null | openssl x509 -noout -serial; }
 cleanup() {
   cp_ down -v >/dev/null 2>&1
-  docker network rm $LANNET $PXNET $BUSY >/dev/null 2>&1
+  docker network rm $LANNET $PXNET $BUSY ${CP}_omegacd-proxy >/dev/null 2>&1 # Caddy's, which compose.yaml alone leaves
   docker rmi $IMAGE $CADDY >/dev/null 2>&1
   rm -rf "$T"
 }
@@ -119,6 +119,18 @@ sed -i "s/got error status: HTTP 400: \[{Code:6003 Message:Invalid request heade
 setup "$CADDYF:proxy/caddy-cloudflare-dns.yaml:$T/ports.yaml:$T/cf-token.yaml" OMEGACD_CADDY_IMAGE=$CADDY OMEGACD_HTTPS_WAIT=5
 check "and a zone the token can't edit, as no zone for the name (Q409)" 'grep -q "no zone for omegacd-e2e.example.com that CLOUDFLARE_API_TOKEN can edit" "$T/install.out" || { cat "$T/install.out"; false; }'
 check "the token is in no output or log (Q62)" '! { cat "$T/install.out"; logs; } | grep -qF "$TOKEN"'
+# install.sh as a release ships it (the release's own make target) pins its omegacd-caddy image; this checkout's,
+# without one, stops (Q495: rc.7's guard matched its own filled-in digest)
+DIGEST=sha256:$(printf '0%.0s' $(seq 64))
+make -s -C "$ROOT" release-install VERSION=v0.0.0-e2e CADDY_DIGEST=$DIGEST OUT="$T/install.sh"
+INSTALL="$T/install.sh" setup "$CADDYF:proxy/caddy-cloudflare-dns.yaml:$T/ports.yaml" OMEGACD_TLS=cloudflare-dns \
+  CLOUDFLARE_API_TOKEN=$TOKEN OMEGACD_HTTPS_WAIT=5
+check "a released install.sh: cloudflare-dns with the omegacd-caddy image it pins (Q406, Q495)" \
+  '! grep -q "has no omegacd-caddy image" "$T/install.out" &&
+   grep -qx "OMEGACD_CADDY_IMAGE=ghcr.io/obleey/omegacd-caddy:2.10-v0.0.0-e2e@$DIGEST" "$CPD/.env" || { cat "$T/install.out"; false; }'
+setup "$CADDYF:proxy/caddy-cloudflare-dns.yaml:$T/ports.yaml" OMEGACD_TLS=cloudflare-dns CLOUDFLARE_API_TOKEN=$TOKEN
+check "this checkout's install.sh, no image built for it: cloudflare-dns stops, naming OMEGACD_CADDY_IMAGE (Q406)" \
+  'grep -q "this install.sh has no omegacd-caddy image: set OMEGACD_CADDY_IMAGE" "$T/install.out" || { cat "$T/install.out"; false; }'
 
 # --- a proxy on another machine: this machine's address on their network bound, the proxy's alone trusted; a public one
 # refused. Their network: a Docker network of this machine's, the proxy an address on it

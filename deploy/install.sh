@@ -368,7 +368,8 @@ install_compose() {
 			CLOUDFLARE_API_TOKEN=${CLOUDFLARE_API_TOKEN:-$(dotenv CLOUDFLARE_API_TOKEN)}
 			secret CLOUDFLARE_API_TOKEN "Cloudflare API token, with Zone -> DNS -> Edit on the zone of $OMEGACD_DOMAIN (not shown)"
 			[ -n "$CLOUDFLARE_API_TOKEN" ] || die "OMEGACD_TLS=cloudflare-dns needs CLOUDFLARE_API_TOKEN (README -> Reverse proxy)"
-			case $CADDY_IMAGE in *@CADDY_DIGEST@*) die "this install.sh has no omegacd-caddy image: set OMEGACD_CADDY_IMAGE" ;; esac
+			# the placeholder split by quotes: the release's sed fills in CADDY_IMAGE's default, not this one (Q495)
+			case $CADDY_IMAGE in *@'CADDY'_DIGEST@*) die "this install.sh has no omegacd-caddy image: set OMEGACD_CADDY_IMAGE" ;; esac
 		fi
 		if [ "$OMEGACD_TLS" = files ]; then
 			ask OMEGACD_TLS_CERT "Certificate file, the full chain (PEM)" "$(dotenv OMEGACD_TLS_CERT)"
