@@ -160,7 +160,7 @@ stays unknown (NXDOMAIN) in resolvers for up to the zone's negative TTL (Cloudfl
 and your own included. After switching a record (to Cloudflare's proxy, say), Agents keep the old address until they
 reconnect and their resolver's cache expires: a few minutes, or restart them.
 
-Each puts the proxy and the Control Plane on a network of their own, the proxy at a fixed address, and trusts `X-Forwarded-For` from that address alone (`OMEGACD_TRUSTED_PROXIES`), so the client's address is the real one for login throttling and [`host allow`](#hosts-and-keys) and nobody can claim another. The Control Plane's own port stays open on `127.0.0.1` for an Agent on the same machine. If `172.16.255.0/29` clashes with a network you have, set `OMEGACD_PROXY_NET` (e.g. `172.16.254`). It sits outside Docker's default address pools, so no network Docker numbers itself takes it (Q494); an install from before keeps `172.30.255.0/29`, written into `.env`. WebSockets and event streams pass through all three; the Agents ping every 30 s, so idle timeouts of a minute or more (nginx's 60 s) don't cut them.
+Each puts the proxy and the Control Plane on a network of their own, the proxy at a fixed address, and trusts `X-Forwarded-For` from that address alone (`OMEGACD_TRUSTED_PROXIES`), so the client's address is the real one for login throttling and [`host allow`](#hosts-and-keys) and nobody can claim another. The Control Plane's own port stays open on `127.0.0.1` for an Agent on the same machine. If `172.16.255.0/29` clashes with a network you have, set `OMEGACD_PROXY_NET` (e.g. `172.16.254`). It sits outside Docker's default address pools, so no network Docker numbers itself takes it (Q494); an install from before keeps `172.30.255.0/29`, written into `.env`. A self-managed Control Plane imported before rc.8 that takes the newer `proxy/caddy.yaml` into Git sets `OMEGACD_PROXY_NET=172.30.255` in its `.env` first, or Caddy's network moves (Q498). WebSockets and event streams pass through all three; the Agents ping every 30 s, so idle timeouts of a minute or more (nginx's 60 s) don't cut them.
 
 #### Caddy and its certificate
 
@@ -819,6 +819,7 @@ omegacd import --host vps                  # write it
     secret   db.env → db.sops.env, encrypted for age1qv7…8x2c
     moved    wordpress: WORDPRESS_DB_PASSWORD from the compose file into the encrypted .sops.env
     takeover recreates its containers once: they mount files that now come from Git, and get this OmegaCD's label
+    ! after the takeover these still hold in plain text what is now encrypted in Git, remove them: rm /opt/stacks/blog/compose.yaml /opt/stacks/blog/db.env
 ✓ uptime → apps/uptime (1 service)
     takeover recreates its containers once, to give them this OmegaCD's label; volumes and data stay
 ```
@@ -830,6 +831,7 @@ For each stack it:
 - treats what a stack reads from **beside its folder** (`env_file: ../shared/app.env`, `../traefik/site.conf:/etc/site.conf:ro`) the same way, the copy going into `apps/<name>/` without the `../` (`shared/app.env`) and the compose file pointing at it;
 - **encrypts secrets** with the server's Host Key: env files with password-like keys, and any it can't read as an env file (with a warning), become `*.sops.env`, Compose secret files and bind-mounted files that hold a key or credential (by name, or by content: private keys, age keys, `password:`/`token=` settings) `*.sops.*` — never as is; one without a file extension is left out with a warning — and passwords written in `environment:` move into an encrypted `.sops.env` (the compose file then says `${WORDPRESS_DB_PASSWORD}`). The keys are the Host Key and the people's keys covering it (see [Secrets](#secrets)), looked up on your OmegaCD by `--host`, or given with `--recipient age1…`; with no person's key covering the Host a stack with secrets is refused unless you pass `--host-only`;
 - adds a definition to `platform/apps.yaml` with `host: vps` and `adopt: true`, Auto-Sync **off**;
+- names the files on the server that still hold in plain text what it encrypted (the originals, and a compose file it moved a password out of), to remove after the takeover; the rest of the stack's folder can stay as a backup (Q496);
 - says what the takeover will do: it recreates every container once, so each carries this OmegaCD's label (`dev.omegacd.owner`, which a running container can't be given) and a later delete or Prune finds it; named volumes and data paths stay as they are.
 
 Then review with `git diff`, commit and push, and create an App of Apps with path `platform`. Check each Application's Diff and Sync it to take its stack over. Name stacks (`omegacd import blog uptime`) to import only those. Stacks already managed by OmegaCD or already defined are skipped, and an existing `apps/<name>` is only overwritten with `--force`. One stack's files go to the Agent's connection in one piece, at most 6 MB; `--timeout` (default 5m) bounds the wait for the Agent's answer.
@@ -936,7 +938,8 @@ agent:
   its work dir, as `omegacd.yaml`, and the Control Plane never decrypts. The containers read it through the Agent's
   secret group (`secretGroup:` in its `agent:` section, `OMEGACD_CONFIG_GID` in the stack's `.env`). A change that
   keeps the Control Plane from starting is undone on the Host, without it: `omegacd agent rollback omegacd REVISION`
-  (`omegacd agent rollback omegacd` lists the Revisions it has).
+  (`omegacd agent rollback omegacd` lists the Revisions it has). Its upgrade is the image tag in its `.env`, pushed
+  and synced; the stack's other files change only when a release's notes say so, with the steps (Q498).
 
 The keys, from the code's own table (`go test ./internal/config` checks this one against it):
 
@@ -980,7 +983,7 @@ The keys, from the code's own table (`go test ./internal/config` checks this one
 | Key | Environment | Default | |
 | --- | --- | --- | --- |
 | `controlPlane` | `OMEGACD_AGENT_CONTROL_PLANE` | *none, the Agent works on its own* | the Control Plane's URL, https:// (http:// on this machine only) |
-| `invite` | `OMEGACD_AGENT_INVITE` | *none* | single-use, from Add Host, for the first connection (a secret) |
+| `invite` | `OMEGACD_AGENT_INVITE` | *none* | single-use, from Add Host, for the first connection; spent once the Host is approved, it may stay (Q497) (a secret) |
 | `caFile` | `OMEGACD_AGENT_CA_FILE` | *the system's certificates* | PEM CA certificates to trust for the Control Plane, for a private one |
 | `stateDir` | `OMEGACD_AGENT_STATE_DIR` | *$STATE_DIRECTORY, else ~/.local/share/omegacd-agent* | keys, database and cache: back up its signing.key and host.key |
 | `workDir` | `OMEGACD_AGENT_WORKDIR` | *$XDG_RUNTIME_DIR/omegacd, else /run/omegacd* | the Applications' files, decrypted secrets too: keep it in RAM |

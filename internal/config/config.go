@@ -79,7 +79,7 @@ var Sections = []Section{
 	{"agent", "omegacd agent, its restore --files and rollback", []Setting{
 		{Key: "controlPlane", Env: "OMEGACD_AGENT_CONTROL_PLANE", Unset: "none, the Agent works on its own",
 			Help: "the Control Plane's URL, https:// (http:// on this machine only)"},
-		{Key: "invite", Env: "OMEGACD_AGENT_INVITE", Help: "single-use, from Add Host, for the first connection", Secret: true},
+		{Key: "invite", Env: "OMEGACD_AGENT_INVITE", Help: "single-use, from Add Host, for the first connection; spent once the Host is approved, it may stay (Q497)", Secret: true},
 		{Key: "caFile", Env: "OMEGACD_AGENT_CA_FILE", Unset: "the system's certificates",
 			Help: "PEM CA certificates to trust for the Control Plane, for a private one"},
 		{Key: "stateDir", Env: "OMEGACD_AGENT_STATE_DIR", Unset: "$STATE_DIRECTORY, else ~/.local/share/omegacd-agent",
