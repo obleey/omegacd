@@ -1639,3 +1639,31 @@ Grilled on 2026-12-13 (Q404–Q420, Q426, Q427; in issue #187). Before building:
   Docker numbers itself takes them, on any version, however many there are. An install whose proxy network is on the
   old default keeps it: install.sh writes `OMEGACD_PROXY_NET=172.30.255` into `.env` and says so, so an upgrade moves
   no network (an older Compose wouldn't recreate it). A subnet clash with a LAN or VPN on 172.16 stays the settings'.
+
+## M8 design check (2026-12-18)
+
+- **Q485** The toasts (#191, Q446) first, as **M8-07**, its own PR: M8-01 then walks the final behaviour. M7-04's rows
+  wait for rc.7 (#200 merged): row 16a, M7-12's homelab rows (Q410); row 15 stays last (Q478).
+- **Q486** Playwright, decided against in M5 (Q158), comes with M8-07: browser tests in `web/e2e` against the real
+  binary, which also take M8-01's screenshots and run M8-02's accessibility check. `@playwright/test` pinned to nix's
+  `playwright-driver` (1.65.2): on the Mac its browsers come from nix (`playwright-driver.browsers`), on the gate
+  servers Playwright's own Chromium at that version, installed by omegacd-testinfra's role; the gate runs it on Linux.
+  UI coverage stays out of Q96 (Q135).
+- **Q487** M8-01 walks every screen locally: a Control Plane and Agents on OrbStack (rootful, rootless, a container
+  Agent), each state (offline, locked, queued, errors) produced by a script, so its screenshots can be taken again.
+- **Q488** Before/after screenshots are committed under `docs/screenshots/<ticket>/` and referenced in the PR.
+- **Q489** Only v0.2.0 ships; v0.1 goes entirely (refines Q97, replaces Q8): at M8-06 the `v0.1.0-rc.*` GitHub
+  releases, their tags and images, the `release-0.1` branch and every line of v0.1 code or docs left in the codebase
+  are deleted, each deletion confirmed with the maintainer first. M8-05 writes v0.2.0's notes only.
+
+## Toasts (M8-07, 2026-12-18)
+
+- **Q490** Of the toasts for your own actions, those saying what the screen doesn't stay: a copy ("Command copied"),
+  a Host's new key (its fingerprint), "Deleting …" waiting for an offline Host. "Sync cancelled", Sync Policy on/off
+  and Add Host's "… cancelled" go: the screen itself changes.
+- **Q491** Your own Syncs are this tab's: the IDs the Sync and Rollback requests return, kept in memory; their toast
+  shows on whatever page the tab is on. Another tab's, Auto-Sync's, a webhook's, Self-Heal's or another user's never
+  toast. A Sync that ended before its request returned toasts when the request does.
+- **Q492** The Playwright check is an e2e script, `test/e2e/ui-toasts.sh`: it sets up a Control Plane, an Agent and a
+  repository as the other scripts do, then runs Playwright against them; omegacd-testinfra installs node, pnpm and
+  Playwright's Chromium on the gate servers.

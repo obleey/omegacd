@@ -1,6 +1,6 @@
 # M8 · UI polish, then release
 
-Make it feel finished, then ship v0.1.0 and v0.2.0 together (Q8, Q55).
+Make it feel finished, then ship v0.2.0, the only release (Q489). The toasts (M8-07) go first (Q485).
 
 ### M8-01 · UX pass over every screen
 **Status:** todo
@@ -43,8 +43,7 @@ its "Private image registries…" line, and the other sections the same way): on
 **Status:** todo
 **Depends on:** M7-05
 
-Release notes for v0.2.0 (what's new, what's removed, reinstall from v0.1) and v0.1.0 (what it is, that it's the push
-line with fixes only).
+Release notes for v0.2.0: what it is, reinstall from v0.1 (Q489).
 
 **Done when:** reviewed.
 
@@ -52,9 +51,22 @@ line with fixes only).
 **Status:** todo
 **Depends on:** M8-05, M7-04
 
-Tag `v0.2.0` on `main`, OmegaCD's first stable release (Q97); images public; the GitHub release with the notes. v0.1 is
-deprecated: `v0.1.0-rc.10`'s GitHub release and the `release-0.1` branch say so and point to v0.2.0; there is no
-v0.1.0.
+Tag `v0.2.0` on `main`, OmegaCD's first stable release (Q97); images public; the GitHub release with the notes. v0.1
+goes entirely (Q489): the `v0.1.0-rc.*` GitHub releases, their tags and images, the `release-0.1` branch and every
+line of v0.1 code or docs left, each deletion confirmed with the maintainer first.
 
-**Done when:** v0.2.0 is published and installable with `install.sh`, and v0.1's last release and branch say they are
-deprecated.
+**Done when:** v0.2.0 is published and installable with `install.sh`, and nothing of v0.1 is left.
+
+### M8-07 · Toasts only for your own actions, and only when they go wrong
+**Status:** done (2026-12-18, PR #201)
+**Depends on:** M5-04
+
+Found on 2026-12-13 in the real-world run (#62): every Sync of every Application toasts (started, then succeeded,
+waiting or failed: `web/src/lib/live.svelte.ts` `opToast`), Auto-Sync, webhooks, Self-Heal and other users' included.
+A toast only for your own actions in this browser, and only when they go wrong: the request refused, or a Sync you
+started ending Failed or Waiting for its Host; success shows on the Application itself, never as a toast; a few
+explicit confirmations stay ("Command copied"). Syncs started anywhere else never toast (Q446, Q447). Playwright comes
+with it (Q486).
+
+**Done when:** UI unit tests for each case (own Sync failed / waiting / succeeded, another's Sync, a refused request);
+a Playwright check against the real binary that a background Sync shows no toast, run by the gate on Linux.

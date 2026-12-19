@@ -124,6 +124,17 @@ jobs:
             arm64) echo "53b0abacd38ef1b12a66d6c100956691b9cefce018d91f81e73ddf7438b94d77  sops" | sha256sum -c ;;
           esac
           sudo install sops /usr/local/bin/sops && rm sops
+      # the browser test (ui-toasts, Q486): Playwright at web/package.json's version, its own Chromium
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 26
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile && pnpm exec playwright install --with-deps chromium
+        working-directory: web
       # the webhook test needs it; without it the test is skipped
       - run: docker compose -f test/e2e/forgejo.yaml up -d --wait
       # the runner's own rootless Podman as the test's user, as test/linux.sh sets it up: Q58's rootless case, and

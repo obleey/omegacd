@@ -27,7 +27,7 @@
 	import { ms, shownSync } from '#lib/status.ts';
 	import { toast, toastError } from '#lib/toast.svelte.ts';
 	import AppForm from '#lib/AppForm.svelte';
-	import { refreshApp } from '#lib/actions.ts';
+	import { follow, refreshApp } from '#lib/actions.ts';
 	import RefreshNote from '#lib/RefreshNote.svelte';
 	import Resources from '#lib/app/Resources.svelte';
 	import Diff from '#lib/app/Diff.svelte';
@@ -136,7 +136,6 @@
 	async function cancelSync(id: number) {
 		try {
 			await api('POST', `/apps/${enc(name)}/syncs/${id}/cancel`);
-			toast('green', 'Sync cancelled', "It won't run when the Host is back");
 		} catch (e) {
 			toastError(e, 'Cancelling the Sync failed');
 		}
@@ -160,7 +159,7 @@
 	}
 	function sync() {
 		syncOpen = false;
-		act('sync', () => api('POST', `${base}/sync`, { prune: syncPrune }));
+		act('sync', async () => follow(name, await api<{ opID: number }>('POST', `${base}/sync`, { prune: syncPrune })));
 	}
 	const refresh = () => act('refresh', () => refreshApp(name));
 
@@ -191,7 +190,7 @@
 	function rollback() {
 		const o = rbOp;
 		rbOpen = false;
-		if (o) act('rollback', () => api('POST', `${base}/rollback`, { opID: o.id }));
+		if (o) act('rollback', async () => follow(name, await api<{ opID: number }>('POST', `${base}/rollback`, { opID: o.id })));
 	}
 
 	function showLogs(c: Container) {

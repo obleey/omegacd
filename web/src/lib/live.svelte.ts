@@ -1,6 +1,7 @@
 // Shared live state fed by one EventSource on /api/events.
-import { enc, get, short, type AppView, type HostView, type ProgressEvent, type SyncOperation } from './api.ts';
-import { dismiss, toast, toasts } from './toast.svelte.ts';
+import { get, type AppView, type HostView, type ProgressEvent, type SyncOperation } from './api.ts';
+import { toast } from './toast.svelte.ts';
+import { ownSync } from './ownsyncs.ts';
 
 export const live = $state({
 	me: null as { username: string; mustChangePassword: boolean } | null,
@@ -106,7 +107,8 @@ export function connectEvents() {
 		const op = unwrap(e.data).data as SyncOperation;
 		const prev = live.ops[op.app];
 		if (prev?.id !== op.id || prev.phase !== op.phase) {
-			opToast(op);
+			const t = ownSync(op);
+			if (t) toast(t.tone, t.title, t.body, t.href);
 			if (op.phase === 'Succeeded' || op.phase === 'Failed') {
 				live.finished[op.app] = op.phase === 'Failed' ? 'Sync failed' : 'Done';
 				setTimeout(() => delete live.finished[op.app], 1600);
@@ -125,17 +127,6 @@ export function connectEvents() {
 		if (i >= 0) list[i] = p;
 		else list.push(p);
 	});
-}
-
-function opToast(op: SyncOperation) {
-	const href = `/apps/${enc(op.app)}`;
-	const rev = `Revision ${short(op.revision)} · ${op.trigger}`;
-	if (op.phase === 'Running') return toast('blue', `Sync started: ${op.app}`, rev, href);
-	// the finished toast replaces the started one
-	for (const t of toasts.filter((t) => t.tone === 'blue' && t.href === href)) dismiss(t.id);
-	if (op.phase === 'Succeeded') toast('green', `Sync succeeded: ${op.app}`, rev, href);
-	else if (op.phase === 'Waiting') toast('yellow', `Sync waiting for its Host: ${op.app}`, op.message || rev, href);
-	else if (op.phase === 'Failed') toast('red', `Sync failed: ${op.app}`, op.message || rev, href);
 }
 
 export function disconnectEvents() {

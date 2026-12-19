@@ -83,7 +83,6 @@
 		busy = true;
 		try {
 			await api('DELETE', `/settings/hosts/${enc(name)}`);
-			toast('green', `${name} cancelled`, 'Removed with its invite');
 			open = false;
 		} catch (err) {
 			toastError(err, `Cancelling ${name} failed`);

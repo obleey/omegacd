@@ -16,6 +16,7 @@ coverage.*
 web/node_modules/
 web/.svelte-kit/
 web/build/
+web/test-results/
 
 # Runtime data
 /data/
