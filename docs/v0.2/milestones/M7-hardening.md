@@ -70,7 +70,7 @@ again and retry once, logging it; a failed fetch never does (Q348).
 **Done when:** in every case all apps run afterwards with their data, and nothing was recreated that didn't change.
 
 ### M7-04 · Real-world run
-**Status:** todo
+**Status:** in progress (fix/m7-04-findings-78-82, PR #204): every row done but 17e, the placement switches, on rc.10 (Q505)
 **Depends on:** M6-01
 
 Your VPS and a Host behind NAT, installed with `install.sh`, a real stack imported and taken over, a week of normal use.
@@ -277,7 +277,7 @@ naming its App of Apps and its definitions file.
 `app set`.
 
 ### M7-12 · HTTPS and proxies on real networks
-**Status:** done (2026-12-18, PR #200); the homelab rows (Q410) on the next rc
+**Status:** done (2026-12-18, PR #200); the homelab rows (Q410) on rc.9, 2026-12-20 (TESTING.md 17a–d, PR #204)
 **Depends on:** M7-10
 
 Internal DNS, a company's own proxy, a homelab without inbound ports (Q404–Q420, Q426, Q427, Q481–Q483; issue #187):
