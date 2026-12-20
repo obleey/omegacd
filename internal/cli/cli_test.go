@@ -1061,6 +1061,13 @@ func TestLoginTrustsAPrivateCA(t *testing.T) {
 	if r := run(t, srv, e, "", "app", "list"); r.code != 1 || !strings.Contains(r.stderr, "the saved private CA holds no certificate: omegacd login again") {
 		t.Fatalf("junk CA: %+v", r)
 	}
+	// a saved CA is its own server's only: another server isn't trusted by it, said at debug
+	if r := run(t, bare, map[string]string{"XDG_CONFIG_HOME": e["XDG_CONFIG_HOME"], "OMEGACD_SERVER": bare.URL, "OMEGACD_TOKEN": "",
+		"OMEGACD_LOG_LEVEL": "debug"}, "", "app", "list"); r.code != 1 ||
+		!strings.Contains(r.stderr, "the saved private CA is another server's: not trusted here") ||
+		!strings.Contains(r.stderr, "certificate signed by unknown authority") {
+		t.Fatalf("another server: %+v", r)
+	}
 }
 
 // /dev/null is a character device but no terminal: a script's `< /dev/null` gets no prompt, it is refused (as

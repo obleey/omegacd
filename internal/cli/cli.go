@@ -271,6 +271,8 @@ func (c *CLI) client(o opts) (*client, error) {
 		if err := c.cl.trust(cfg.CA); err != nil {
 			return nil, err
 		}
+	} else if cfg.CA != "" {
+		c.cl.log.Debug("the saved private CA is another server's: not trusted here", "saved", cfg.Server, "server", c.cl.server)
 	}
 	return c.cl, nil
 }

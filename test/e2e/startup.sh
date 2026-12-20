@@ -52,6 +52,13 @@ for _ in $(seq 50); do grep -q "serving the private CA" "$T/server.log" && break
 kill $pid; wait $pid
 check "the server with its CA's file: served for omegacd login, said with its fingerprint (Q499)" \
   'grep -q "serving the private CA at /api/ca.pem.*fingerprint=$CAFP" "$T/server.log" || { cat "$T/server.log"; false; }'
+# internal's ca.pem before Caddy made its CA: empty, no fingerprint yet; it starts, saying there is none to serve
+: > "$T/empty.pem"
+env $(server) OMEGACD_CA_FILE="$T/empty.pem" "$BIN" > "$T/server2.log" 2>&1 & pid=$!
+for _ in $(seq 50); do grep -q "no private CA to serve yet" "$T/server2.log" && break; sleep 0.2; done
+kill $pid; wait $pid
+check "an empty CA file (Caddy's CA not made yet): it starts, saying so (Q499)" \
+  'grep -q "no private CA to serve yet: controlPlane.caFile is empty" "$T/server2.log" || { cat "$T/server2.log"; false; }'
 refuses "the server: its port taken" "address already in use" OMEGACD_ADDR=127.0.0.1:18089 OMEGACD_DATA="$(data)" OMEGACD_AGE_KEY_FILE="$T/age.key" --
 
 refuses "the Source Server: no certificates" "omegacd source-certs makes them" OMEGACD_SOURCE_TLS_DIR="$T/none" OMEGACD_DATA="$(data)" -- source-server

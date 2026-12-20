@@ -286,12 +286,15 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	caFingerprint := strings.TrimSpace(os.Getenv("OMEGACD_CA_FINGERPRINT"))
-	ca, err := loadCA(strings.TrimSpace(os.Getenv("OMEGACD_CA_FILE")), caFingerprint)
+	caFile := strings.TrimSpace(os.Getenv("OMEGACD_CA_FILE"))
+	ca, err := loadCA(caFile, caFingerprint)
 	if err != nil {
 		return err
 	}
 	if ca != nil {
 		log.Info("serving the private CA at /api/ca.pem, for omegacd login to trust once its fingerprint is checked", "fingerprint", caFingerprint)
+	} else if caFile != "" {
+		log.Info("no private CA to serve yet: controlPlane.caFile is empty until install.sh has Caddy's CA", "file", caFile)
 	}
 	if os.Getenv("OMEGACD_WEBHOOK_SECRET") == "" { // Q134
 		log.Warn("OMEGACD_WEBHOOK_SECRET is unset: anyone who can reach /api/webhooks/ can make OmegaCD fetch Git and " +

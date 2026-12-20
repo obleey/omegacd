@@ -161,11 +161,9 @@ https() {
 	fi 2>/dev/null; do
 		i=$((i + 5))
 		if [ $i -ge "${OMEGACD_HTTPS_WAIT:-120}" ]; then
-			if [ "$3" = external ]; then # no Caddy here: your proxy's certificate (Q500)
-				warn "https://$1 doesn't answer with a valid certificate yet. Likely:"
-			else
-				warn "https://$1 doesn't answer with a valid certificate yet; Caddy keeps trying (cd $OMEGACD_DIR && docker compose logs caddy). Likely:"
-			fi
+			# no Caddy here with a proxy of yours: its certificate is yours (Q500)
+			w=; [ "$3" = external ] || w="; Caddy keeps trying (cd $OMEGACD_DIR && docker compose logs caddy)"
+			warn "https://$1 doesn't answer with a valid certificate yet$w. Likely:"
 			case $3 in
 			public)
 				res=$(getent ahostsv4 "$1" 2>/dev/null | awk 'NR == 1 { print $1 }')
@@ -351,7 +349,7 @@ install_compose() {
 	[ "$OMEGACD_DOMAIN" != none ] || OMEGACD_DOMAIN=
 	own "$OMEGACD_DIR"
 	cd "$OMEGACD_DIR"
-	oldfiles=$(dotenv COMPOSE_FILE) # before this run rewrites .env: a switch stops OmegaCD first (Q502)
+	oldfiles=$(dotenv COMPOSE_FILE) # before this run rewrites .env: a switch recreates every container (Q502)
 	# what is in front of it (Q411): Caddy here, a proxy of yours, or none; COMPOSE_FILE naming another file of yours
 	# (deploy/proxy's nginx or Traefik, as before) is kept as it is
 	case $(dotenv COMPOSE_FILE) in
@@ -741,7 +739,7 @@ deb() {
 	chmod 0755 "$tmp" && chmod 0644 "$tmp/$name" # apt reads it as its own user
 	say "Installing $name…"
 	# apt's own daily run (apt-daily, unattended-upgrades) may hold dpkg's lock, on a fresh server most of all: waited
-	# for, up to 5 minutes, not failed on at once (found by the gate)
+	# for, up to 5 minutes, not failed on at once
 	asroot env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y -q "$tmp/$name" >"$tmp/apt.log" 2>&1 ||
 		{ tail -5 "$tmp/apt.log" >&2; die "apt could not install $name"; }
 	# what the package did: settings moved (Q395); its colors, as apt gave dpkg a terminal, only where this output has

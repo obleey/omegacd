@@ -192,11 +192,11 @@ check "and install.sh prints configs for nginx, Caddy and Traefik, and that any 
   'grep -q "nginx:   location / { proxy_pass http://127.0.0.1:18080; proxy_http_version 1.1; proxy_set_header Upgrade" "$T/install.out" && grep -q "Caddy:   " "$T/install.out" &&
    grep -q "Traefik: " "$T/install.out" && grep -q "any process on this machine can name a client" "$T/install.out"'
 
-# --- back to another machine, a proxy that runs on either of two (a cluster's nodes): the switch away from host that
-# left the Source Server without its name (Q502), both addresses trusted (Q501)
-setup compose.yaml OMEGACD_PROXY=external OMEGACD_PROXY_AT=machine OMEGACD_PROXY_IP="$PX,172.16.251.3" OMEGACD_DOMAIN=none
+# --- back to another machine, a proxy that runs on any of several (a cluster's nodes): an address and a network, a
+# space after the comma; the switch away from host that left the Source Server without its name (Q502), both trusted (Q501)
+setup compose.yaml OMEGACD_PROXY=external OMEGACD_PROXY_AT=machine OMEGACD_PROXY_IP="$PX, 172.16.251.0/24" OMEGACD_DOMAIN=none
 check "external on another machine again, from host: the Source Server reachable by its name, both proxies trusted (Q501, Q502)" \
-  'named && [ "$(envof OMEGACD_TRUSTED_PROXIES)" = "$PX,172.16.251.3" ] && [ "$(docker port $CP-omegacd-1 8080)" = $LAN:18080 ] &&
+  'named && [ "$(envof OMEGACD_TRUSTED_PROXIES)" = "$PX,172.16.251.0/24" ] && [ "$(docker port $CP-omegacd-1 8080)" = $LAN:18080 ] &&
    grep -q "Its Compose files change (compose.yaml:proxy/host.yaml -> compose.yaml): every container recreated" "$T/install.out" || { cat "$T/install.out"; docker inspect -f "{{range .NetworkSettings.Networks}}{{.DNSNames}}{{end}}" $CP-source-server-1; false; }'
 
 # --- a proxy in a container: its network joined, OmegaCD there as omegacd, its subnet trusted
