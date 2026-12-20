@@ -378,12 +378,13 @@ install_compose() {
 	if [ "$OMEGACD_PROXY" = caddy ]; then
 		# how its certificate comes (Q405); a rerun keeps the mode and what it was given. A name the internet doesn't know
 		# gets cloudflare-dns suggested: a public certificate all the same, where internal's CA must be given to every
-		# browser, CLI and Agent (Q503)
+		# browser, CLI and Agent (Q503). Only as the answer offered at a terminal: with none, public stays, so a script's
+		# install doesn't change with a DNS lookup
 		tls=$(dotenv OMEGACD_TLS)
 		if [ -z "$tls" ] && [ -z "${OMEGACD_TLS:-}" ]; then
 			tls=public
 			if ! public_name "$OMEGACD_DOMAIN"; then
-				tls=cloudflare-dns
+				if (: >/dev/tty) 2>/dev/null; then tls=cloudflare-dns; fi
 				say "$OMEGACD_DOMAIN doesn't resolve on the internet: cloudflare-dns gets it a Let's Encrypt certificate all the same, if its zone is on Cloudflare; internal means giving Caddy's CA to every browser, CLI and Agent (Q503)."
 			fi
 		fi

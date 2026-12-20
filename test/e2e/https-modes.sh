@@ -55,13 +55,14 @@ CADDYF=compose.yaml:proxy/caddy.yaml CAF=proxy/ca.yaml
 # --- internal: Caddy's own CA, its root as ca.pem, its fingerprint in omegacd.yaml and in an invite; Docker has handed
 # out 172.30.0.0/16 already, as it does after a dozen networks, and the proxy's network is outside its pools (Q494)
 docker network create --subnet 172.30.0.0/16 $BUSY >/dev/null
-# a name the internet doesn't know: cloudflare-dns suggested, internal's cost said (Q503); asked with no terminal,
-# so taken, and stopped for want of a token before anything is installed
+# a name the internet doesn't know: cloudflare-dns offered at a terminal (`script` gives the install one; empty answers
+# piped in take what's offered, a timeout should it still wait), internal's cost said (Q503), and stopped for want of a
+# token before anything is installed
 out=$(env OMEGACD_VERSION=v0.0.0-e2e OMEGACD_MODE=full OMEGACD_DIR="$T/fresh" OMEGACD_PORT=18080 OMEGACD_PROXY=caddy OMEGACD_DOMAIN=$DOM OMEGACD_RAW="file://$ROOT/deploy" \
-  sh "$ROOT/deploy/install.sh" 2>&1 </dev/null); rc=$?
-check "an internal name gets cloudflare-dns suggested, internal said to need its CA everywhere (Q503)" \
+  sh -c 'printf "\n\n\n\n\n" | timeout 120 script -qec "sh $0" /dev/null' "$ROOT/deploy/install.sh" 2>&1 </dev/null); rc=$?
+check "an internal name gets cloudflare-dns offered at a terminal, internal said to need its CA everywhere (Q503)" \
   '[ $rc -ne 0 ] && echo "$out" | grep -q "$DOM doesn.t resolve on the internet: cloudflare-dns gets it a Let.s Encrypt certificate" &&
-   echo "$out" | grep -q "OMEGACD_TLS=cloudflare-dns needs CLOUDFLARE_API_TOKEN" || { echo "$out"; false; }'
+   echo "$out" | grep -q "\[cloudflare-dns\]: " && echo "$out" | grep -q "OMEGACD_TLS=cloudflare-dns needs CLOUDFLARE_API_TOKEN" || { echo "$out"; false; }'
 setup "$CADDYF:$CAF:$T/ports.yaml" OMEGACD_PROXY=caddy OMEGACD_DOMAIN=$DOM OMEGACD_TLS=internal
 FP=$(openssl x509 -noout -fingerprint -sha256 -in "$CPD/ca.pem" 2>/dev/null | sed 's/.*=//')
 check "internal: install.sh says OmegaCD is at https://$DOM, checked against Caddy's CA in ca.pem (Q405, Q407)" \

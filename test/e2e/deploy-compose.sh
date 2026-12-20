@@ -247,8 +247,9 @@ echo "git.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKL
 printf 'services:\n  caddy:\n    ports: !override ["127.0.0.1:18443:443"]\n' > "$T/caddy-ports.yaml"
 setup $CP "$CPD" compose.yaml "$CPD/proxy/caddy.yaml:$T/caddy-ports.yaml:$T/cp-cover.yaml" OMEGACD_MODE=full OMEGACD_DIR="$CPD" \
   OMEGACD_IMAGE=omegacd-e2e:compose2 OMEGACD_DOMAIN=omegacd-e2e.localhost OMEGACD_HTTPS_WAIT=5
-check "install.sh full with a domain sets up Caddy: the domain, its Caddyfile and COMPOSE_FILE in .env (Q401)" \
+check "install.sh full with a domain sets up Caddy: the domain, its Caddyfile and COMPOSE_FILE in .env, public kept without a terminal though the name is internal (Q401, Q503)" \
   'grep -qx OMEGACD_DOMAIN=omegacd-e2e.localhost "$CPD/.env" && grep -qx OMEGACD_CADDYFILE=Caddyfile "$CPD/.env" &&
+   grep -qx OMEGACD_TLS=public "$CPD/.env" && grep -q "omegacd-e2e.localhost doesn.t resolve on the internet: cloudflare-dns gets it" "$T/install.out" &&
    grep -qx COMPOSE_FILE=compose.yaml:proxy/caddy.yaml "$CPD/.env" && [ -f "$CPD/proxy/Caddyfile.cloudflare" ] &&
    grep -q "^  publicURL: https://omegacd-e2e.localhost #" "$CPD/omegacd.yaml" && curl -s $API/version | grep -q "\"publicURL\":\"https://omegacd-e2e.localhost\"" &&
    (cd "$CPD" && env -u COMPOSE_FILE -u COMPOSE_PROJECT_NAME docker compose -p $CP ps --services 2>/dev/null) | grep -qx caddy || { cat "$T/install.out"; false; }'

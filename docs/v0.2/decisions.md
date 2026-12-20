@@ -1716,7 +1716,8 @@ the private CA. Grilled on 2026-12-20, every answer the recommendation:
   keeps for Caddy's (Q494), found by the e2e. The `down` for a switch to `host` (Q413's subnet) stays.
 - **Q503** `install.sh`, given a domain that doesn't resolve publicly (an internal name), suggests `cloudflare-dns`
   first and says `internal` means giving its CA to every browser, CLI and Agent; `public` stays the default for a
-  public name. The README's table puts `cloudflare-dns` before `internal`, with that advice.
+  public name, and without a terminal for any name (a script's install doesn't change with a DNS lookup; found by the
+  gate). The README's table puts `cloudflare-dns` before `internal`, with that advice.
 - **Q504** (82) The README's proxies: a proxy in Kubernetes behind a LoadBalancer Service passes the client's
   address only with `externalTrafficPolicy: Local`; with `Cluster` OmegaCD logs a node's address (not its fault).
 - **Q505** (Q460) The e2e (`https-modes`, `proxies`) checks each switch on the gate's servers; on the next rc one
