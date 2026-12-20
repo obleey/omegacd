@@ -51,7 +51,7 @@ mono() { "$@" | tr -dc 0-9; } # a unit's monotonic timestamp, from systemctl sho
 # a system user, which the test removes after itself: the test servers' own login is omegacd too (the package's
 # Control Plane then runs as it), never removed
 sysuser() { local uid; uid=$(id -u "$1" 2>/dev/null) && [ "$uid" -lt 1000 ]; }
-apt() { sudo DEBIAN_FRONTEND=noninteractive apt-get -y -q "$@" >> "$T/apt.log" 2>&1; }
+apt() { sudo DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 -y -q "$@" >> "$T/apt.log" 2>&1; } # apt-daily's lock waited for
 uninstall() {
   uunits
   sudo rm -rf $SD/omegacd.service.d $SD/omegacd-agent.service.d $SD/omegacd-agent-restore.service.d

@@ -740,7 +740,9 @@ deb() {
 	(cd "$tmp" && grep " $name\$" SHA256SUMS | sha256sum -c - >/dev/null) || die "$name doesn't match the release's SHA256SUMS"
 	chmod 0755 "$tmp" && chmod 0644 "$tmp/$name" # apt reads it as its own user
 	say "Installing $name…"
-	asroot env DEBIAN_FRONTEND=noninteractive apt-get install -y -q "$tmp/$name" >"$tmp/apt.log" 2>&1 ||
+	# apt's own daily run (apt-daily, unattended-upgrades) may hold dpkg's lock, on a fresh server most of all: waited
+	# for, up to 5 minutes, not failed on at once (found by the gate)
+	asroot env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y -q "$tmp/$name" >"$tmp/apt.log" 2>&1 ||
 		{ tail -5 "$tmp/apt.log" >&2; die "apt could not install $name"; }
 	# what the package did: settings moved (Q395); its colors, as apt gave dpkg a terminal, only where this output has
 	# them (Q432). Its Control Plane's lines (where it listens, the Source Server's certificates) not: this installs an
