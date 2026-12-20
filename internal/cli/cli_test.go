@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"filippo.io/age"
 	"github.com/obleey/omegacd/internal/importer"
 	"github.com/obleey/omegacd/internal/secrets"
@@ -971,5 +972,105 @@ func TestAppSet(t *testing.T) {
 	_, m := newAPI(t, map[string]any{"GET /api/apps/m": manual})
 	if r := run(t, m, nil, "", "app", "get", "m"); !strings.Contains(r.stdout, "manual (no Auto-Sync, Self-Heal or Prune)") {
 		t.Fatalf("get, manual: %+v", r)
+	}
+}
+
+// tlsAPI is an OmegaCD on a private CA (Q499): its certificate isn't in the system's store, and it serves that
+// certificate, its own root, at /api/ca.pem; noCA: a server that serves none.
+func tlsAPI(t *testing.T, noCA bool) (*httptest.Server, string) {
+	var srv *httptest.Server
+	srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/ca.pem" && !noCA:
+			pem.Encode(w, &pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+		case r.URL.Path == "/api/auth/me" && r.Header.Get("Authorization") == "Bearer ocd_good":
+			json.NewEncoder(w).Encode(map[string]string{"username": "admin"})
+		case r.URL.Path == "/api/apps":
+			w.Write([]byte("[]"))
+		default:
+			http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv, domain.CertFingerprint(srv.Certificate().Raw)
+}
+
+func TestLoginTrustsAPrivateCA(t *testing.T) {
+	srv, fp := tlsAPI(t, false)
+	env := func(tty string) map[string]string {
+		return map[string]string{"XDG_CONFIG_HOME": t.TempDir(), "OMEGACD_SERVER": "", "OMEGACD_TOKEN": "", "STDIN_TTY": tty}
+	}
+	saved := func(e map[string]string) string {
+		b, _ := os.ReadFile(filepath.Join(e["XDG_CONFIG_HOME"], "omegacd", "config.json"))
+		return string(b)
+	}
+	hidden := func(c *CLI) { c.ReadHidden = func() ([]byte, error) { return []byte("ocd_good\n"), nil } }
+
+	// on a terminal: the fingerprint shown, a yes trusts it, kept beside the server; the next command uses it
+	e := env("1")
+	r := runCLI(t, srv, e, "y\n", hidden, "login", srv.URL)
+	if r.code != 0 || !strings.Contains(r.stderr, "from a private CA, SHA-256 fingerprint:\n\n  "+fp+"\n") ||
+		!strings.Contains(r.stderr, "Trust it? [y/N] ") || !strings.Contains(saved(e), `"ca": "-----BEGIN CERTIFICATE-----`) {
+		t.Fatalf("yes: %+v\n%s", r, saved(e))
+	}
+	if r := run(t, srv, map[string]string{"XDG_CONFIG_HOME": e["XDG_CONFIG_HOME"], "OMEGACD_SERVER": "", "OMEGACD_TOKEN": ""},
+		"", "app", "list"); r.code != 0 {
+		t.Fatalf("with the saved CA: %+v", r)
+	}
+	// a no: nothing trusted, nothing saved
+	e = env("1")
+	if r := runCLI(t, srv, e, "n\n", hidden, "login", srv.URL); r.code != 1 || !strings.Contains(r.stderr, "not trusted") || saved(e) != "" {
+		t.Fatalf("no: %+v", r)
+	}
+	// no terminal: only with --ca-fingerprint, checked (any case)
+	e = env("")
+	if r := run(t, srv, e, "ocd_good\n", "login", srv.URL); r.code != 1 ||
+		!strings.Contains(r.stderr, "--ca-fingerprint "+fp) || saved(e) != "" {
+		t.Fatalf("no terminal: %+v", r)
+	}
+	if r := run(t, srv, e, "ocd_good\n", "login", "--ca-fingerprint", "AA:BB", srv.URL); r.code != 1 ||
+		!strings.Contains(r.stderr, "has SHA-256 fingerprint "+fp+", not --ca-fingerprint's AA:BB") || saved(e) != "" {
+		t.Fatalf("wrong fingerprint: %+v", r)
+	}
+	if r := run(t, srv, e, "ocd_good\n", "login", "--ca-fingerprint", strings.ToLower(fp), srv.URL); r.code != 0 ||
+		!strings.Contains(saved(e), `"ca": "-----BEGIN CERTIFICATE-----`) {
+		t.Fatalf("fingerprint given: %+v", r)
+	}
+	// a server that serves no CA: its certificate stays untrusted, said so
+	bare, _ := tlsAPI(t, true)
+	if r := run(t, bare, env(""), "ocd_good\n", "login", bare.URL); r.code != 1 ||
+		!strings.Contains(r.stderr, "certificate signed by unknown authority") || !strings.Contains(r.stderr, "serves no private CA") {
+		t.Fatalf("no CA: %+v", r)
+	}
+	// one that drops the connection asking for it: both errors said
+	var cut *httptest.Server
+	cut = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, _, _ := w.(http.Hijacker).Hijack()
+		c.Close()
+	}))
+	t.Cleanup(cut.Close)
+	if r := run(t, cut, env(""), "ocd_good\n", "login", cut.URL); r.code != 1 ||
+		!strings.Contains(r.stderr, "certificate signed by unknown authority; and "+cut.URL+"/api/ca.pem: ") {
+		t.Fatalf("cut: %+v", r)
+	}
+	// a saved CA that isn't one: every command says to log in again
+	e = env("")
+	os.MkdirAll(filepath.Join(e["XDG_CONFIG_HOME"], "omegacd"), 0o700)
+	os.WriteFile(filepath.Join(e["XDG_CONFIG_HOME"], "omegacd", "config.json"),
+		[]byte(`{"server":"`+srv.URL+`","token":"ocd_good","ca":"junk"}`), 0o600)
+	if r := run(t, srv, e, "", "app", "list"); r.code != 1 || !strings.Contains(r.stderr, "the saved private CA holds no certificate: omegacd login again") {
+		t.Fatalf("junk CA: %+v", r)
+	}
+}
+
+// /dev/null is a character device but no terminal: a script's `< /dev/null` gets no prompt, it is refused (as
+// `omegacd login` without --ca-fingerprint is, Q499); found by https-modes' e2e
+func TestIsTerminal(t *testing.T) {
+	null, _ := os.Open(os.DevNull)
+	defer null.Close()
+	file, _ := os.CreateTemp(t.TempDir(), "x")
+	defer file.Close()
+	if isTerminal(null) || isTerminal(file) {
+		t.Fatal("a terminal")
 	}
 }

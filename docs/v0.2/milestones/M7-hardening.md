@@ -120,7 +120,7 @@ Control Plane's upgrade is its image tag in Git, a release's other file changes 
 
 Found on 2026-12-20 (`v0.2.0-rc.9`, the homelab rows of Q410, row 15), fixed for rc.10 on `fix/m7-04-findings-78-82`:
 the CLI trusts a private CA by its fingerprint, served by the Control Plane (78, Q499); `install.sh` names Caddy only
-when it runs (79, Q500), takes several proxy addresses (80, Q501), runs `down` on any switch of its files (81, Q502),
+when it runs (79, Q500), takes several proxy addresses (80, Q501), recreates every container on any switch of its files (81, Q502),
 and suggests `cloudflare-dns` for an internal name (Q503); the README's Kubernetes proxy note (82, Q504).
 
 **Done when:** every row of that checklist is run and recorded in TESTING.md with what was found and fixed.

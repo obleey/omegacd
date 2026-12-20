@@ -55,6 +55,8 @@ var Sections = []Section{
 			Help: "a listen address not on loopback must be a private one, where it serves plain http; yes: a public one too"},
 		{Key: "caFingerprint", Env: "OMEGACD_CA_FINGERPRINT", Unset: "a public CA's certificate",
 			Help: "SHA-256 fingerprint of the private CA OmegaCD's certificate is from (ca.pem): Add Host then has the Host's Agent trust it"},
+		{Key: "caFile", Env: "OMEGACD_CA_FILE", Unset: "none",
+			Help: "that private CA's ca.pem, served for omegacd login to trust once its fingerprint is checked; must match caFingerprint"},
 		{Key: "historyKeep", Env: "OMEGACD_HISTORY_KEEP", Unset: "all", Help: "Sync Operations kept per Application, the deployed one always"},
 		{Key: "historyMaxAge", Env: "OMEGACD_HISTORY_MAX_AGE", Unset: "forever", Help: "older Sync Operations are deleted (a Go duration, e.g. 720h)"},
 		{Key: "sessionIdle", Env: "OMEGACD_SESSION_IDLE", Default: "30m", Help: "a UI session ends after so long without a user action; the UI's polling doesn't count"},

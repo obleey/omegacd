@@ -1107,6 +1107,19 @@ func TestVersionIsPublic(t *testing.T) {
 	}
 }
 
+// The private CA's root, for `omegacd login` to show its fingerprint and trust it (Q499): public, as the CLI asks
+// before it has a token; a public CA's OmegaCD has none.
+func TestCAIsPublic(t *testing.T) {
+	pem := "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
+	e := newEnvWith(t, false, func(c *Config) { c.CA = []byte(pem) })
+	if b := e.expect("GET", "/api/ca.pem", "", 200); b != pem {
+		t.Fatalf("%q", b)
+	}
+	if b := newEnv(t, false).expect("GET", "/api/ca.pem", "", 404); !strings.Contains(b, "no private CA") {
+		t.Fatal(b)
+	}
+}
+
 func TestRegistryCredentialRejectsGitURL(t *testing.T) {
 	e := newEnv(t, false)
 	e.login()

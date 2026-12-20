@@ -1,0 +1,9 @@
+# With compose.yaml and proxy/caddy.yaml when OmegaCD's certificate is from a private CA (OMEGACD_TLS internal, or files
+# with ca.pem): its root, served at /api/ca.pem, which `omegacd login` trusts once its fingerprint is checked (Q499).
+# install.sh adds it to COMPOSE_FILE; internal's ca.pem is empty until Caddy has made its CA.
+services:
+  omegacd:
+    environment:
+      OMEGACD_CA_FILE: /config/ca.pem
+    volumes:
+      - ./ca.pem:/config/ca.pem:ro

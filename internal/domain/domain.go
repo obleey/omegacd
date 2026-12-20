@@ -329,6 +329,13 @@ func Fingerprint(publicKey []byte) string {
 	return "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:])
 }
 
+// CertFingerprint is a certificate's SHA-256 fingerprint as `openssl x509 -fingerprint -sha256` and install.sh show
+// it: upper-case hex bytes joined by colons (controlPlane.caFingerprint, Q482, Q499).
+func CertFingerprint(der []byte) string {
+	sum := sha256.Sum256(der)
+	return strings.ToUpper(strings.ReplaceAll(fmt.Sprintf("% x", sum), " ", ":"))
+}
+
 // HostStatus is a Host's state as its Agent last reported it.
 type HostStatus struct {
 	Name          string `json:"name"`

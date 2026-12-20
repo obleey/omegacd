@@ -52,3 +52,12 @@ func TestWrongKeyError(t *testing.T) {
 		t.Errorf("from an Agent:\n%s\nwant\n%s", got, want)
 	}
 }
+
+// A certificate's fingerprint as `openssl x509 -fingerprint -sha256` and install.sh show it (Q482, Q499): the
+// expected value is sha256("x") from shasum.
+func TestCertFingerprint(t *testing.T) {
+	want := "2D:71:16:42:B7:26:B0:44:01:62:7C:A9:FB:AC:32:F5:C8:53:0F:B1:90:3C:C4:DB:02:25:87:17:92:1A:48:81"
+	if got := CertFingerprint([]byte("x")); got != want {
+		t.Errorf("got %s", got)
+	}
+}

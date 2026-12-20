@@ -1709,10 +1709,11 @@ the private CA. Grilled on 2026-12-20, every answer the recommendation:
 - **Q501** (80) `OMEGACD_PROXY_IP` takes a comma-separated list of addresses or CIDRs (a proxy that runs on any of a
   cluster's nodes), each private (Q493); `OMEGACD_BIND` comes from the route to the first; the list is
   `trustedProxies`.
-- **Q502** (81) `install.sh` runs `docker compose down` first whenever `COMPOSE_FILE` changes from what `.env` had (a
-  switch of proxy, placement or certificate mode): Compose 5.8 recreating the network restarts an unchanged
-  `source-server` on it without its service name, and every Application shows Unknown. Replaces the `host`-only
-  `down` (Q413's).
+- **Q502** (81) `install.sh` recreates every container (`up --force-recreate`) whenever `COMPOSE_FILE` changes from
+  what `.env` had (a switch of proxy, placement or certificate mode): Compose 5.8 recreating the network restarts an
+  unchanged `source-server` on it without its service name, and every Application shows Unknown. Not `down`, as first
+  decided: removing the networks lets Debian's Docker 26 hand the default network the subnet an install from before
+  keeps for Caddy's (Q494), found by the e2e. The `down` for a switch to `host` (Q413's subnet) stays.
 - **Q503** `install.sh`, given a domain that doesn't resolve publicly (an internal name), suggests `cloudflare-dns`
   first and says `internal` means giving its CA to every browser, CLI and Agent; `public` stays the default for a
   public name. The README's table puts `cloudflare-dns` before `internal`, with that advice.

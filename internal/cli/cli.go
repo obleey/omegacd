@@ -7,11 +7,15 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"flag"
 	"fmt"
 	"github.com/obleey/omegacd/internal/crypto"
+	"github.com/obleey/omegacd/internal/domain"
 	"github.com/obleey/omegacd/internal/logging"
 	"github.com/obleey/omegacd/internal/source"
 	"github.com/obleey/omegacd/internal/version"
@@ -58,10 +62,8 @@ func Main(args []string) int {
 // readHidden reads a line from the terminal f without echoing it.
 func readHidden(f *os.File) ([]byte, error) { return term.ReadPassword(int(f.Fd())) }
 
-func isTerminal(f *os.File) bool {
-	st, err := f.Stat()
-	return err == nil && st.Mode()&os.ModeCharDevice != 0
-}
+// isTerminal: a person at a terminal, not just a character device (/dev/null is one: a script's stdin)
+func isTerminal(f *os.File) bool { return term.IsTerminal(int(f.Fd())) }
 
 // exitError carries a non-1 exit code, or a silent exit (msg "").
 type exitError struct {
@@ -82,7 +84,7 @@ var commands map[string]command
 
 func init() { // init breaks the cycle commands → run funcs → flags → commands
 	commands = map[string]command{
-		"login":              {"login [URL] [--token TOKEN]   (no token: asked for on the terminal without echo, or read from stdin; never in your shell's history)", (*CLI).login},
+		"login":              {"login [URL] [--token TOKEN] [--ca-fingerprint SHA256]   (no token: asked for on the terminal without echo, or read from stdin; never in your shell's history; a private CA: its fingerprint shown to check, or given)", (*CLI).login},
 		"logout":             {"logout", (*CLI).logout},
 		"version":            {"version   (this CLI's, and the server's it talks to)", (*CLI).version},
 		"backup":             {"backup FILE", (*CLI).backup},
@@ -221,6 +223,7 @@ func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
 type config struct {
 	Server string `json:"server"`
 	Token  string `json:"token"`
+	CA     string `json:"ca,omitempty"` // Server's private CA, trusted at login by its fingerprint (Q499)
 }
 
 func (c *CLI) configPath() (string, error) {
@@ -263,7 +266,12 @@ func (c *CLI) client(o opts) (*client, error) {
 	if err != nil {
 		return nil, err
 	}
-	c.cl = &client{server: strings.TrimRight(server, "/"), token: token, log: log.With("component", "cli")}
+	c.cl = &client{server: strings.TrimRight(server, "/"), token: token, log: log.With("component", "cli"), http: http.DefaultClient}
+	if cfg.CA != "" && c.cl.server == strings.TrimRight(cfg.Server, "/") { // the CA is that server's only
+		if err := c.cl.trust(cfg.CA); err != nil {
+			return nil, err
+		}
+	}
 	return c.cl, nil
 }
 
@@ -278,7 +286,9 @@ func first(vs ...string) string {
 
 func (c *CLI) login(ctx context.Context, args []string) error {
 	var o opts
+	var caFingerprint string
 	fs := c.flags("login", &o)
+	fs.StringVar(&caFingerprint, "ca-fingerprint", "", "trust OmegaCD's private CA if its SHA-256 fingerprint is this one (install.sh printed it)")
 	pos, err := parse(fs, args, 0, 1)
 	if err != nil {
 		return err
@@ -302,7 +312,13 @@ func (c *CLI) login(ctx context.Context, args []string) error {
 	var me struct {
 		Username string `json:"username"`
 	}
-	if err := cl.do(ctx, "GET", "/api/auth/me", nil, &me); err != nil {
+	err = cl.do(ctx, "GET", "/api/auth/me", nil, &me)
+	if errors.As(err, new(x509.UnknownAuthorityError)) { // a private CA: trusted once its fingerprint is checked (Q499)
+		if err = c.trustCA(ctx, cl, err, caFingerprint); err == nil {
+			err = cl.do(ctx, "GET", "/api/auth/me", nil, &me)
+		}
+	}
+	if err != nil {
 		return err
 	}
 	p, err := c.configPath()
@@ -312,7 +328,7 @@ func (c *CLI) login(ctx context.Context, args []string) error {
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return err
 	}
-	b, _ := json.MarshalIndent(config{cl.server, cl.token}, "", "  ")
+	b, _ := json.MarshalIndent(config{cl.server, cl.token, cl.ca}, "", "  ")
 	if err := os.WriteFile(p, append(b, '\n'), 0o600); err != nil {
 		return err
 	}
@@ -321,6 +337,44 @@ func (c *CLI) login(ctx context.Context, args []string) error {
 	}
 	fmt.Fprintf(c.Stdout, "Logged in to %s as %s; saved to %s\n", cl.server, me.Username, p)
 	return nil
+}
+
+// trustCA has cl trust the private CA cl's server serves at /api/ca.pem, once its fingerprint is the one given or a
+// person said yes to it on the terminal (Q499); untrusted is the TLS error that sent login here.
+func (c *CLI) trustCA(ctx context.Context, cl *client, untrusted error, want string) error {
+	// fetched without checking the server: nothing in it is trusted until its fingerprint is
+	insecure := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
+	req, _ := http.NewRequestWithContext(ctx, "GET", cl.server+"/api/ca.pem", nil)
+	resp, err := insecure.Do(req)
+	if err != nil {
+		return fmt.Errorf("%w; and %s/api/ca.pem: %v", untrusted, cl.server, err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	block, _ := pem.Decode(b)
+	if resp.StatusCode != http.StatusOK || block == nil || block.Type != "CERTIFICATE" {
+		return fmt.Errorf("%w; and %s serves no private CA (%s): give this computer the CA OmegaCD's certificate is from",
+			untrusted, cl.server, resp.Status)
+	}
+	fp := domain.CertFingerprint(block.Bytes)
+	switch {
+	case want != "":
+		if !strings.EqualFold(want, fp) {
+			return fmt.Errorf("%s's private CA has SHA-256 fingerprint %s, not --ca-fingerprint's %s: not trusted", cl.server, fp, want)
+		}
+	case c.StdinTTY:
+		fmt.Fprintf(c.Stderr, "%s's certificate is from a private CA, SHA-256 fingerprint:\n\n  %s\n\n"+
+			"Compare it with the one install.sh printed (Add Host shows it too). Trust it? [y/N] ", cl.server, fp)
+		ans, _ := bufio.NewReader(c.Stdin).ReadString('\n')
+		if a := strings.ToLower(strings.TrimSpace(ans)); a != "y" && a != "yes" {
+			return &exitError{1, "not trusted"}
+		}
+	default:
+		return fmt.Errorf("%s's certificate is from a private CA with SHA-256 fingerprint %s: if it is the one install.sh "+
+			"printed, log in again with --ca-fingerprint %s", cl.server, fp, fp)
+	}
+	cl.log.Debug("trusting the private CA", "server", cl.server, "fingerprint", fp)
+	return cl.trust(string(pem.EncodeToMemory(block)))
 }
 
 // readToken is the API token, asked for on a terminal without echo, else the first line of stdin.
@@ -469,7 +523,24 @@ func (c *CLI) sourceCerts(ctx context.Context, args []string) error {
 
 type client struct {
 	server, token string
+	ca            string // the server's private CA, PEM, when trusted (Q499)
 	log           *slog.Logger
+	http          *http.Client
+}
+
+// trust has cl trust the private CA ca (PEM) besides the system's.
+func (cl *client) trust(ca string) error {
+	pool, err := x509.SystemCertPool()
+	if err != nil { // coverage: unreachable, on Linux and macOS it returns an empty pool rather than fail
+		pool = x509.NewCertPool()
+	}
+	if !pool.AppendCertsFromPEM([]byte(ca)) {
+		return errors.New("the saved private CA holds no certificate: omegacd login again")
+	}
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	cl.ca, cl.http = ca, &http.Client{Transport: t}
+	return nil
 }
 
 func (cl *client) request(ctx context.Context, method, path string, body any) (*http.Response, error) {
@@ -490,7 +561,7 @@ func (cl *client) request(ctx context.Context, method, path string, body any) (*
 		req.Header.Set("Content-Type", "application/json")
 	}
 	start := time.Now()
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := cl.http.Do(req)
 	if err != nil {
 		return nil, err
 	}
