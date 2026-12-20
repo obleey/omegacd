@@ -1074,3 +1074,16 @@ func TestIsTerminal(t *testing.T) {
 		t.Fatal("a terminal")
 	}
 }
+
+// colors only on a terminal, and not with NO_COLOR
+func TestPaint(t *testing.T) {
+	env := ""
+	c := &CLI{StdoutTTY: true, Getenv: func(string) string { return env }}
+	if got := c.paint("1", "x"); got != "\x1b[1mx\x1b[0m" {
+		t.Errorf("terminal: %q", got)
+	}
+	env = "1"
+	if got := c.paint("1", "x"); got != "x" {
+		t.Errorf("NO_COLOR: %q", got)
+	}
+}
