@@ -14,7 +14,7 @@ check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fail=1; fi; 
 gitc() { git -C "$REPO" -c user.name=e2e -c user.email=e2e@local "$@"; }
 SRVS="" AGENTS=""
 serve() { # serve PORT DATA: an OmegaCD
-  "$BIN" keygen --out "$T/$2.key" >/dev/null 2>&1
+  "$BIN" keygen --out "$T/$2.key" 2>/dev/null || { echo "FAIL  omegacd keygen"; exit 1; }
   OMEGACD_ADDR=127.0.0.1:$1 OMEGACD_DATA=$T/$2 OMEGACD_AGE_KEY_FILE=$T/$2.key OMEGACD_POLL_INTERVAL=1h \
     "$BIN" > "$T/$2.log" 2>&1 &
   SRVS="$SRVS $!"

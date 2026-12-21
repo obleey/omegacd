@@ -21,7 +21,7 @@ cleanup() {
 trap cleanup EXIT
 waitfor() { for _ in $(seq 100); do grep -qF -- "$2" "$1" 2>/dev/null && return 0; sleep 0.1; done; return 1; }
 
-"$BIN" keygen --out "$T/age.key" >/dev/null 2>&1 # age-keygen 1.4 makes post-quantum keys by default
+"$BIN" keygen --out "$T/age.key" 2>/dev/null || { echo "FAIL  omegacd keygen"; exit 1; } # age-keygen 1.4 makes post-quantum keys by default
 OMEGACD_ADDR=127.0.0.1:18080 OMEGACD_DATA=$T/data OMEGACD_AGE_KEY_FILE=$T/age.key OMEGACD_POLL_INTERVAL=1h \
   "$BIN" > "$T/server.log" 2>&1 &
 PIDS+=($!)

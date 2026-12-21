@@ -26,7 +26,7 @@ refuses() {
   fi
 }
 
-"$BIN" keygen --out "$T/age.key" >/dev/null 2>&1
+"$BIN" keygen --out "$T/age.key" 2>/dev/null || { echo "FAIL  omegacd keygen"; exit 1; }
 touch "$T/file"
 # a port something else holds
 python3 -c 'import socket,time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1",18089)); s.listen(); time.sleep(600)' & HOLD=$!

@@ -239,7 +239,7 @@ setup compose.yaml OMEGACD_PROXY=none OMEGACD_BIND=127.0.0.1
 check "and back to this machine only: the SSH tunnel (Q402)" 'grep -q "Only this machine reaches it" "$T/install.out" && [ "$(docker port $CP-omegacd-1 8080)" = 127.0.0.1:18080 ]'
 
 # --- the Control Plane's own rule (Q427), the .deb's way: its listen address
-"$BIN" keygen --out "$T/age.key" >/dev/null 2>&1
+"$BIN" keygen --out "$T/age.key" 2>/dev/null || { echo "FAIL  omegacd keygen"; exit 1; }
 out=$(OMEGACD_ADDR=0.0.0.0:18097 OMEGACD_DATA=$T/d2 OMEGACD_AGE_KEY_FILE=$T/age.key timeout 20 "$BIN" 2>&1); rc=$?
 check "the Control Plane refuses to listen on every address, public ones too (Q427)" \
   '[ $rc -ne 0 ] && [ $rc -ne 124 ] && echo "$out" | grep -q "OMEGACD_ADDR=0.0.0.0:18097 listens on every address of this machine" || { echo "$out" | tail -3; false; }'

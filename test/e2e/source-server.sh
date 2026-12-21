@@ -23,7 +23,7 @@ git -C "$REPO" init -q -b main && git -C "$REPO" add -A && git -C "$REPO" -c use
 
 "$BIN" source-certs --out "$T/tls" 2>/dev/null
 check "certificates generated" '[ -f "$T/tls/ca.pem" ] && [ -f "$T/tls/server.key" ] && [ -f "$T/tls/client.key" ]'
-"$BIN" keygen --out "$T/age.key" >/dev/null 2>&1
+"$BIN" keygen --out "$T/age.key" 2>/dev/null || { echo "FAIL  omegacd keygen"; exit 1; }
 SRC= SRV=
 start_source() {
   OMEGACD_SOURCE_ADDR=127.0.0.1:19090 OMEGACD_DATA=$T/src-data OMEGACD_SOURCE_TLS_DIR=$T/tls \

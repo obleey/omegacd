@@ -34,7 +34,7 @@ EOF
 gitc add -A && gitc commit -qm "hook-test app" && gitc push -q origin main
 
 # --- throwaway OmegaCD (only the webhook can make it notice a push: poll 1h)
-"$BIN" keygen --out "$T/age.key" >/dev/null 2>&1
+"$BIN" keygen --out "$T/age.key" 2>/dev/null || { echo "FAIL  omegacd keygen"; exit 1; }
 mkdir -p "$T/data"
 # all interfaces, a public one too for this test (Q427): Forgejo reaches it via host.docker.internal, on Linux the
 # Docker bridge, not loopback
