@@ -139,7 +139,11 @@
 </div>
 {#if error}<LoadError message={error} retry={load} />{/if}
 
-{#if live.hostsLoaded && !hosts.length}
+{#if !live.hostsLoaded && !error}
+	<div class="grid" aria-busy="true" aria-label="Loading Hosts">
+		{#each [0, 1] as i (i)}<div class="card host"><span class="skel" style="width: 40%; height: 22px"></span><span class="skel" style="height: 160px"></span></div>{/each}
+	</div>
+{:else if live.hostsLoaded && !hosts.length}
 	<Empty icon="server" title="No Hosts yet">
 		<p>Add the first machine: OmegaCD gives you the command that enrolls its Agent.</p>
 		<button class="primary" onclick={() => (adding = true)}><Icon name="plus" size={15} />Add Host</button>

@@ -28,6 +28,7 @@
 		}
 	}
 	let error = $state('');
+	let loaded = $state(false); // the lists below: none shown as empty before they are known
 
 	// Forms: id 0 = create. Secret fields are write-only; empty keeps the stored value on edit.
 	const blankRepo = () => ({ id: 0, urlPrefix: '', username: '', password: '', sshPrivateKey: '' });
@@ -50,6 +51,7 @@
 				get<EncryptionKey[]>('/settings/encryption-keys')
 			]).then((r) => r.map((x) => x ?? []) as [RepoCredential[], RegistryCredential[], APIToken[], EncryptionKey[]]);
 			hostNames = ((await get<HostView[]>('/settings/hosts')) ?? []).map((h) => h.name).sort();
+			loaded = true;
 		} catch (e) {
 			error = errMsg(e);
 		}
@@ -123,6 +125,8 @@
 
 </script>
 
+{#snippet loading(what: string)}<p class="muted small" aria-busy="true" aria-label="Loading {what}"><span class="skel" style="display: block; height: 2.2rem"></span></p>{/snippet}
+
 <svelte:head><title>Settings · OmegaCD</title></svelte:head>
 
 <h1>Settings</h1>
@@ -168,7 +172,7 @@
 <section class="card">
 	<h2><span class="hicon"><Icon name="folder" size={17} /></span>Repository credentials <span class="muted small">— for reading Git repositories</span></h2>
 	<p class="muted small">Private Git Repositories (e.g. <code>https://github.com/you/</code> + a token with read access). Used for every Repository whose URL starts with the prefix. Secrets are stored encrypted and never shown.</p>
-	{#if repos.length}
+	{#if !loaded}{@render loading('Repository credentials')}{:else if repos.length}
 		<div class="scroll-x"><table>
 			<thead><tr><th>URL prefix</th><th>Username</th><th>Password / token</th><th>SSH key</th><th>Used by</th><th><span class="sr-only">Actions</span></th></tr></thead>
 			<tbody>
@@ -218,7 +222,7 @@
 <section class="card">
 	<h2><span class="hicon"><Icon name="container" size={17} /></span>Registry credentials <span class="muted small">— for pulling Docker images</span></h2>
 	<p class="muted small">Private image registries (e.g. <code>ghcr.io</code>, <code>registry.example.com:5000</code>) — a host, not a URL. For Git repositories use Repository credentials above.</p>
-	{#if regs.length}
+	{#if !loaded}{@render loading('Registry credentials')}{:else if regs.length}
 		<div class="scroll-x"><table>
 			<thead><tr><th>Registry</th><th>Username</th><th>Password</th><th><span class="sr-only">Actions</span></th></tr></thead>
 			<tbody>
@@ -265,7 +269,7 @@
 		secrets are encrypted for its Host Key and the keys covering it, by <code>omegacd secrets init</code>, the Host card's rule and the import;
 		after a change, run <code>omegacd secrets rekey</code> in each repository. Keep one key offline for recovery. This list decides who can
 		<em>read</em> the secrets; who may <em>change</em> them is decided in Git (branch protection, reviews).</p>
-	{#if keys.length}
+	{#if !loaded}{@render loading('Encryption keys')}{:else if keys.length}
 		<div class="scroll-x"><table>
 			<thead><tr><th>Name</th><th>Public key</th><th>Hosts</th><th><span class="sr-only">Actions</span></th></tr></thead>
 			<tbody>
@@ -282,7 +286,7 @@
 				{/each}
 			</tbody>
 		</table></div>
-	{:else}
+	{:else if loaded}
 		<p class="warn small" role="note"><Icon name="alert" size={14} />No keys: only the Hosts can decrypt their secrets, so nobody can edit them and a lost Host loses them. Add yours.</p>
 	{/if}
 	<form onsubmit={saveKey}>
@@ -325,7 +329,7 @@
 			</div>
 		</div>
 	{/if}
-	{#if tokens.length}
+	{#if !loaded}{@render loading('API tokens')}{:else if tokens.length}
 		<div class="scroll-x"><table>
 			<thead><tr><th>Name</th><th>Created</th><th>Last used</th><th><span class="sr-only">Actions</span></th></tr></thead>
 			<tbody>

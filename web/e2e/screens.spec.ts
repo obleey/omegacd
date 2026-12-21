@@ -28,6 +28,22 @@ async function shot(page: Page, name: string) {
 	await page.evaluate(() => document.documentElement.removeAttribute('data-theme'));
 }
 
+/** Holds every request to url until check has run: the page as it is while that loads. */
+async function whileLoading(page: Page, url: string, check: () => Promise<void>) {
+	let release = () => {};
+	const held = new Promise<void>((r) => (release = r));
+	await page.route(url, async (r) => {
+		await held;
+		await r.continue().catch(() => {}); // the page may have moved on, cancelling it
+	});
+	try {
+		await check();
+	} finally {
+		release();
+		await page.unroute(url);
+	}
+}
+
 const cli = (...args: string[]) => execFileSync(env('BIN'), args, { encoding: 'utf8' });
 
 /** Starts an Agent with its own home (its key and state), logging to $T/NAME.log; ui-screens.sh kills it at the end. */
@@ -103,6 +119,23 @@ test('every screen in every state', async ({ page, request }) => {
 	await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
 	await expect(page.getByText('Private Git Repositories')).toBeVisible();
 	await shot(page, 'settings');
+
+	// --- while things load: says so, never "none yet" before it knows (M8-01)
+	await whileLoading(page, '**/api/settings/hosts', async () => {
+		await page.goto('/hosts');
+		await expect(page.getByLabel('Loading Hosts')).toBeVisible();
+		expect(await page.getByText('No Hosts yet').count()).toBe(0);
+		await shot(page, 'hosts-loading');
+		await page.goto('/apps/new');
+		await expect(page.getByText('Loading Hosts…')).toBeVisible();
+		expect(await page.getByText('No Hosts yet').count()).toBe(0);
+	});
+	await whileLoading(page, '**/api/settings/encryption-keys', async () => {
+		await page.goto('/settings');
+		await expect(page.getByLabel('Loading Encryption keys')).toBeVisible();
+		expect(await page.getByText('No keys:').count()).toBe(0);
+		await shot(page, 'settings-loading');
+	});
 
 	// --- a Host: invited, its Agent waiting for approval, approved
 	const invite = cli('host', 'add', 'edge').match(/omegacd-invite-[0-9a-f]+/)![0];
