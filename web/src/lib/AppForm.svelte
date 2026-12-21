@@ -52,6 +52,7 @@
 	let workDirMoved = $derived(editing && (init?.workDir ?? '') !== workDir.trim());
 	let hosts = $state<string[]>(init?.host ? [init.host] : []);
 	let hostsLoaded = $state(false);
+	let hostsErr = $state('');
 	onMount(() => {
 		get<HostView[]>('/settings/hosts')
 			.then((hs) => {
@@ -59,7 +60,7 @@
 				// there is no default Host (Q104): preselect the first
 				if (!init?.host && hosts.length && !hosts.includes(host)) host = hosts[0];
 			})
-			.catch(() => {}) // the select keeps the current Host
+			.catch((e) => (hostsErr = errMsg(e))) // the select keeps the current Host; the hint says what failed
 			.finally(() => (hostsLoaded = true));
 	});
 	let error = $state('');
@@ -286,12 +287,13 @@ prune: false</pre>
 	<div class="field">
 		<label for="f-host">Host</label>
 		<select id="f-host" bind:value={host} disabled={editing} required>
-			{#if !hosts.length}<option value="" disabled>{hostsLoaded ? 'no Hosts yet' : 'Loading…'}</option>{/if}
+			{#if !hosts.length}<option value="" disabled>{!hostsLoaded ? 'Loading…' : hostsErr ? 'the Hosts didn\'t load' : 'no Hosts yet'}</option>{/if}
 			{#each hosts as h (h)}<option value={h}>{h}</option>{/each}
 		</select>
 		<span class="hint">
 			{#if editing}To move the Application to another Host, delete and recreate it.
 			{:else if !hostsLoaded}Loading Hosts…
+			{:else if hostsErr}<span style="color: var(--red)">The Hosts didn't load: {hostsErr}. Reload the page to try again.</span>
 			{:else if !hosts.length}No Hosts yet: <a href="/hosts?add">Add a Host</a> first.
 			{:else}The Host whose Agent deploys it.{/if}
 		</span>

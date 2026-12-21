@@ -1,6 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 
-// Browser tests against a running OmegaCD (Q486): test/e2e/ui-toasts.sh starts it and sets OMEGACD_SERVER.
+// Browser tests against a running OmegaCD (Q486): test/e2e/ui-toasts.sh and ui-screens.sh start it, set OMEGACD_SERVER
+// and run their own spec.
 export default defineConfig({
 	testDir: 'e2e',
 	timeout: 120_000,

@@ -508,17 +508,19 @@ the Agent printed, and **Approve**. **Cancel** removes the Host with its invite 
 meanwhile); **Close** leaves it waiting for its Agent. Agents connect over https only: open OmegaCD at the address they reach it at.
 Each Host then has a card, live: online or last seen, its Agent's version (flagged **outdated** when older than
 OmegaCD), engine and rootless, OS/arch, its Applications (each a link, with a dot in its status color, grouped by the App of Apps that declares them), its key's fingerprint and its Host Key with its `.sops.yaml`
-rule to copy; and **Rotate key**, **Allowlist…** (showing the address its Agent last connected from), **Rename…**
+rule to copy; and **Rotate key** (once approved), **Allowlist…** (showing the address its Agent last connected from), **Rename…**
 (only while no Application uses it), **Revoke**, and for a locked Host both connections with **Unlock**.
 
+![A Host's card: online, approved, its Agent and engine, its Applications, its key and Host Key](assets/screenshots/hosts.png)
+
 Wherever an Application shows (its tile, its row, its page), its Host's name comes with its engine
-(`obleey-macbook · Docker 29.8.2`), and badges say what needs attention: **Host offline**, **Agent outdated**,
-**Rolled back on the Host** (with `omegacd agent rollback`) and **Sync queued**; each tooltip says what it means and
+(`obleey-macbook · Docker 29.8.2`), and badges say what needs attention: **Host offline** (or **Host locked**), **Agent outdated**,
+**Rolled back on the Host** (with `omegacd agent rollback`) and **Sync waiting**; each tooltip says what it means and
 what to do. The tiles are one grid, as in Argo CD: an App of Apps is a tile with its child count, and each child names
 it (**↳ platform**).
 
 While a Host is offline its Applications show what its Agent last reported, dimmed and "as of" when, with since when
-the Host is offline; a Sync waits for it (**Sync queued**) and is cancelled with **Cancel** on the Last Sync card or in
+the Host is offline; a Sync waits for it (**Sync waiting**) and is cancelled with **Cancel** on the Last Sync card or in
 History, or `omegacd app cancel NAME`. Logs come only from the Agent: OmegaCD stores none. A container's uptime
 ("Up 2 h 14 min", "Exited (1) 5 min ago") counts on live from the start time its Agent reports.
 

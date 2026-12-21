@@ -21,3 +21,15 @@ and checks each finding; `OMEGACD_SCREENSHOTS=DIR bash test/e2e/run.sh ui-screen
 
 New states, with no before: `*-error` and `error-me` (what failed to load, with Try again), `app-logs-disconnected`
 (Reconnect), `hosts-loading` and `settings-loading`, `settings-key-delete` (the UI's own dialog, not the browser's).
+
+Looked at and left as they are:
+
+- **Syncing** stays a Sync Status filter chip: not a Sync Status in GLOSSARY.md, but the one way to find what is
+  syncing now.
+- The log stream's own **Disconnected** (and "Connecting…" while a quiet container sends nothing): it is the stream's
+  state, not a Host's, so Q515's Offline doesn't apply.
+- "Remove containers" in the Delete dialog and the Prune hint: containers are removed, credentials, keys and tokens
+  deleted (Q516).
+- Colours and animations: one colour per status in both themes from `status.ts`, animations off with reduced motion;
+  the faint zero-count chips in the dark theme are contrast, M8-02's.
+- Commands in running text (`omegacd secrets rekey`) stay lowercase: they are what you type.

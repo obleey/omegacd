@@ -28,6 +28,7 @@ OMEGACD_ADDR=127.0.0.1:18080 OMEGACD_DATA=$T/data OMEGACD_AGE_KEY_FILE=$T/age.ke
   "$BIN" > "$T/server.log" 2>&1 &
 SRV=$!
 for _ in $(seq 50); do curl -sf $API/version >/dev/null && break; sleep 0.2; done
+curl -sf $API/version >/dev/null || { echo "FAIL  the Control Plane didn't start"; tail -20 "$T/server.log"; exit 1; }
 admin_login "$API" "$T/data"
 
 printf 'services:\n  web:\n    image: busybox:1.36\n    command: ["sleep", "3600"]\n' > "$REPO/good/compose.yaml"

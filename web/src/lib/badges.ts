@@ -1,5 +1,5 @@
-// Badges about an Application's Host (M5-03, Q39): its engine, offline, Agent outdated; and the Application's own
-// rolled back on the Host and queued Sync. Each with a tooltip saying what it means and what to do.
+// Badges about an Application's Host (M5-03, Q39): its engine, locked or offline, Agent outdated; and the Application's own
+// rolled back on the Host and Sync waiting for its Host. Each with a tooltip saying what it means and what to do.
 import type { AppView, HostView } from './api.ts';
 
 export type HostBadge = { status: string; text: string; title: string };

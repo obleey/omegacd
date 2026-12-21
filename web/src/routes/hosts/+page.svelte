@@ -3,6 +3,7 @@
 	// Q161), kept live (Q153).
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
+	import { replaceState } from '$app/navigation';
 	import { ago, api, enc, errMsg, get, type EncryptionKey, type HostView } from '#lib/api.ts';
 	import AddHost from '#lib/AddHost.svelte';
 	import Badge from '#lib/Badge.svelte';
@@ -23,14 +24,17 @@
 	let adding = $state(false);
 	let keys = $state<EncryptionKey[]>([]); // the people's keys each Host's rule gets too (Q190)
 	onMount(() => {
-		// New Application links here when there is no Host yet: open Add Host at once
-		if (page.url.searchParams.has('add')) adding = true;
+		// New Application links here when there is no Host yet: open Add Host at once, once (a reload doesn't again)
+		if (page.url.searchParams.has('add')) {
+			adding = true;
+			replaceState('/hosts', {});
+		}
 		load();
 	});
 	function load() {
 		error = '';
 		loadHosts().catch((e) => (error = errMsg(e)));
-		get<EncryptionKey[]>('/settings/encryption-keys').then((k) => (keys = k ?? [])).catch((e) => (error = errMsg(e)));
+		get<EncryptionKey[]>('/settings/encryption-keys').then((k) => (keys = k ?? [])).catch((e) => (error = `The people's keys didn't load: ${errMsg(e)}`));
 	}
 	let hosts = $derived(Object.values(live.hosts).sort((a, b) => a.name.localeCompare(b.name)));
 	// a Host's rule covers its Applications' folders (Q367); an App of Apps has no files of its own
@@ -292,7 +296,8 @@
 	.head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.2rem; }
 	.warn { color: var(--yellow); display: flex; align-items: flex-start; gap: 0.4rem; margin: 0.4rem 0 0; }
 	.sub { margin: 0.15rem 0 0; max-width: 70ch; }
-	.grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 24rem), 1fr)); }
+	/* a card wide enough for its footer on one row (Rotate key, Allowlist…, Rename…, Revoke) */
+	.grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 30rem), 1fr)); }
 	/* the status bar on the left, as an Application's tile has */
 	.host { display: grid; gap: 0.8rem; align-content: start; min-width: 0; position: relative; overflow: hidden; padding-left: 1.4rem;
 		transition: transform 0.2s var(--ease), box-shadow 0.2s, border-color 0.2s; }

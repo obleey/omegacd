@@ -113,6 +113,7 @@ test('every screen in every state', async ({ page, request }) => {
 	await expect(page.getByRole('heading', { name: 'New Application' })).toBeVisible();
 	await shot(page, 'app-new-no-hosts');
 	await page.getByRole('link', { name: 'Add a Host' }).click(); // not a dead end: the way to a Host, its dialog open
+	await expect(page).toHaveURL(/\/hosts$/); // once: a reload doesn't open it again
 	await expect(page.getByRole('dialog', { name: 'Add Host' })).toBeVisible();
 	await page.keyboard.press('Escape');
 	await page.goto('/settings');
@@ -164,12 +165,19 @@ test('every screen in every state', async ({ page, request }) => {
 	await logHas('edge', 'connected to the Control Plane, approved');
 	await expect(card.getByText('Approved')).toBeVisible();
 	await expect(card.getByText('Online', { exact: true })).toBeVisible(); // a Host is Online or Offline (Q515)
+	// an approved Host's footer on one row too, at the desktop sizes (1440: three cards a row, the narrowest)
+	const before = page.viewportSize()!;
+	await page.setViewportSize({ width: 1440, height: 900 });
+	const approvedTops = await card.locator('footer button').evaluateAll((bs) => bs.map((b) => Math.round(b.getBoundingClientRect().top)));
+	expect(new Set(approvedTops).size, JSON.stringify([await card.locator("footer button").evaluateAll((bs) => bs.map((b) => [b.textContent, Math.round(b.getBoundingClientRect().top), Math.round(b.getBoundingClientRect().width)])), await card.evaluate((c) => c.getBoundingClientRect().width)])).toBe(1);
+	await page.setViewportSize(before);
 	await expect(page.getByText('The machines your Applications run on.')).toBeVisible(); // Hosts, not servers
 	await expect(page.locator('.conn')).toHaveText('Live');
 	// the version on one line, however long a development build's (the whole one in its tooltip)
 	const version = page.locator('a.version');
 	expect((await version.boundingBox())!.height).toBeLessThan(20);
-	expect(await version.getAttribute('title')).toContain(await version.innerText());
+	const full = ((await (await request.get('/api/version')).json()) as { version: string }).version;
+	expect(await version.getAttribute('title')).toContain(full); // the whole one, however it's cut
 	await shot(page, 'hosts');
 
 	// --- Settings with an API token and a person's key: deleting either asks in the UI's own dialog (Q516)
@@ -194,7 +202,7 @@ test('every screen in every state', async ({ page, request }) => {
 	await page.goto('/');
 	await expect(page.getByRole('link', { name: 'good', exact: true })).toBeVisible();
 	await shot(page, 'apps-new');
-	for (const a of ['good', 'bad']) await request.post(`/api/apps/${a}/sync`, { headers: auth, data: {} });
+	for (const a of ['good', 'bad']) expect((await request.post(`/api/apps/${a}/sync`, { headers: auth, data: {} })).ok()).toBe(true);
 	await expect(lastSync(page, 'good', 'Succeeded')).toBeVisible();
 	await expect(lastSync(page, 'bad', 'Failed')).toBeVisible();
 	await shot(page, 'apps');
@@ -237,7 +245,9 @@ test('every screen in every state', async ({ page, request }) => {
 	await expect(page.getByRole('tabpanel').getByText('Disconnected')).toBeVisible();
 	await shot(page, 'app-logs-disconnected');
 	await page.unroute('**/api/apps/good/logs/**');
+	const again = page.waitForRequest('**/api/apps/good/logs/**');
 	await page.getByRole('tabpanel').getByRole('button', { name: 'Reconnect' }).click();
+	await again; // the stream asked for again (a quiet container sends nothing to show it's back)
 	await expect(page.getByRole('tabpanel').getByText('Disconnected')).toHaveCount(0);
 	await page.getByRole('button', { name: 'Sync', exact: true }).click();
 	await expect(page.getByRole('dialog').getByRole('button', { name: 'Sync', exact: true })).toBeVisible(); // not Synchronize
@@ -284,13 +294,13 @@ test('every screen in every state', async ({ page, request }) => {
 	await page.goto('/apps/good');
 	await expect(page.getByRole('heading', { name: 'good', exact: true })).toBeVisible();
 	await shot(page, 'app-host-offline');
-	await request.post('/api/apps/good/sync', { headers: auth, data: {} });
+	expect((await request.post('/api/apps/good/sync', { headers: auth, data: {} })).ok()).toBe(true);
 	await page.goto('/');
 	await expect(lastSync(page, 'good', 'Waiting')).toBeVisible();
 	await expect(page.locator('article.tile', { has: page.getByRole('link', { name: 'good', exact: true }) }).getByText('Sync waiting')).toBeVisible();
 	await shot(page, 'apps-sync-waiting');
 	await page.goto('/apps/good');
-	await expect(page.getByText('Waiting').first()).toBeVisible();
+	await expect(page.getByRole('region', { name: 'Last Sync' }).locator('[title="Last Sync Operation: Waiting"]')).toBeVisible();
 	await shot(page, 'app-sync-waiting');
 	cli('app', 'cancel', 'good');
 	edge = agent('edge', home);
@@ -354,4 +364,10 @@ test('every screen in every state', async ({ page, request }) => {
 	await tryAgain(/\/api\/apps(\/good)?$/, '/apps/good', () => expect(page.getByRole('heading', { name: 'good', exact: true })).toBeVisible(), 'app-error');
 	await tryAgain('**/api/settings/hosts', '/hosts', () => expect(card).toBeVisible(), 'hosts-error');
 	await tryAgain('**/api/settings/tokens', '/settings', () => expect(page.getByRole('heading', { name: 'API tokens' })).toBeVisible(), 'settings-error');
+	// New Application whose Host list failed: it says so, never "No Hosts yet"
+	await page.route('**/api/settings/hosts', (r) => r.fulfill({ status: 500, json: { error: 'the database is busy' } }));
+	await page.goto('/apps/new');
+	await expect(page.getByText("The Hosts didn't load: the database is busy")).toBeVisible();
+	expect(await page.getByText('No Hosts yet').count()).toBe(0);
+	await page.unroute('**/api/settings/hosts');
 });
