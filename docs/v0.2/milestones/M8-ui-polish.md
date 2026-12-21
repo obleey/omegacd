@@ -3,7 +3,7 @@
 Make it feel finished, then ship v0.2.0, the only release (Q489). The toasts (M8-07) go first (Q485).
 
 ### M8-01 · UX pass over every screen
-**Status:** in progress (feat/m8-01-ux-pass)
+**Status:** done (2026-12-21, PR #211)
 **Depends on:** M5-04
 
 Walk every screen with real Agents: empty states, loading, errors, offline, locked, queued; wording consistent with
@@ -33,7 +33,7 @@ re-renders.
 apps), measured against a test-only load tool under `test/` that simulates the Agents (Q512).
 
 ### M8-04 · Visual consistency
-**Status:** in progress (feat/m8-01-ux-pass): done with M8-01 (Q514)
+**Status:** done (2026-12-21, PR #211, with M8-01: Q514)
 **Depends on:** M8-01
 
 Badges, colors, spacing and animations consistent in both themes, Catppuccin's Latte and Mocha (Q513); new README
