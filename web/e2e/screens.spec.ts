@@ -191,6 +191,11 @@ test('every screen in every state', async ({ page, request }) => {
 	await expect(lastSync(page, 'good', 'Succeeded')).toBeVisible();
 	await expect(lastSync(page, 'bad', 'Failed')).toBeVisible();
 	await shot(page, 'apps');
+	// every Application is counted once in each filter group: a Health of Unknown too, apart from the Sync Status
+	const sums = await page.locator('.summary [role=group]').evaluateAll((gs) =>
+		gs.map((g) => [...g.querySelectorAll('.count')].reduce((s, c) => s + Number(c.textContent), 0))
+	);
+	expect(sums).toEqual([2, 2]);
 
 	await page.goto('/apps/good');
 	await expect(page.getByRole('heading', { name: 'good', exact: true })).toBeVisible();
