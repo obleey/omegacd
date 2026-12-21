@@ -78,7 +78,7 @@ and `sops` on a laptop.
 | 17b | Caddy `cloudflare-dns` (M7-12, Q406, Q410) | the same internal name, `OMEGACD_TLS=cloudflare-dns` with a Cloudflare token | a Let's Encrypt certificate for a name that resolves only inside; no challenge record left; nothing to install anywhere | ✅ 2026-12-20, rc.9 |
 | 17c | A proxy on this machine (M7-12, Q410) | nginx from apt, `OMEGACD_PROXY=external`, `OMEGACD_PROXY_AT=host`, the README's config | UI, CLI and Agents through it; only the network's gateway trusted, a forged `X-Forwarded-For` ignored | ✅ 2026-12-20, rc.9 (a Let's Encrypt wildcard) |
 | 17d | A proxy on another machine (M7-12, Q410) | Traefik in Kubernetes (Gateway API) to `OMEGACD_PROXY_AT=machine`; the proxy moved to another node | UI, CLI and Agents through it; with every node in `OMEGACD_PROXY_IP` the client's address kept wherever it runs (Q501) | ✅ 2026-12-20, rc.9; findings 80–82 (#62) |
-| 17e | Placement switches (Q502, Q505) | on one server: Caddy → `host` → `machine` with two proxy addresses, `install.sh` each time | each switch comes up with every Application known (the Source Server reachable), the right addresses trusted | |
+| 17e | Placement switches (Q502, Q505) | on one server: Caddy → `host` → `machine` with two proxy addresses, `install.sh` each time | each switch comes up with every Application known (the Source Server reachable), the right addresses trusted | ✅ 2026-12-21, v0.2.0-rc.10, one Hetzner server (Debian 13): Caddy (internal CA) → `host` (nginx here) → `machine` (nginx in a network namespace on a bridge, two addresses), an Agent and `examples/hello` Synced/Healthy after each, the real client logged through the proxy; finding 83 (Q508, Q509, issue #62) |
 
 ## Real-world checklist (v0.1, deprecated)
 
