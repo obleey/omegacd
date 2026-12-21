@@ -198,6 +198,13 @@ test('every screen in every state', async ({ page, request }) => {
 	const note = page.getByText("(the Host's)", { exact: true });
 	await expect(note).toBeVisible();
 	expect((await note.boundingBox())!.height).toBeLessThan(24);
+	// at a phone's width: the status panels one under another, all one width; every tab in view without scrolling
+	const desktop = page.viewportSize()!;
+	await page.setViewportSize({ width: 390, height: 844 });
+	const lefts = await page.locator('.panels > *').evaluateAll((ps) => ps.map((p) => Math.round(p.getBoundingClientRect().left)));
+	expect(new Set(lefts).size).toBe(1); // stacked, not two and one left over
+	expect(await page.getByRole('tablist').evaluate((t) => t.scrollWidth <= t.clientWidth)).toBe(true);
+	await page.setViewportSize(desktop);
 	for (const tab of ['Resources', 'Diff', 'History', 'Logs']) {
 		await page.getByRole('tab', { name: tab }).click();
 		await expect(page.getByRole('tabpanel')).toBeVisible();

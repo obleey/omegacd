@@ -509,7 +509,9 @@
 	#panel { border-top-left-radius: 0; min-height: 200px; }
 	@media (max-width: 640px) {
 		.meta .wide { grid-column: auto; }
-		.panels { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.6rem; }
+		.panels { grid-template-columns: 1fr; gap: 0.6rem; } /* stacked: three in two columns left one alone */
+		.tabs { gap: 0; }
+		.tab { padding: 0.45rem 0.55rem; } /* all four in view at a phone's width */
 		.panel { padding: 0.65rem 0.8rem; }
 		.actions { width: 100%; }
 		.actions > :global(*) { flex: 1 1 auto; }
