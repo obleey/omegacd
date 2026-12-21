@@ -118,6 +118,12 @@ test('every screen in every state', async ({ page, request }) => {
 	await page.goto('/settings');
 	await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
 	await expect(page.getByText('Private Git Repositories')).toBeVisible();
+	// one spacing between every card's heading and what follows it (M8-04, found on 2026-11-22)
+	const gaps = await page.locator('section.card > h2').evaluateAll((hs) =>
+		hs.map((h) => Math.round(h.nextElementSibling!.getBoundingClientRect().top - h.getBoundingClientRect().bottom))
+	);
+	expect(new Set(gaps).size).toBe(1);
+	expect(gaps[0]).toBeGreaterThanOrEqual(10);
 	await shot(page, 'settings');
 
 	// --- while things load: says so, never "none yet" before it knows (M8-01)
@@ -188,10 +194,22 @@ test('every screen in every state', async ({ page, request }) => {
 
 	await page.goto('/apps/good');
 	await expect(page.getByRole('heading', { name: 'good', exact: true })).toBeVisible();
+	// the work dir's note apart from the path, so a long path never breaks it mid-word
+	const note = page.getByText("(the Host's)", { exact: true });
+	await expect(note).toBeVisible();
+	expect((await note.boundingBox())!.height).toBeLessThan(24);
 	for (const tab of ['Resources', 'Diff', 'History', 'Logs']) {
 		await page.getByRole('tab', { name: tab }).click();
 		await expect(page.getByRole('tabpanel')).toBeVisible();
 		await shot(page, `app-${tab.toLowerCase()}`);
+		if (tab === 'History') {
+			// a row's text in one size: the trigger stood out larger than the message and time beside it
+			const row = page.getByRole('tabpanel').locator('tbody tr').first();
+			await expect(row).toBeVisible();
+			const sizes = await row.locator('td:not(.mono):not(.right):not(:has(.badge))')
+				.evaluateAll((tds) => tds.filter((td) => td.textContent?.trim()).map((td) => getComputedStyle(td).fontSize));
+			expect(new Set(sizes).size).toBe(1);
+		}
 	}
 	// the log stream cut: a way to start it again
 	await page.route('**/api/apps/good/logs/**', (r) => r.abort());

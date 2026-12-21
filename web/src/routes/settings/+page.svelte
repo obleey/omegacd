@@ -364,11 +364,11 @@
 <style>
 	.sub { margin: 0.15rem 0 1.2rem; }
 	section { margin-bottom: 1.2rem; }
-	h2 { display: flex; align-items: center; gap: 0.6rem; }
+	h2 { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.75rem; } /* one heading-to-text spacing in every card */
 	.hicon { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; color: var(--accent); background: color-mix(in srgb, var(--accent) 13%, transparent); }
 	form h3 { padding-top: 1rem; border-top: 1px dashed var(--border); }
 	tbody tr:hover { background: color-mix(in srgb, var(--surface0) 35%, transparent); }
-	section > p { margin: 0.2rem 0 0.8rem; }
+	section > p { margin: 0 0 0.8rem; }
 	h3 { margin: 1.2rem 0 0.6rem; }
 	.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0 1rem; }
 	.right { text-align: right; white-space: nowrap; }
