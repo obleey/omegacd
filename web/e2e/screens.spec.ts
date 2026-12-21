@@ -9,7 +9,7 @@ const env = (k: string) => process.env[k] ?? '';
 const auth = { Authorization: `Bearer ${env('OMEGACD_TOKEN')}` };
 const T = env('T');
 
-test.use({ reducedMotion: 'reduce' }); // shots without half-finished animations
+test.use({ reducedMotion: 'reduce', actionTimeout: 30_000 }); // shots without half-finished animations; a missing button fails in 30 s, not at the test's end
 
 /** Shoots the page as it is: light and dark at the desktop size, then light at a phone's width. */
 async function shot(page: Page, name: string) {
@@ -125,6 +125,23 @@ test('every screen in every state', async ({ page, request }) => {
 	await expect(page.getByText('The machines your Applications run on.')).toBeVisible(); // Hosts, not servers
 	await expect(page.locator('.conn')).toHaveText('Live');
 	await shot(page, 'hosts');
+
+	// --- Settings with an API token and a person's key: deleting either asks in the UI's own dialog (Q516)
+	expect((await request.post('/api/settings/tokens', { headers: auth, data: { name: 'ci' } })).ok()).toBe(true);
+	const recipient = cli('keygen', '--out', '-').match(/age1[a-z0-9]+/)![0];
+	const putKey = await request.put('/api/settings/encryption-keys/miha', { headers: auth, data: { recipient, allHosts: true, hosts: [] } });
+	expect(putKey.ok()).toBe(true);
+	await page.goto('/settings');
+	const keyRow = page.getByRole('row', { name: /miha/ });
+	await keyRow.getByRole('button', { name: 'Delete' }).click(); // Delete, as for credentials and tokens
+	await expect(page.getByRole('dialog', { name: 'Delete the key miha?' })).toContainText('omegacd secrets rekey');
+	await shot(page, 'settings-key-delete');
+	await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+	await expect(keyRow).toBeVisible();
+	const tokenRow = page.getByRole('row', { name: /\bci\b/ });
+	await tokenRow.getByRole('button', { name: 'Delete' }).click();
+	await page.getByRole('dialog', { name: 'Delete the token “ci”?' }).getByRole('button', { name: 'Delete' }).click();
+	await expect(tokenRow).toHaveCount(0);
 
 	// --- Applications: one synced, one failed
 	for (const a of ['good', 'bad']) cli('app', 'create', a, '--repo', env('REPO'), '--path', a, '--host', 'edge');

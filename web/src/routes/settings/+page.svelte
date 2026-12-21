@@ -7,6 +7,7 @@
 	import { display, setDateFormat } from '#lib/display.svelte.ts';
 	import Icon from '#lib/Icon.svelte';
 	import LoadError from '#lib/LoadError.svelte';
+	import Dialog from '#lib/Dialog.svelte';
 	import { toastError } from '#lib/toast.svelte.ts';
 
 	let repos = $state<RepoCredential[]>([]);
@@ -81,8 +82,15 @@
 		e.preventDefault();
 		if (await run(() => save('registry-credentials', regForm))) regForm = blankReg();
 	}
+	// Deleting a credential, key or token asks first, in the UI's own dialog (Q516).
+	let asking = $state<{ title: string; body?: string; go: () => void } | null>(null);
+	let askOpen = $state(false);
+	function ask(title: string, go: () => void, body?: string) {
+		asking = { title, body, go };
+		askOpen = true;
+	}
 	function del(kind: string, id: number, what: string) {
-		if (confirm(`Delete ${what}?`)) run(() => api('DELETE', `/settings/${kind}/${id}`));
+		ask(`Delete ${what}?`, () => run(() => api('DELETE', `/settings/${kind}/${id}`)));
 	}
 	async function saveKey(e: SubmitEvent) {
 		e.preventDefault();
@@ -91,8 +99,11 @@
 		if (await run(() => api('PUT', `/settings/encryption-keys/${enc(k.name.trim())}`, body))) keyForm = blankKey();
 	}
 	function delKey(k: EncryptionKey) {
-		if (confirm(`Remove ${k.name}?\n\nFiles stay encrypted for it until omegacd secrets rekey in each repository, and old commits stay readable to it: change the values of the secrets it could read.`))
-			run(() => api('DELETE', `/settings/encryption-keys/${enc(k.name)}`));
+		ask(
+			`Delete the key ${k.name}?`,
+			() => run(() => api('DELETE', `/settings/encryption-keys/${enc(k.name)}`)),
+			'Files stay encrypted for it until omegacd secrets rekey in each repository, and old commits stay readable to it: change the values of the secrets it could read.'
+		);
 	}
 	const covers = (k: EncryptionKey) => (k.allHosts ? 'All Hosts' : k.hosts.join(', ') || 'No Host');
 
@@ -265,7 +276,7 @@
 						<td>{covers(k)}</td>
 						<td class="right">
 							<button onclick={() => (keyForm = { editing: true, name: k.name, recipient: k.recipient, allHosts: k.allHosts, hosts: [...k.hosts] })}>Edit</button>
-							<button class="danger" onclick={() => delKey(k)}>Remove</button>
+							<button class="danger" onclick={() => delKey(k)}>Delete</button>
 						</td>
 					</tr>
 				{/each}
@@ -323,7 +334,7 @@
 						<td>{t.name}</td>
 						<td>{ago(t.createdAt)}</td>
 						<td>{t.lastUsed ? ago(t.lastUsed) : 'Never'}</td>
-						<td class="right"><button class="danger" onclick={() => del('tokens', t.id, `token “${t.name}”`)}>Delete</button></td>
+						<td class="right"><button class="danger" onclick={() => del('tokens', t.id, `the token “${t.name}”`)}>Delete</button></td>
 					</tr>
 				{/each}
 			</tbody>
@@ -335,6 +346,16 @@
 		<button class="primary" type="submit">Create token</button>
 	</form>
 </section>
+
+{#if asking}
+	<Dialog bind:open={askOpen} title={asking.title}>
+		{#if asking.body}<p>{asking.body}</p>{:else}<p>It can't be undone.</p>{/if}
+		{#snippet actions()}
+			<button onclick={() => (askOpen = false)}>Cancel</button>
+			<button class="danger" onclick={() => ((askOpen = false), asking?.go())}><Icon name="trash" size={15} />Delete</button>
+		{/snippet}
+	</Dialog>
+{/if}
 
 <style>
 	.sub { margin: 0.15rem 0 1.2rem; }
