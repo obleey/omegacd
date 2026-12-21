@@ -25,7 +25,7 @@ test('offline (only once enrolled) and outdated, saying what to do', () => {
 	assert.deepEqual(hostBadges(undefined), []);
 });
 
-test("an Application adds rolled back on the Host and a queued Sync to its Host's", () => {
+test("an Application adds rolled back on the Host and a Sync waiting to its Host's", () => {
 	const h = host({ agent });
 	const rolled = app({ rolledBack: true, lastOperation: { trigger: 'host-rollback', phase: 'Succeeded' } as AppView['lastOperation'] });
 	assert.deepEqual(texts(appBadges(rolled, h)), ['Rolled back on the Host']); // the engine is text by the Host's name (Q181)
@@ -33,7 +33,7 @@ test("an Application adds rolled back on the Host and a queued Sync to its Host'
 	assert.deepEqual(texts(appBadges(ui, h)), ['Rolled back']); // through OmegaCD: not the Host's (Q224)
 	assert.deepEqual(texts(appBadges(app({}), host({ agent, status: { name: 'edge', connected: false } }))), ['Host offline']);
 	const queued = app({ lastOperation: { trigger: 'manual', phase: 'Waiting' } as AppView['lastOperation'] });
-	assert.deepEqual(texts(appBadges(queued, undefined)), ['Sync queued']);
+	assert.deepEqual(texts(appBadges(queued, undefined)), ['Sync waiting']); // the phase's name (Q515)
 	assert.deepEqual(appBadges(app({ kind: 'apps' }), h), []);
 });
 

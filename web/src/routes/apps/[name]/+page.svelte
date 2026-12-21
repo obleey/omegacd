@@ -413,12 +413,12 @@
 		</div>
 		{#snippet actions()}
 			<button onclick={() => (syncOpen = false)}>Cancel</button>
-			<button class="primary" onclick={sync}><Icon name="sync" size={15} />Synchronize</button>
+			<button class="primary" onclick={sync}><Icon name="sync" size={15} />Sync</button>
 		{/snippet}
 	</Dialog>
 
 	<Dialog bind:open={delOpen} title="Delete {app.name}?">
-		<p>The Application is removed from omegacd.</p>
+		<p>The Application is removed from OmegaCD.</p>
 		<div class="check">
 			<input id="cascade" type="checkbox" bind:checked={cascade} disabled={forget} />
 			<label for="cascade">Also remove containers and networks</label>
@@ -432,7 +432,7 @@
 				<input id="forget" type="checkbox" bind:checked={forget} />
 				<label for="forget"
 					>Forget it: its Host is gone for good<span class="hint"
-						>Removes it from omegacd only, asking no Agent; any containers are left as they are.</span
+						>Removes it from OmegaCD only, asking no Agent; any containers are left as they are.</span
 					></label
 				>
 			</div>

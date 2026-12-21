@@ -93,7 +93,7 @@
 			<div class="ver"><Version /></div>
 			<div class="foot">
 				<span class="conn small" class:on={live.connected} title={live.connected ? 'Receiving live updates' : 'Live updates disconnected'}>
-					<span class="dot" aria-hidden="true"></span><span class="lbl">{live.connected ? 'Live' : 'Offline'}</span>
+					<span class="dot" aria-hidden="true"></span><span class="lbl">{live.connected ? 'Live' : 'Reconnecting'}</span>
 				</span>
 				<a class="user small" href={pwPath} title="Change password"><Icon name="user" size={15} /><span class="lbl">{live.me.username}</span></a>
 				<ThemeToggle />

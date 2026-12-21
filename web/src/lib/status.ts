@@ -27,8 +27,8 @@ export const statusMeta: Record<string, [Tone, IconName, boolean?]> = {
 	Superseded: ['overlay', 'stop-circle'], // by a newer Sync before the Host came back
 	Deleting: ['yellow', 'trash'], // waiting for its Host's Agent (Q83)
 	// Host connection
-	Connected: ['green', 'check-circle'],
-	Disconnected: ['red', 'x-circle'],
+	Online: ['green', 'check-circle'],
+	Offline: ['red', 'x-circle'],
 	'No Host Key': ['red', 'x-circle'],
 	// Host enrollment (M5-02)
 	Invited: ['overlay', 'clock'],
@@ -43,7 +43,6 @@ export const statusMeta: Record<string, [Tone, IconName, boolean?]> = {
 	'Host offline': ['red', 'x-circle'],
 	'Rolled back on Host': ['yellow', 'undo'],
 	'Rolled back': ['yellow', 'undo'],
-	Queued: ['yellow', 'clock'],
 	// container state
 	running: ['green', 'check-circle'],
 	restarting: ['yellow', 'notch', true],

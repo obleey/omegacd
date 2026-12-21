@@ -128,7 +128,7 @@
 <div class="head">
 	<div>
 		<h1>Hosts</h1>
-		<p class="muted small sub">The servers your Applications run on. Each runs an Agent that connects out to OmegaCD.
+		<p class="muted small sub">The machines your Applications run on. Each runs an Agent that connects out to OmegaCD.
 			Encrypt a Host's secrets for its Host Key and the people's keys covering it (<a href="/settings#encryption-keys">Settings → Encryption keys</a>):
 			copy its rule into <code>.sops.yaml</code>, or run <code>omegacd secrets init --host NAME</code> in your checkout.</p>
 	</div>
@@ -157,7 +157,7 @@
 						{#if seen && seen !== 'online'}<span class="muted small">last seen {ago(seen)}</span>{/if}
 					</div>
 					<div class="row badges">
-						<Badge status={h.status.connected ? 'Connected' : 'Disconnected'} label="Connection" size="sm" />
+						<Badge status={h.status.connected ? 'Online' : 'Offline'} label="Connection" size="sm" />
 						<Badge status={state} label="Enrollment" size="sm" />
 						<HostBadges badges={hostBadges(h).filter((b) => b.status !== 'Host offline')} />
 					</div>

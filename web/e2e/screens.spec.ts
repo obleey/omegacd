@@ -101,6 +101,7 @@ test('every screen in every state', async ({ page, request }) => {
 	await page.keyboard.press('Escape');
 	await page.goto('/settings');
 	await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
+	await expect(page.getByText('Private Git Repositories')).toBeVisible();
 	await shot(page, 'settings');
 
 	// --- a Host: invited, its Agent waiting for approval, approved
@@ -120,6 +121,9 @@ test('every screen in every state', async ({ page, request }) => {
 	cli('host', 'approve', 'edge', logOf('edge').match(/fingerprint=(SHA256:[A-Za-z0-9+/]+)/)![1]);
 	await logHas('edge', 'connected to the Control Plane, approved');
 	await expect(card.getByText('Approved')).toBeVisible();
+	await expect(card.getByText('Online', { exact: true })).toBeVisible(); // a Host is Online or Offline (Q515)
+	await expect(page.getByText('The machines your Applications run on.')).toBeVisible(); // Hosts, not servers
+	await expect(page.locator('.conn')).toHaveText('Live');
 	await shot(page, 'hosts');
 
 	// --- Applications: one synced, one failed
@@ -149,11 +153,11 @@ test('every screen in every state', async ({ page, request }) => {
 	await page.getByRole('tabpanel').getByRole('button', { name: 'Reconnect' }).click();
 	await expect(page.getByRole('tabpanel').getByText('Disconnected')).toHaveCount(0);
 	await page.getByRole('button', { name: 'Sync', exact: true }).click();
-	await expect(page.getByRole('dialog')).toBeVisible();
+	await expect(page.getByRole('dialog').getByRole('button', { name: 'Sync', exact: true })).toBeVisible(); // not Synchronize
 	await shot(page, 'app-sync');
 	await page.keyboard.press('Escape');
 	await page.getByRole('button', { name: 'Delete' }).click();
-	await expect(page.getByRole('dialog')).toBeVisible();
+	await expect(page.getByRole('dialog').getByText('The Application is removed from OmegaCD.')).toBeVisible();
 	await shot(page, 'app-delete');
 	await page.keyboard.press('Escape');
 	await page.goto('/apps/bad');
@@ -184,6 +188,7 @@ test('every screen in every state', async ({ page, request }) => {
 	await expect.poll(() => connected(request)).toBe(false);
 	await page.goto('/hosts');
 	await expect(card.getByText('last seen')).toBeVisible();
+	await expect(card.getByText('Offline', { exact: true })).toBeVisible();
 	await shot(page, 'hosts-offline');
 	await page.goto('/');
 	await expect(page.getByRole('link', { name: 'good', exact: true })).toBeVisible();
@@ -194,6 +199,7 @@ test('every screen in every state', async ({ page, request }) => {
 	await request.post('/api/apps/good/sync', { headers: auth, data: {} });
 	await page.goto('/');
 	await expect(lastSync(page, 'good', 'Waiting')).toBeVisible();
+	await expect(page.locator('article.tile', { has: page.getByRole('link', { name: 'good', exact: true }) }).getByText('Sync waiting')).toBeVisible();
 	await shot(page, 'apps-sync-waiting');
 	await page.goto('/apps/good');
 	await expect(page.getByText('Waiting').first()).toBeVisible();
@@ -237,6 +243,7 @@ test('every screen in every state', async ({ page, request }) => {
 	await page.route('**/api/events*', (r) => r.abort());
 	await page.goto('/');
 	await expect(page.getByText('Reconnecting to OmegaCD')).toBeVisible();
+	await expect(page.locator('.conn')).toHaveText('Reconnecting'); // not Offline: that's a Host's (Q515)
 	await shot(page, 'reconnecting');
 	await page.unroute('**/api/events*');
 

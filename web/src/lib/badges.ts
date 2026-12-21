@@ -34,7 +34,7 @@ export function appBadges(app: AppView, host?: HostView): HostBadge[] {
 			title: `Rolled back${op?.revision ? ` to ${op.revision.slice(0, 7)}` : ''}: Auto-Sync off; ${app.parent ? `its App of Apps ${app.parent} skips it until you Sync it` : 'a Sync to the target Revision ends it'}`
 		}); // Q224
 	if (op?.phase === 'Waiting')
-		out.push({ status: 'Queued', text: 'Sync queued', title: `A Sync waits for Host ${app.host}: it runs when its Agent connects` });
+		out.push({ status: 'Waiting', text: 'Sync waiting', title: `A Sync waits for Host ${app.host}: it runs when its Agent connects` });
 	return out;
 }
 
