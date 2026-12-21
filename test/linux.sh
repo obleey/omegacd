@@ -51,6 +51,7 @@ run() {
     echo "no server omegacd-test-$t: make up in $infra" >&2; return 1
   fi
   on "$t" true 2>/dev/null || { echo "can't reach omegacd-test-$t: make ip in $infra (this Mac's address changed?)" >&2; return 1; }
+  tools "$t" || return 1
   stop "$t"
   # the repository as it is here, built web UI included; not node_modules, binaries, or what tests left
   rsync -a --delete --exclude /web/node_modules/ --exclude /bin/ --exclude /cover/ -e "ssh -F $infra/ssh_config" "$repo/" "omegacd-test-$t:omegacd/"
@@ -60,6 +61,26 @@ run() {
   # a login shell: Go on the PATH; TMPDIR on the server's disk; the user's runtime dir for its rootless Podman
   detached "$t" "export TMPDIR=/tmp XDG_RUNTIME_DIR=/run/user/\$(id -u) ENGINES='$engines'; cd ~/omegacd && $cmd" || return 1
   [ -z "$reboot" ] || reboot "$t"
+}
+
+# tools TARGET: the server's Go, pnpm and Chromium are the ones go.mod and web/package.json name now. Ansible installs
+# them from the repository as it was at make configure, so a bump since (Renovate's) would fail the run an hour in
+tools() {
+  local t=$1 bad
+  bad=$(on "$t" bash -lc '[ "$(go env GOVERSION 2>&1)" = "go$1" ] || echo "Go: $(go env GOVERSION 2>&1), go.mod: go$1"
+    [ "$(pnpm --version 2>&1)" = "$2" ] || echo "pnpm: $(pnpm --version 2>&1), web/package.json: $2"
+    case $3 in "" | *[!0-9.]*) echo "Playwright: \"$3\" in web/package.json, not an exact version"; exit 0 ;; esac
+    d=$(npx -y "playwright@$3" install --dry-run chromium 2>&1 | sed -n "s/.*Install location: *//p")
+    [ -n "$d" ] || echo "Playwright $3: no install locations from npx"
+    for p in $d; do [ -d "$p" ] || echo "Playwright $3: no $p"; done' _ \
+    "$(sed -n 's/^go //p' "$repo/go.mod")" \
+    "$(sed -n 's/.*"packageManager": "pnpm@\([^"+]*\)[^"]*".*/\1/p' "$repo/web/package.json")" \
+    "$(sed -n 's/.*"@playwright\/test": "\([^"]*\)".*/\1/p' "$repo/web/package.json")" 2>&1) || bad="$bad${bad:+
+}can't check its tools"
+  [ -z "$bad" ] && return 0
+  echo "=== $t: set up for another version of this repository: make configure in $infra" >&2
+  echo "$bad" | sed 's/^/  /' >&2
+  return 1
 }
 
 # reach TARGET: waits for the target's ssh however long it takes, saying so every 10 minutes (Ctrl-C stops it): the run
