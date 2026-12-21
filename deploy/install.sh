@@ -195,22 +195,28 @@ https() {
 	[ -z "$CA" ] || bold "Its CA is $OMEGACD_DIR/ca.pem, SHA-256 fingerprint $(fingerprint_of "$CA"): give it to browsers; each Host's Agent gets it too, Add Host says how (Q407)."
 }
 
+# proxy_configs: ready lines for the common proxies, forwarding to TARGET (Q416, on another machine too: Q508)
+proxy_configs() {
+	bold "Point your proxy at $TARGET, passing WebSockets (the Agents' connection and the UI's live view), for instance:"
+	# shellcheck disable=SC2016 # nginx's variables, printed as they are
+	say '  nginx:   location / { proxy_pass '"$TARGET"'; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $http_connection; proxy_set_header Host $host; proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for; proxy_set_header X-Forwarded-Proto $scheme; proxy_read_timeout 1h; proxy_buffering off; }'
+	say "  Caddy:   ${OMEGACD_DOMAIN:-omegacd.example.com} { reverse_proxy ${TARGET#http://} }"
+	say "  Traefik: a file provider's service, loadBalancer.servers url $TARGET (README -> Reverse proxy has all three in full)"
+}
+
 # external_next: what a proxy of yours forwards to, and who OmegaCD then trusts to name a client (Q412-Q414); TARGET is
 # that address, for https's hints
 external_next() {
 	case $OMEGACD_PROXY_AT in
 	machine)
 		TARGET=http://$OMEGACD_BIND:$OMEGACD_PORT
-		bold "Point your proxy at $TARGET; OmegaCD trusts its X-Forwarded-For from $OMEGACD_PROXY_IP alone."
+		proxy_configs
+		bold "OmegaCD trusts its X-Forwarded-For from $OMEGACD_PROXY_IP alone."
 		warn "Between the proxy and OmegaCD it is plain http: keep that network private (Q418)."
 		;;
 	host)
 		TARGET=http://127.0.0.1:$OMEGACD_PORT
-		bold "Point your proxy at $TARGET, passing WebSockets (the Agents' connection and the UI's live view), for instance:"
-		# shellcheck disable=SC2016 # nginx's variables, printed as they are
-		say '  nginx:   location / { proxy_pass '"$TARGET"'; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $http_connection; proxy_set_header Host $host; proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for; proxy_set_header X-Forwarded-Proto $scheme; proxy_read_timeout 1h; proxy_buffering off; }'
-		say "  Caddy:   ${OMEGACD_DOMAIN:-omegacd.example.com} { reverse_proxy 127.0.0.1:$OMEGACD_PORT }"
-		say "  Traefik: a file provider's service, loadBalancer.servers url $TARGET (README -> Reverse proxy has all three in full)"
+		proxy_configs
 		warn "OmegaCD trusts X-Forwarded-For from its network's gateway, where Docker forwards the port from: any process on this machine can name a client to it (Q413)."
 		;;
 	container)
