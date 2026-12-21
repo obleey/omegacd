@@ -1729,3 +1729,7 @@ the private CA. Grilled on 2026-12-20, every answer the recommendation:
 - **Q506** (refines Q478) Row 15, a week of normal use, is passed on the real-world stack's run 2026-12-15 → 12-20
   (4.7 days, rc.6 → rc.9 through Git, no error but that day's deliberate tests), by the maintainer's call, not on the
   final rc; the machines are then torn down (rw-cp, rw-host, the gate's four).
+- **Q507** (refines Q486) Renovate leaves `@playwright/test` alone (`renovate.json`): its version is nix's
+  `playwright-driver`'s, whose browsers the Mac uses, and testinfra's Chromium follows it; it moves by hand, with
+  nix-config's bump and a `make configure` of the gate's servers. Renovate's 1.66.1 (#206) broke both, found by the gate
+  on main before rc.10; put back to 1.65.2.

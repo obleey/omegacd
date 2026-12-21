@@ -51,6 +51,13 @@
       "internalChecksFilter": "strict"
     },
     {
+      "description": "Playwright is pinned to nix's playwright-driver, whose browsers the Mac uses (Q486): bumped by hand with nix-config's, never by Renovate",
+      "matchPackageNames": [
+        "@playwright/test"
+      ],
+      "enabled": false
+    },
+    {
       "description": "CI actions: minor/patch/digest merged automatically once CI passes; majors wait for review",
       "matchManagers": [
         "github-actions"
