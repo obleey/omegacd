@@ -169,19 +169,19 @@ With `proxy/caddy.yaml`, `OMEGACD_TLS` in `.env` says how Caddy gets the certifi
 | `OMEGACD_TLS` | The certificate | It needs |
 |---|---|---|
 | `public` (default) | Let's Encrypt's (ZeroSSL's besides), over ports 80 and 443; your company's ACME server instead with `OMEGACD_ACME_CA`, its directory URL | the name pointing at this machine, ports 80 and 443 open to the internet |
-| `cloudflare-dns` | Let's Encrypt's, proven through Cloudflare's DNS: no inbound port, so a name on an internal address works too | the zone on Cloudflare; `CLOUDFLARE_API_TOKEN` in `.env`, a token from My Profile → API Tokens with Zone → DNS → Edit on that zone alone; `COMPOSE_FILE` with `proxy/caddy-cloudflare-dns.yaml`, which runs `ghcr.io/obleey/omegacd-caddy` (Caddy with [caddy-dns/cloudflare](https://github.com/caddy-dns/cloudflare), built by each release, its digest pinned by that release's `install.sh` and listed in its `SHA256SUMS`) |
-| `internal` | Caddy's own CA's: for a name only your network knows (`omegacd.home.lan`) | nothing; browsers and Agents trust the CA once given its root, which `install.sh` saves as `ca.pem` next to `compose.yaml` |
+| `cloudflare-dns` | Let's Encrypt's, proven through Cloudflare's DNS: no inbound port, so a name only your network knows gets a public certificate too: nothing to install on any browser, CLI or Agent, the choice when you have a domain on Cloudflare (`install.sh` suggests it for a name that doesn't resolve on the internet) | the zone on Cloudflare; `CLOUDFLARE_API_TOKEN` in `.env`, a token from My Profile → API Tokens with Zone → DNS → Edit on that zone alone; `COMPOSE_FILE` with `proxy/caddy-cloudflare-dns.yaml`, which runs `ghcr.io/obleey/omegacd-caddy` (Caddy with [caddy-dns/cloudflare](https://github.com/caddy-dns/cloudflare), built by each release, its digest pinned by that release's `install.sh` and listed in its `SHA256SUMS`) |
+| `internal` | Caddy's own CA's: for a network with no public domain at all (`omegacd.home.lan`) | nothing; every browser, CLI and Agent must be given its root, which `install.sh` saves as `ca.pem` next to `compose.yaml` |
 | `files` | yours, `OMEGACD_TLS_CERT` (the full chain) and `OMEGACD_TLS_KEY`, read where they are | `COMPOSE_FILE` with `proxy/caddy-files.yaml`, which mounts `OMEGACD_TLS_DIR`, the folder holding both and what their links point to (certbot's `live/` and `archive/`: `/etc/letsencrypt`); for a private CA, its certificate as `ca.pem` |
 
 Caddy doesn't watch your files: after a renewal, `docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile --force` in OmegaCD's folder (certbot: as its `--deploy-hook`). `install.sh` checks each mode on this machine's Caddy, against `ca.pem` for a private CA, and names what is likely wrong: the ports and DNS for `public`, the token or its zone for `cloudflare-dns`, the certificate and key for `files`. Cloudflare's proxy checks the certificate against public CAs, so it goes with `public` and `cloudflare-dns` only.
 
-**A private CA** (`internal`, or `files` with `ca.pem`): `install.sh` prints its SHA-256 fingerprint and writes it in `omegacd.yaml` (`caFingerprint`). Add Host then has each Host's Agent trust it: copy `ca.pem` to the Host (to `/etc/omegacd/ca.pem`, or next to `compose.agent.yaml` for the [container](#the-agent-in-a-container), which then takes [`compose.agent-ca.yaml`](deploy/compose.agent-ca.yaml) too), compare its fingerprint (`openssl x509 -noout -fingerprint -sha256 -in ca.pem`) with the one Add Host shows, and run the command, which names it (`OMEGACD_AGENT_CA_FILE`); `install.sh agent` puts it where its Agent reads it. Nothing is ever downloaded on first contact. Give browsers the same file (import it as a trusted root).
+**A private CA** (`internal`, or `files` with `ca.pem`): `install.sh` prints its SHA-256 fingerprint and writes it in `omegacd.yaml` (`caFingerprint`). Add Host then has each Host's Agent trust it: copy `ca.pem` to the Host (to `/etc/omegacd/ca.pem`, or next to `compose.agent.yaml` for the [container](#the-agent-in-a-container), which then takes [`compose.agent-ca.yaml`](deploy/compose.agent-ca.yaml) too), compare its fingerprint (`openssl x509 -noout -fingerprint -sha256 -in ca.pem`) with the one Add Host shows, and run the command, which names it (`OMEGACD_AGENT_CA_FILE`); `install.sh agent` puts it where its Agent reads it. Give browsers the same file (import it as a trusted root). `omegacd login` needs no file: OmegaCD serves `ca.pem` (`proxy/ca.yaml`, `caFile`), and the CLI shows its fingerprint to compare with the one `install.sh` printed and asks, or takes `--ca-fingerprint` without a terminal; it keeps the CA beside the server in its `config.json`. Nothing is trusted on first contact unchecked.
 
 #### A proxy of yours
 
 Where your proxy runs decides how it reaches OmegaCD and whom OmegaCD trusts to name a client (`OMEGACD_PROXY=external`, `OMEGACD_PROXY_AT`):
 
-- **On another machine** (`machine`, with `OMEGACD_PROXY_IP`): OmegaCD's port is published on this machine's address on the network to the proxy (`OMEGACD_BIND` in `.env`) and only the proxy's address is trusted. Between the two it is plain http, so that network must be a private one: a provider's private network, a VPN, your LAN; a public address, the proxy's or this machine's, is refused unless `OMEGACD_BIND_PUBLIC=yes` (Q493).
+- **On another machine** (`machine`, with `OMEGACD_PROXY_IP`): OmegaCD's port is published on this machine's address on the network to the proxy (`OMEGACD_BIND` in `.env`) and only the proxy's address is trusted (a proxy that runs on any of several machines, a cluster's nodes: all of them in `OMEGACD_PROXY_IP`, comma-separated, or a CIDR). Between the two it is plain http, so that network must be a private one: a provider's private network, a VPN, your LAN; a public address, the proxy's or this machine's, is refused unless `OMEGACD_BIND_PUBLIC=yes` (Q493).
 - **Installed on this machine** (`host`), nginx or Caddy from apt: the proxy reaches `http://127.0.0.1:8080`, where Docker forwards the port from the gateway of OmegaCD's network; [`proxy/host.yaml`](deploy/proxy/host.yaml) fixes that network on `172.16.253.0/24` (`OMEGACD_NET` for another) and trusts its gateway. Every process on the machine can then name a client to OmegaCD.
 - **In a container on this machine's Docker** (`container`, with `OMEGACD_PROXY_NETWORK`): Traefik, Nginx Proxy Manager, a Caddy of yours for every site. [`proxy/external.yaml`](deploy/proxy/external.yaml) joins OmegaCD to that network as `omegacd`, so the proxy forwards to `http://omegacd:8080`, and trusts the network's subnet: every container on it can then name a client.
 
@@ -212,6 +212,8 @@ What each proxy needs, with `trustedProxies` as the placement above says (`10.0.
   ```
 - **Nginx Proxy Manager**: a Proxy Host to `10.0.0.5` port `8080`, scheme http, with **Websockets Support** on and a Let's Encrypt certificate in its SSL tab.
 - **HAProxy**: `option forwardfor` and `timeout tunnel 1h` in the backend, which keeps a WebSocket past `timeout server`.
+
+A proxy in Kubernetes behind a `LoadBalancer` Service sees the client's address only with `externalTrafficPolicy: Local`; with `Cluster` (the default) the node forwarding the connection replaces it, and OmegaCD logs that node as every client.
 
 Behind Cloudflare's proxied DNS, your proxy sees Cloudflare's edge as the client: let it restore the real one from `CF-Connecting-IP`, from [Cloudflare's ranges](https://www.cloudflare.com/ips/) alone, before it sets `X-Forwarded-For`: nginx with `set_real_ip_from` (each range) and `real_ip_header CF-Connecting-IP`, Caddy with `trusted_proxies` and `client_ip_headers CF-Connecting-IP` (as [`proxy/Caddyfile.cloudflare`](deploy/proxy/Caddyfile.cloudflare) does), Traefik with `forwardedHeaders.trustedIPs` on its entry point.
 
@@ -768,6 +770,8 @@ The same binary is also the client: `omegacd` (or `omegacd server`) runs the ser
 omegacd login https://omegacd.example.com   # asks for the token (Settings → API tokens), not echoed; saved to ~/.config/omegacd/config.json (0600)
 ```
 
+A private CA (`internal`): `login` shows its SHA-256 fingerprint and asks before it trusts it (in scripts, `--ca-fingerprint` with the one `install.sh` printed).
+
 ### Everyday use
 
 ```sh
@@ -859,7 +863,7 @@ omegacd secrets rekey                      # in your checkout: rules and secret 
 
 | Command | |
 | --- | --- |
-| `login URL`, `logout`, `version` | the token asked for on the terminal without echo, or read from stdin (`omegacd login URL < token-file`): never in your shell's history; `--token` too |
+| `login URL`, `logout`, `version` | the token asked for on the terminal without echo, or read from stdin (`omegacd login URL < token-file`): never in your shell's history; `--token` too; a private CA's fingerprint shown to check before it is trusted, or given with `--ca-fingerprint` |
 | `app list`, `app get NAME` | `-o json` for the raw API object |
 | `app create NAME --repo URL --host H [--path P] [--revision R] [--file F]... [--profile P]... [--kind apps] [--auto-sync] [--self-heal] [--prune [--prune-volumes]] [--adopt]` | or `app create -f app.yaml`; an App of Apps (`--kind apps`) has no Host |
 | `app sync NAME [--prune] [--wait] [--no-health] [--timeout 10m]` | |
@@ -957,6 +961,7 @@ The keys, from the code's own table (`go test ./internal/config` checks this one
 | `trustedProxies` | `OMEGACD_TRUSTED_PROXIES` | *none* | reverse proxies (IPs, CIDRs, a list) whose X-Forwarded-For is believed |
 | `bindPublic` | `OMEGACD_BIND_PUBLIC` | *no* | a listen address not on loopback must be a private one, where it serves plain http; yes: a public one too |
 | `caFingerprint` | `OMEGACD_CA_FINGERPRINT` | *a public CA's certificate* | SHA-256 fingerprint of the private CA OmegaCD's certificate is from (ca.pem): Add Host then has the Host's Agent trust it |
+| `caFile` | `OMEGACD_CA_FILE` | *none* | that private CA's ca.pem, served for omegacd login to trust once its fingerprint is checked; must match caFingerprint |
 | `historyKeep` | `OMEGACD_HISTORY_KEEP` | *all* | Sync Operations kept per Application, the deployed one always |
 | `historyMaxAge` | `OMEGACD_HISTORY_MAX_AGE` | *forever* | older Sync Operations are deleted (a Go duration, e.g. 720h) |
 | `sessionIdle` | `OMEGACD_SESSION_IDLE` | `30m` | a UI session ends after so long without a user action; the UI's polling doesn't count |

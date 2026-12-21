@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/rand"
+	"encoding/base64"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -231,5 +232,41 @@ func TestListenCheck(t *testing.T) {
 	}
 	if !inContainer(t.TempDir()) || inContainer(filepath.Join(t.TempDir(), "none")) {
 		t.Error("inContainer: a marker that exists, and one that doesn't")
+	}
+}
+
+// The private CA served for `omegacd login` must be the one install.sh printed (Q499): its fingerprint is
+// controlPlane.caFingerprint, or OmegaCD doesn't start.
+func TestLoadCA(t *testing.T) {
+	dir := t.TempDir()
+	pemFile := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		os.WriteFile(p, []byte(body), 0o644)
+		return p
+	}
+	der := []byte("x") // a stand-in: only its hash is compared
+	cert := "-----BEGIN CERTIFICATE-----\n" + base64.StdEncoding.EncodeToString(der) + "\n-----END CERTIFICATE-----\n"
+	good := pemFile("ca.pem", cert)
+	fp := "2D:71:16:42:B7:26:B0:44:01:62:7C:A9:FB:AC:32:F5:C8:53:0F:B1:90:3C:C4:DB:02:25:87:17:92:1A:48:81"
+	if b, err := loadCA("", ""); b != nil || err != nil {
+		t.Fatalf("none: %q %v", b, err)
+	}
+	// internal's ca.pem before Caddy made its CA: empty, and no fingerprint yet
+	if b, err := loadCA(pemFile("empty.pem", ""), ""); b != nil || err != nil {
+		t.Fatalf("not made yet: %q %v", b, err)
+	}
+	if b, err := loadCA(good, strings.ToLower(fp)); err != nil || string(b) != cert {
+		t.Fatalf("good: %q %v", b, err)
+	}
+	for _, tc := range []struct{ file, fp, want string }{
+		{filepath.Join(dir, "missing.pem"), fp, "controlPlane.caFile: open "},
+		{pemFile("junk.pem", "not a certificate"), fp, "holds no PEM certificate"},
+		{pemFile("empty2.pem", ""), fp, "holds no PEM certificate"},
+		{good, "AA:BB", "has SHA-256 fingerprint " + fp + ", not controlPlane.caFingerprint's AA:BB"},
+		{good, "", "has SHA-256 fingerprint " + fp + ", not controlPlane.caFingerprint's (unset)"},
+	} {
+		if _, err := loadCA(tc.file, tc.fp); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s %q: %v, want %q", tc.file, tc.fp, err, tc.want)
+		}
 	}
 }

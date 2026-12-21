@@ -1690,3 +1690,42 @@ rw-cp upgraded itself rc.6 → rc.8 through Git (row 16a ✅, issue #62).
   bump, through Git); its other files change only when a release's notes say so, with the steps. For rc.8's
   `proxy/caddy.yaml` (Q494): `OMEGACD_PROXY_NET=172.30.255` in the stack's `.env` first, or Caddy's network moves;
   `import` doesn't pin it, as `install.sh` does, since nothing in an image-only upgrade moves it.
+
+## The homelab rows' findings 78–82 (M7-04, 2026-12-20)
+
+Q410's rows on `v0.2.0-rc.9` (issue #62): a Debian 13 VM on TrueNAS with an internal name in Technitium, Caddy
+`internal` then `cloudflare-dns`, nginx on the machine, Traefik in Talos on another machine, an Agent elsewhere with
+the private CA. Grilled on 2026-12-20, every answer the recommendation:
+
+- **Q499** (78; refines Q407) The CLI trusts a private CA as the Agents do, by its fingerprint, not through the
+  system's store. `install.sh` (`internal`, `files`) mounts `ca.pem` into the Control Plane (`proxy/ca.yaml`,
+  `controlPlane.caFile`), which serves it read-only at `GET /api/ca.pem` and refuses to start when its SHA-256 isn't
+  `caFingerprint`. `omegacd login` to a server the system doesn't trust fetches it, shows its fingerprint to compare
+  with the one `install.sh` printed and asks; without a terminal `--ca-fingerprint` must match, else it is refused.
+  The PEM is kept in `config.json` beside the server it is for. Downloaded on first contact only with the fingerprint
+  checked by a person or given; the root isn't in the handshake (Caddy sends the leaf and an intermediate it renews).
+- **Q500** (79) `install.sh` names Caddy in its certificate wait only when Caddy is the proxy; with a proxy of yours
+  it says the proxy must answer.
+- **Q501** (80) `OMEGACD_PROXY_IP` takes a comma-separated list of addresses or CIDRs (a proxy that runs on any of a
+  cluster's nodes), each private (Q493); `OMEGACD_BIND` comes from the route to the first; the list is
+  `trustedProxies`.
+- **Q502** (81) `install.sh` recreates every container (`up --force-recreate`) whenever `COMPOSE_FILE` changes from
+  what `.env` had (a switch of proxy, placement or certificate mode): Compose 5.8 recreating the network restarts an
+  unchanged `source-server` on it without its service name, and every Application shows Unknown. Not `down`, as first
+  decided: removing the networks lets Debian's Docker 26 hand the default network the subnet an install from before
+  keeps for Caddy's (Q494), found by the e2e. The `down` for a switch to `host` (Q413's subnet) stays. Not with
+  `OMEGACD_PROXY=own` (files of yours: install.sh doesn't choose them). An upgrade that adds a file is a switch too: an
+  `internal` or `files`+`ca.pem` install upgrading to rc.10 gains `proxy/ca.yaml` (Q499), every container recreated once.
+- **Q503** `install.sh`, given a domain that doesn't resolve publicly (an internal name), suggests `cloudflare-dns`
+  first and says `internal` means giving its CA to every browser, CLI and Agent; `public` stays the default for a
+  public name, and without a terminal for any name (a script's install doesn't change with a DNS lookup; found by the
+  gate). "Publicly" is asked of Cloudflare's DNS over HTTPS (the machine's own resolver knows internal names); no
+  curl, or no answer from it, counts as public: nothing suggested. The README's table puts `cloudflare-dns` before
+  `internal`, with that advice.
+- **Q504** (82) The README's proxies: a proxy in Kubernetes behind a LoadBalancer Service passes the client's
+  address only with `externalTrafficPolicy: Local`; with `Cluster` OmegaCD logs a node's address (not its fault).
+- **Q505** (Q460) The e2e (`https-modes`, `proxies`) checks each switch on the gate's servers; on the next rc one
+  Hetzner server runs the placement switches as a row: Caddy → `host` → `machine` with two proxy addresses.
+- **Q506** (refines Q478) Row 15, a week of normal use, is passed on the real-world stack's run 2026-12-15 → 12-20
+  (4.7 days, rc.6 → rc.9 through Git, no error but that day's deliberate tests), by the maintainer's call, not on the
+  final rc; the machines are then torn down (rw-cp, rw-host, the gate's four).

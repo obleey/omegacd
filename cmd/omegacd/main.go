@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/ed25519"
+	"encoding/pem"
 	"errors"
 	"flag"
 	"fmt"
@@ -284,6 +285,17 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	caFingerprint := strings.TrimSpace(os.Getenv("OMEGACD_CA_FINGERPRINT"))
+	caFile := strings.TrimSpace(os.Getenv("OMEGACD_CA_FILE"))
+	ca, err := loadCA(caFile, caFingerprint)
+	if err != nil {
+		return err
+	}
+	if ca != nil {
+		log.Info("serving the private CA at /api/ca.pem, for omegacd login to trust once its fingerprint is checked", "fingerprint", caFingerprint)
+	} else if caFile != "" {
+		log.Info("no private CA to serve yet: controlPlane.caFile is empty until install.sh has Caddy's CA", "file", caFile)
+	}
 	if os.Getenv("OMEGACD_WEBHOOK_SECRET") == "" { // Q134
 		log.Warn("OMEGACD_WEBHOOK_SECRET is unset: anyone who can reach /api/webhooks/ can make OmegaCD fetch Git and " +
 			"reconcile; set a secret, and the same one in your Git host's webhooks")
@@ -304,7 +316,8 @@ func run(log *slog.Logger) error {
 			Source:              src,
 			SourceURL:           os.Getenv("OMEGACD_SOURCE_SERVER"),
 			PublicURL:           os.Getenv("OMEGACD_PUBLIC_URL"),
-			CAFingerprint:       strings.TrimSpace(os.Getenv("OMEGACD_CA_FINGERPRINT")),
+			CAFingerprint:       caFingerprint,
+			CA:                  ca,
 			ListenPort:          listenPort(addr),
 			WebhookSecret:       os.Getenv("OMEGACD_WEBHOOK_SECRET"),
 			WebhookParse:        source.ParseWebhook,
@@ -582,6 +595,30 @@ func listenCheck(addr, bind, public string, container bool) (msg string, level s
 func listenPort(addr string) string {
 	_, port, _ := net.SplitHostPort(addr)
 	return port
+}
+
+// loadCA is the private CA's root that `omegacd login` is given (controlPlane.caFile, Q499), refused unless its
+// fingerprint is controlPlane.caFingerprint, the one install.sh printed and Add Host shows; nil without a file.
+func loadCA(file, fingerprint string) ([]byte, error) {
+	if file == "" {
+		return nil, nil
+	}
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return nil, fmt.Errorf("controlPlane.caFile: %w", err)
+	}
+	if len(b) == 0 && fingerprint == "" { // internal's, before Caddy made its CA: install.sh writes both once it did
+		return nil, nil
+	}
+	block, _ := pem.Decode(b)
+	if block == nil || block.Type != "CERTIFICATE" {
+		return nil, fmt.Errorf("controlPlane.caFile %s holds no PEM certificate", file)
+	}
+	if got := domain.CertFingerprint(block.Bytes); !strings.EqualFold(got, fingerprint) {
+		return nil, fmt.Errorf("controlPlane.caFile %s has SHA-256 fingerprint %s, not controlPlane.caFingerprint's %s: "+
+			"run install.sh again, which writes both", file, got, cmp.Or(fingerprint, "(unset)"))
+	}
+	return b, nil
 }
 
 // warnPlatform says at the Agent's start that goos is for development only, on macOS (Q61, Q149).

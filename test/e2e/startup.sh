@@ -42,6 +42,23 @@ refuses "the server: Git credentials it can't open" "its key?" OMEGACD_ADDR=127.
 d=$(data); mkdir "$d/initial-admin-password"
 refuses "the server: the first admin password it can't write (Q300)" "write the initial admin password" OMEGACD_ADDR=127.0.0.1:18080 OMEGACD_DATA="$d" OMEGACD_AGE_KEY_FILE="$T/age.key" --
 refuses "the server: trusted proxies that aren't addresses" "invalid" $(server) OMEGACD_TRUSTED_PROXIES=everyone --
+# a private CA served for omegacd login (Q499): refused unless it is the one caFingerprint names, said when served. A
+# stand-in PEM: only its bytes' hash is compared (sha256 of "x")
+printf -- '-----BEGIN CERTIFICATE-----\neA==\n-----END CERTIFICATE-----\n' > "$T/ca.pem"
+CAFP=2D:71:16:42:B7:26:B0:44:01:62:7C:A9:FB:AC:32:F5:C8:53:0F:B1:90:3C:C4:DB:02:25:87:17:92:1A:48:81
+refuses "the server: a CA file that isn't caFingerprint's (Q499)" "not controlPlane.caFingerprint's AA:BB" $(server) OMEGACD_CA_FILE="$T/ca.pem" OMEGACD_CA_FINGERPRINT=AA:BB --
+env $(server) OMEGACD_CA_FILE="$T/ca.pem" OMEGACD_CA_FINGERPRINT=$CAFP "$BIN" > "$T/server.log" 2>&1 & pid=$!
+for _ in $(seq 50); do grep -q "serving the private CA" "$T/server.log" && break; sleep 0.2; done
+kill $pid; wait $pid
+check "the server with its CA's file: served for omegacd login, said with its fingerprint (Q499)" \
+  'grep -q "serving the private CA at /api/ca.pem.*fingerprint=$CAFP" "$T/server.log" || { cat "$T/server.log"; false; }'
+# internal's ca.pem before Caddy made its CA: empty, no fingerprint yet; it starts, saying there is none to serve
+: > "$T/empty.pem"
+env $(server) OMEGACD_CA_FILE="$T/empty.pem" "$BIN" > "$T/server2.log" 2>&1 & pid=$!
+for _ in $(seq 50); do grep -q "no private CA to serve yet" "$T/server2.log" && break; sleep 0.2; done
+kill $pid; wait $pid
+check "an empty CA file (Caddy's CA not made yet): it starts, saying so (Q499)" \
+  'grep -q "no private CA to serve yet: controlPlane.caFile is empty" "$T/server2.log" || { cat "$T/server2.log"; false; }'
 refuses "the server: its port taken" "address already in use" OMEGACD_ADDR=127.0.0.1:18089 OMEGACD_DATA="$(data)" OMEGACD_AGE_KEY_FILE="$T/age.key" --
 
 refuses "the Source Server: no certificates" "omegacd source-certs makes them" OMEGACD_SOURCE_TLS_DIR="$T/none" OMEGACD_DATA="$(data)" -- source-server

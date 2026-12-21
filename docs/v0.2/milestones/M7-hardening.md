@@ -70,7 +70,7 @@ again and retry once, logging it; a failed fetch never does (Q348).
 **Done when:** in every case all apps run afterwards with their data, and nothing was recreated that didn't change.
 
 ### M7-04 · Real-world run
-**Status:** todo
+**Status:** in progress (fix/m7-04-findings-78-82, PR #204): every row done but 17e, the placement switches, on rc.10 (Q505)
 **Depends on:** M6-01
 
 Your VPS and a Host behind NAT, installed with `install.sh`, a real stack imported and taken over, a week of normal use.
@@ -117,6 +117,11 @@ Found on 2026-12-19 (`v0.2.0-rc.8`, row 16a: rw-cp upgraded rc.6 → rc.8 throug
 `fix/m7-04-findings-75-77`: after a takeover `import` names the host's files still holding in plain text what it
 encrypted, to remove (75, Q496); a spent invite in the Agent's settings said harmless (76, Q497); a self-managed
 Control Plane's upgrade is its image tag in Git, a release's other file changes in its notes (77, Q498).
+
+Found on 2026-12-20 (`v0.2.0-rc.9`, the homelab rows of Q410, row 15), fixed for rc.10 on `fix/m7-04-findings-78-82`:
+the CLI trusts a private CA by its fingerprint, served by the Control Plane (78, Q499); `install.sh` names Caddy only
+when it runs (79, Q500), takes several proxy addresses (80, Q501), recreates every container on any switch of its files (81, Q502),
+and suggests `cloudflare-dns` for an internal name (Q503); the README's Kubernetes proxy note (82, Q504).
 
 **Done when:** every row of that checklist is run and recorded in TESTING.md with what was found and fixed.
 
@@ -272,7 +277,7 @@ naming its App of Apps and its definitions file.
 `app set`.
 
 ### M7-12 · HTTPS and proxies on real networks
-**Status:** done (2026-12-18, PR #200); the homelab rows (Q410) on the next rc
+**Status:** done (2026-12-18, PR #200); the homelab rows (Q410) on rc.9, 2026-12-20 (TESTING.md 17a–d, PR #204)
 **Depends on:** M7-10
 
 Internal DNS, a company's own proxy, a homelab without inbound ports (Q404–Q420, Q426, Q427, Q481–Q483; issue #187):

@@ -161,7 +161,9 @@ https() {
 	fi 2>/dev/null; do
 		i=$((i + 5))
 		if [ $i -ge "${OMEGACD_HTTPS_WAIT:-120}" ]; then
-			warn "https://$1 doesn't answer with a valid certificate yet; Caddy keeps trying (cd $OMEGACD_DIR && docker compose logs caddy). Likely:"
+			# no Caddy here with a proxy of yours: its certificate is yours (Q500)
+			w=; [ "$3" = external ] || w="; Caddy keeps trying (cd $OMEGACD_DIR && docker compose logs caddy)"
+			warn "https://$1 doesn't answer with a valid certificate yet$w. Likely:"
 			case $3 in
 			public)
 				res=$(getent ahostsv4 "$1" 2>/dev/null | awk 'NR == 1 { print $1 }')
@@ -220,7 +222,7 @@ external_next() {
 }
 
 # internal_ca: Caddy's own CA's root (OMEGACD_TLS=internal) as ca.pem, made at its first start and kept in its data;
-# its fingerprint in omegacd.yaml for Add Host (Q482), the Control Plane restarted to read it, when it changed (Q407)
+# its fingerprint in omegacd.yaml for Add Host (Q482), the Control Plane restarted to read both, when it changed (Q407)
 internal_ca() {
 	i=0
 	until docker compose exec -T caddy cat /data/caddy/pki/authorities/local/root.crt >ca.pem.new 2>/dev/null && [ -s ca.pem.new ]; do
@@ -231,6 +233,7 @@ internal_ca() {
 	if cmp -s ca.pem.new ca.pem; then rm -f ca.pem.new && return 0; fi
 	chmod 0644 ca.pem.new && mv ca.pem.new ca.pem
 	settings omegacd.yaml --section controlPlane --set "OMEGACD_CA_FINGERPRINT=$(fingerprint_of ca.pem)"
+	# restarted: Docker mounts ca.pem anew at each start, the new file then (Q499)
 	docker compose restart omegacd >/dev/null 2>&1 || warn "could not restart omegacd: docker compose restart omegacd"
 }
 
@@ -278,6 +281,14 @@ private() {
 	return 1
 }
 
+# public_name NAME: NAME resolves on the internet (asked of Cloudflare's DNS over HTTPS), or that can't be told here
+public_name() {
+	have curl || return 0
+	r=$(curl -fsS --max-time 5 -H 'accept: application/dns-json' "https://cloudflare-dns.com/dns-query?name=$1&type=A" 2>/dev/null) || return 0
+	case $r in *'"Answer"'*) return 0 ;; esac
+	return 1
+}
+
 # bindable ADDR: refused unless private, or with OMEGACD_BIND_PUBLIC=yes (Q418, Q427: the Control Plane checks it too)
 bindable() {
 	private "$1" || [ "${OMEGACD_BIND_PUBLIC:=$(dotenv OMEGACD_BIND_PUBLIC)}" = yes ] ||
@@ -290,13 +301,18 @@ proxy_external() {
 	ask OMEGACD_PROXY_AT "Where is that proxy: machine (another machine), host (installed on this one), container (in this machine's Docker)" "$(dotenv OMEGACD_PROXY_AT | grep . || echo machine)"
 	case $OMEGACD_PROXY_AT in
 	machine)
-		ask OMEGACD_PROXY_IP "The proxy's address, as this machine sees it" "$(dotenv OMEGACD_PROXY_IP)"
+		ask OMEGACD_PROXY_IP "The proxy's address, as this machine sees it (a proxy that runs on any of several machines, a cluster's nodes: all of them, comma-separated, or a CIDR)" "$(dotenv OMEGACD_PROXY_IP)"
+		OMEGACD_PROXY_IP=$(printf '%s' "$OMEGACD_PROXY_IP" | tr -d ' ')
 		[ -n "$OMEGACD_PROXY_IP" ] || die "OMEGACD_PROXY_IP: the proxy's address"
 		# a public proxy address is the internet between them, even when this machine's own address is a private one
-		# behind NAT, as on most clouds (Q493)
-		bindable "$OMEGACD_PROXY_IP"
-		OMEGACD_BIND=${OMEGACD_BIND:-$(ip -4 route get "$OMEGACD_PROXY_IP" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')}
-		[ -n "$OMEGACD_BIND" ] || die "no route to $OMEGACD_PROXY_IP: set OMEGACD_BIND to this machine's address on the proxy's network"
+		# behind NAT, as on most clouds (Q493); each of them (Q501)
+		first=
+		for a in $(printf '%s' "$OMEGACD_PROXY_IP" | tr ',' ' '); do
+			bindable "${a%/*}"
+			first=${first:-${a%/*}}
+		done
+		OMEGACD_BIND=${OMEGACD_BIND:-$(ip -4 route get "$first" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')}
+		[ -n "$OMEGACD_BIND" ] || die "no route to $first: set OMEGACD_BIND to this machine's address on the proxy's network"
 		bindable "$OMEGACD_BIND"
 		;;
 	host) ;;
@@ -333,6 +349,7 @@ install_compose() {
 	[ "$OMEGACD_DOMAIN" != none ] || OMEGACD_DOMAIN=
 	own "$OMEGACD_DIR"
 	cd "$OMEGACD_DIR"
+	oldfiles=$(dotenv COMPOSE_FILE) # before this run rewrites .env: a switch recreates every container (Q502)
 	# what is in front of it (Q411): Caddy here, a proxy of yours, or none; COMPOSE_FILE naming another file of yours
 	# (deploy/proxy's nginx or Traefik, as before) is kept as it is
 	case $(dotenv COMPOSE_FILE) in
@@ -357,8 +374,19 @@ install_compose() {
 	esac
 	[ "$OMEGACD_PROXY" != none ] || bind_lan
 	if [ "$OMEGACD_PROXY" = caddy ]; then
-		# how its certificate comes (Q405); a rerun keeps the mode and what it was given
-		ask OMEGACD_TLS "Certificate: public (Let's Encrypt over ports 80/443), cloudflare-dns (Let's Encrypt through Cloudflare's DNS, no inbound ports), internal (Caddy's own CA, for a name only your network knows), files (your certificate and key)" "$(dotenv OMEGACD_TLS | grep . || echo public)"
+		# how its certificate comes (Q405); a rerun keeps the mode and what it was given. A name the internet doesn't know
+		# gets cloudflare-dns suggested: a public certificate all the same, where internal's CA must be given to every
+		# browser, CLI and Agent (Q503). Only as the answer offered at a terminal: with none, public stays, so a script's
+		# install doesn't change with a DNS lookup
+		tls=$(dotenv OMEGACD_TLS)
+		if [ -z "$tls" ] && [ -z "${OMEGACD_TLS:-}" ]; then
+			tls=public
+			if ! public_name "$OMEGACD_DOMAIN"; then
+				if (: >/dev/tty) 2>/dev/null; then tls=cloudflare-dns; fi
+				say "$OMEGACD_DOMAIN doesn't resolve on the internet: cloudflare-dns gets it a Let's Encrypt certificate all the same, if its zone is on Cloudflare; internal means giving Caddy's CA to every browser, CLI and Agent (Q503)."
+			fi
+		fi
+		ask OMEGACD_TLS "Certificate: public (Let's Encrypt over ports 80/443), cloudflare-dns (Let's Encrypt through Cloudflare's DNS, no inbound ports, also for a name only your network knows), internal (Caddy's own CA: each browser, CLI and Agent is given it), files (your certificate and key)" "$tls"
 		case $OMEGACD_TLS in
 		public | cloudflare-dns) ;;
 		internal | files) have openssl || die "OMEGACD_TLS=$OMEGACD_TLS needs openssl, for its CA's fingerprint the Hosts compare (Q407)" ;;
@@ -417,6 +445,12 @@ install_compose() {
 		cloudflare-dns) files=$files:proxy/caddy-cloudflare-dns.yaml ;;
 		files) files=$files:proxy/caddy-files.yaml ;;
 		esac
+		# a private CA served for omegacd login (Q499): mounted from the start, internal's empty until Caddy made it
+		if [ "$OMEGACD_TLS" = internal ] || [ -s ca.pem ]; then
+			[ -e ca.pem ] || : >ca.pem
+			fetch "$RAW/proxy/ca.yaml" proxy/ca.yaml
+			files=$files:proxy/ca.yaml
+		fi
 	fi
 	# OmegaCD's settings are in omegacd.yaml, mounted read-only (Q389): a rerun keeps the file and its edits, adds the
 	# keys new in this version, commented (Q396), and moves the settings an older install kept in .env into it once
@@ -488,6 +522,15 @@ EOF
 	[ -z "$old" ] || ok "moved $(printf '%s\n' "$old" | cut -d= -f1 | tr '\n' ' ')from .env into omegacd.yaml (Q395)"
 	# Git over SSH checks the Git host's key here, mounted into the Source Server (Q368); one already there is kept
 	if [ ! -e known_hosts ]; then known_hosts >known_hosts.new && mv known_hosts.new known_hosts; fi
+	# another proxy, placement or certificate mode: its files change, and with them maybe the network's settings. Compose
+	# recreating that network restarts an unchanged source-server on it without its service name, so every Application
+	# shows Unknown (Q502): every container recreated, none of the networks removed (a down could hand Docker 26's pool
+	# the subnet an install from before keeps for Caddy's network, Q494)
+	recreate=
+	if [ "$OMEGACD_PROXY" != own ] && [ -n "$oldfiles" ] && [ "$oldfiles" != "$files" ]; then
+		say "Its Compose files change ($oldfiles -> $files): every container recreated (OmegaCD down a moment)"
+		recreate=--force-recreate
+	fi
 	# an older Compose (Debian 13's 2.26) keeps a network whose settings changed: proxy/host.yaml's subnet wouldn't take
 	# and OmegaCD would trust a gateway the proxy's requests don't come from (Q413); down recreates it, volumes kept
 	if [ "$files" = compose.yaml:proxy/host.yaml ]; then
@@ -499,7 +542,8 @@ EOF
 			docker compose down --remove-orphans
 		fi
 	fi
-	docker compose up -d --pull missing --remove-orphans # Caddy gone with it, for a proxy of yours
+	# shellcheck disable=SC2086 # recreate: one flag or none
+	docker compose up -d --pull missing --remove-orphans $recreate # Caddy gone with it, for a proxy of yours
 
 	say "Starting OmegaCD…"
 	i=0
@@ -694,7 +738,9 @@ deb() {
 	(cd "$tmp" && grep " $name\$" SHA256SUMS | sha256sum -c - >/dev/null) || die "$name doesn't match the release's SHA256SUMS"
 	chmod 0755 "$tmp" && chmod 0644 "$tmp/$name" # apt reads it as its own user
 	say "Installing $name…"
-	asroot env DEBIAN_FRONTEND=noninteractive apt-get install -y -q "$tmp/$name" >"$tmp/apt.log" 2>&1 ||
+	# apt's own daily run (apt-daily, unattended-upgrades) may hold dpkg's lock, on a fresh server most of all: waited
+	# for, up to 5 minutes, not failed on at once
+	asroot env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y -q "$tmp/$name" >"$tmp/apt.log" 2>&1 ||
 		{ tail -5 "$tmp/apt.log" >&2; die "apt could not install $name"; }
 	# what the package did: settings moved (Q395); its colors, as apt gave dpkg a terminal, only where this output has
 	# them (Q432). Its Control Plane's lines (where it listens, the Source Server's certificates) not: this installs an

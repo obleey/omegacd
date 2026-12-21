@@ -14,7 +14,7 @@ up)
   # (a container writing into a bind mount): its named entry wins over a folder's "other" bits, so rx would leave
   # even a 0777 folder read-only to it where the runner's user isn't uid 1000 (CI)
   if [ "$(uname)" = Linux ]; then
-    command -v setfacl >/dev/null || sudo apt-get install -y -q acl >/dev/null
+    command -v setfacl >/dev/null || sudo apt-get -o DPkg::Lock::Timeout=300 install -y -q acl >/dev/null
     setfacl -m u:1000:rwx "$root" && setfacl -d -m u:1000:rwx "$root"
   fi
   # existing ones are reused, and started if a reboot stopped them

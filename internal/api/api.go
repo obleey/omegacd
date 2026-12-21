@@ -35,6 +35,7 @@ type Config struct {
 	SourceURL     string        // a standalone Source Server's address; empty: in-process
 	PublicURL     string        // where Hosts and people reach this Control Plane (controlPlane.publicURL); "": unknown
 	CAFingerprint string        // the private CA's SHA-256 fingerprint (controlPlane.caFingerprint, Q482); "": a public CA
+	CA            []byte        // the private CA's root (controlPlane.caFile), served for `omegacd login` (Q499); nil: a public CA
 	ListenPort    string        // the port it listens on, for Add Host to tell a tunnel's from its own (Q403)
 	WebhookSecret string
 	WebhookParse  func(provider string, h http.Header, body []byte, secret string) ([]string, error)
@@ -134,6 +135,15 @@ func New(cfg Config) http.Handler {
 		// with where Hosts reach it, for Add Host (Q403): nothing secret, a public address and a port
 		writeJSON(w, http.StatusOK, map[string]string{"version": version.String(), "publicURL": cfg.PublicURL, "port": cfg.ListenPort})
 	})
+	// public too: `omegacd login` asks for it before it has a token, and trusts it only once its fingerprint is checked (Q499)
+	mux.HandleFunc("GET /api/ca.pem", func(w http.ResponseWriter, r *http.Request) {
+		if len(cfg.CA) == 0 {
+			writeError(w, fmt.Errorf("no private CA: OmegaCD's certificate is from a public one: %w", domain.ErrNotFound))
+			return
+		}
+		w.Header().Set("Content-Type", "application/x-pem-file")
+		w.Write(cfg.CA)
+	})
 	mux.Handle("GET /metrics", metricsHandler(cfg.Controller))
 	mux.Handle("/", uiHandler(cfg.UI))
 
@@ -143,8 +153,8 @@ func New(cfg Config) http.Handler {
 const agentsPath = "/api/agents/v1/connect"
 
 func isPublic(p string) bool {
-	return !strings.HasPrefix(p, "/api/") || p == "/api/auth/login" || p == "/api/version" || strings.HasPrefix(p, "/api/webhooks/") ||
-		p == agentsPath
+	return !strings.HasPrefix(p, "/api/") || p == "/api/auth/login" || p == "/api/version" || p == "/api/ca.pem" ||
+		strings.HasPrefix(p, "/api/webhooks/") || p == agentsPath
 }
 
 type statusWriter struct {
