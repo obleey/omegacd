@@ -8,14 +8,18 @@
 # private address (Q426); a public address refused by install.sh and by the Control Plane itself (Q427); an untrusted
 # X-Forwarded-For logged once (Q415); the private CA served for `omegacd login`, trusted by its fingerprint (Q499); an
 # internal name pointed at cloudflare-dns (Q503); several proxy addresses (Q501); every switch with the Source Server
-# reachable by its name (Q502). "Another machine" is an address on a Docker network of this machine's.
+# reachable by its name (Q502). "Another machine" is a network namespace on a Linux bridge of this machine's (Q509).
 set -u # no pipefail: grep -q closing the pipe early must not fail a check
-[ "$(uname)" = Linux ] || { echo "SKIP  Linux only: Docker's networks reached from this machine"; exit 0; }
+[ "$(uname)" = Linux ] || { echo "SKIP  Linux only: Docker's networks, a bridge and a network namespace of this machine's"; exit 0; }
+if ! sudo -n true 2>/dev/null; then
+  [ -z "${OMEGACD_TEST_ALL:-}" ] || { echo "FAIL  passwordless sudo, which the proxy's bridge and namespace need (Q509)"; exit 1; }
+  echo "SKIP  no passwordless sudo"; exit 0
+fi
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 BIN=${OMEGACD_BIN:-$ROOT/bin/omegacd}
 D=${TMPDIR:-/tmp} T=$(mktemp -d "${D%/}/omegacd-e2eh.XXXX")
 BUSY=e2e-https-busy CPD=$T/cp IMAGE=omegacd-e2e:https CADDY=omegacd-e2e:caddy CP=e2e-https DOM=omegacd-e2e.home.arpa
-LANNET=e2e-https-lan LAN=172.16.251.1 PX=172.16.251.2 PXNET=e2e-https-proxy # their network, this machine on it, the proxy
+LANNET=e2e-https-lan LAN=172.16.251.1 PX=172.16.251.2 PXNS=e2e-https-px PXNET=e2e-https-proxy # their network, this machine on it, the proxy
 mkdir -p "$T/bc" "$T/le/live/x" "$T/le/archive/x" "$T/tls"
 fail=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fail=1; fi; }
@@ -31,14 +35,17 @@ setup() {
 }
 envof() { docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' $CP-omegacd-1 | sed -n "s/^$1=//p"; }
 logs() { docker logs $CP-omegacd-1 2>&1; }
-# login XFF ADDRESS: a failed login there with X-Forwarded-For XFF, which OmegaCD logs with the client it took
-login() { curl -s -o /dev/null -H 'Content-Type: application/json' -H "X-Forwarded-For: $1" -d '{"username":"e2e-nobody","password":"wrong"}' "http://$2/api/auth/login"; }
+# login XFF ADDRESS [px]: a failed login there with X-Forwarded-For XFF, which OmegaCD logs with the client it took;
+# px: sent from the proxy's machine
+login() { ${3:-} curl -s -o /dev/null -H 'Content-Type: application/json' -H "X-Forwarded-For: $1" -d '{"username":"e2e-nobody","password":"wrong"}' "http://$2/api/auth/login"; }
+px() { sudo ip netns exec $PXNS "$@"; }
 # named: the Source Server has its service name on OmegaCD's network, so OmegaCD reaches it (Q502)
 named() { docker inspect -f '{{range .NetworkSettings.Networks}}{{.DNSNames}}{{end}}' $CP-source-server-1 | grep -qw source-server; }
 served() { openssl s_client -connect 127.0.0.1:18443 -servername $DOM </dev/null 2>/dev/null | openssl x509 -noout -serial; }
 cleanup() {
   cp_ down -v >/dev/null 2>&1
-  docker network rm $LANNET $PXNET $BUSY ${CP}_omegacd-proxy >/dev/null 2>&1 # Caddy's, which compose.yaml alone leaves
+  docker network rm $PXNET $BUSY ${CP}_omegacd-proxy >/dev/null 2>&1 # Caddy's, which compose.yaml alone leaves
+  sudo -n ip netns del $PXNS 2>/dev/null; sudo -n ip link del $LANNET 2>/dev/null
   docker rmi $IMAGE $CADDY >/dev/null 2>&1
   rm -rf "$T"
 }
@@ -156,8 +163,13 @@ check "this checkout's install.sh, no image built for it: cloudflare-dns stops, 
   'grep -q "this install.sh has no omegacd-caddy image: set OMEGACD_CADDY_IMAGE" "$T/install.out" || { cat "$T/install.out"; false; }'
 
 # --- a proxy on another machine: this machine's address on their network bound, the proxy's alone trusted; a public one
-# refused. Their network: a Docker network of this machine's, the proxy an address on it
-docker network create --subnet 172.16.251.0/24 $LANNET >/dev/null
+# refused. Their network a Linux bridge, the proxy's machine a network namespace on it: Docker masquerades what leaves
+# its own networks, so a proxy on one would reach OmegaCD as the gateway (Q509); a killed run's left first
+sudo ip netns del $PXNS 2>/dev/null; sudo ip link del $LANNET 2>/dev/null
+check "their network: a Linux bridge here, the proxy's machine a network namespace on it (Q509)" \
+  'sudo ip link add $LANNET type bridge && sudo ip addr add $LAN/24 dev $LANNET && sudo ip link set $LANNET up &&
+   sudo ip netns add $PXNS && sudo ip link add e2e-https-v type veth peer name v0 netns $PXNS &&
+   sudo ip link set e2e-https-v master $LANNET up && sudo ip -n $PXNS addr add $PX/24 dev v0 && sudo ip -n $PXNS link set v0 up'
 out=$(env COMPOSE_PROJECT_NAME=$CP OMEGACD_VERSION=v0.0.0-e2e OMEGACD_RAW="file://$ROOT/deploy" OMEGACD_IMAGE=$IMAGE OMEGACD_MODE=full OMEGACD_DIR="$CPD" \
   OMEGACD_PORT=18080 OMEGACD_PROXY=external OMEGACD_PROXY_AT=machine OMEGACD_PROXY_IP=1.1.1.1 OMEGACD_DOMAIN=none sh "$ROOT/deploy/install.sh" 2>&1 </dev/null); rc=$?
 check "external: a proxy reached over a public address is refused, plain http on the internet (Q418)" \
@@ -171,10 +183,18 @@ check "external on another machine: this machine's address on its network bound,
    grep -q "Point your proxy at http://$LAN:18080" "$T/install.out" && [ -z "$(docker ps -aq --filter name=$CP-caddy-1)" ] && ! grep -q "^OMEGACD_DOMAIN=" "$CPD/.env" || { cat "$T/install.out"; false; }'
 check "and warns it is plain http between them (Q418), the Control Plane too, at its start (Q427)" \
   'grep -q "plain http: keep that network private" "$T/install.out" && logs | grep -q "serving plain http on $LAN (OMEGACD_BIND)"'
+check "and prints configs for nginx, Caddy and Traefik, pointed at that address (Q508)" \
+  'grep -q "nginx:   location / { proxy_pass http://$LAN:18080; proxy_http_version 1.1; proxy_set_header Upgrade" "$T/install.out" &&
+   grep -q "Caddy:   omegacd.example.com { reverse_proxy $LAN:18080 }" "$T/install.out" &&
+   grep -q "Traefik: a file provider.s service, loadBalancer.servers url http://$LAN:18080" "$T/install.out" || { cat "$T/install.out"; false; }'
 login 198.51.100.9 $LAN:18080; login 198.51.100.8 $LAN:18080
 check "an X-Forwarded-For from another address is ignored, said once, naming that address (Q415)" \
   '[ "$(logs | grep -c "X-Forwarded-For from an address not in trustedProxies")" = 1 ] && logs | grep "not in trustedProxies" | grep -q "from=[0-9]" &&
    ! logs | grep -q "from=$PX" && ! logs | grep "login failed" | grep -q "client=198.51.100" || { logs | grep -e trustedProxies -e "login failed"; false; }'
+login 198.51.100.7 $LAN:18080 px
+check "and the proxy's own, from its machine: its X-Forwarded-For taken as the client, no warning (Q412, Q509)" \
+  'logs | grep "login failed" | grep -q "client=198.51.100.7" && [ "$(logs | grep -c "not in trustedProxies")" = 1 ] ||
+   { logs | grep -e trustedProxies -e "login failed"; false; }'
 
 # --- a proxy installed on this machine: the network's fixed gateway trusted, configs printed
 setup compose.yaml:proxy/host.yaml OMEGACD_PROXY=external OMEGACD_PROXY_AT=host OMEGACD_DOMAIN=$DOM OMEGACD_HTTPS_WAIT=5

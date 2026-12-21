@@ -1733,3 +1733,13 @@ the private CA. Grilled on 2026-12-20, every answer the recommendation:
   `playwright-driver`'s, whose browsers the Mac uses, and testinfra's Chromium follows it; it moves by hand, with
   nix-config's bump and a `make configure` of the gate's servers. Renovate's 1.66.1 (#206) broke both, found by the gate
   on main before rc.10; put back to 1.65.2.
+
+## Row 17e's finding 83 (M7-04, 2026-12-21)
+
+Row 17e, the placement switches (Q505), passed on rc.10 on one Hetzner server; recorded in issue #62.
+
+- **Q508** (83) `install.sh` with `OMEGACD_PROXY_AT=machine` prints the same ready nginx, Caddy and Traefik lines as
+  with `host` (Q416), pointed at `OMEGACD_BIND:OMEGACD_PORT`; it printed only the address.
+- **Q509** (Q505) `https-modes`' "another machine" is a Linux bridge with the proxy in a network namespace, not a
+  Docker network: Docker masquerades what leaves its own networks, so the proxy's address never reached OmegaCD and the
+  e2e could only check an untrusted X-Forwarded-For. It now checks a trusted proxy's client too, as row 17e did by hand.

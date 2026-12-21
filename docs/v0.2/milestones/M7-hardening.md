@@ -70,7 +70,7 @@ again and retry once, logging it; a failed fetch never does (Q348).
 **Done when:** in every case all apps run afterwards with their data, and nothing was recreated that didn't change.
 
 ### M7-04 · Real-world run
-**Status:** in progress (fix/m7-04-findings-78-82, PR #204): every row done but 17e, the placement switches, on rc.10 (Q505)
+**Status:** done (2026-12-21, PR #208): every row run; row 17e's finding 83 (Q508, Q509) fixed
 **Depends on:** M6-01
 
 Your VPS and a Host behind NAT, installed with `install.sh`, a real stack imported and taken over, a week of normal use.
@@ -122,6 +122,9 @@ Found on 2026-12-20 (`v0.2.0-rc.9`, the homelab rows of Q410, row 15), fixed for
 the CLI trusts a private CA by its fingerprint, served by the Control Plane (78, Q499); `install.sh` names Caddy only
 when it runs (79, Q500), takes several proxy addresses (80, Q501), recreates every container on any switch of its files (81, Q502),
 and suggests `cloudflare-dns` for an internal name (Q503); the README's Kubernetes proxy note (82, Q504).
+
+Found on 2026-12-21 (`v0.2.0-rc.10`, row 17e), fixed on `fix/m7-04-finding-83`: `install.sh` prints the proxy configs
+for a proxy on another machine too (83, Q508); `https-modes` checks a trusted proxy's client on a real bridge (Q509).
 
 **Done when:** every row of that checklist is run and recorded in TESTING.md with what was found and fixed.
 
