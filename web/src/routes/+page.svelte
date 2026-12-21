@@ -184,6 +184,8 @@
 			</div>
 		{/each}
 	</div>
+{:else if !live.loaded}
+	<!-- it failed to load: the error above says so, with Try again; nothing claims there are none -->
 {:else if all.length === 0}
 	<div class="card">
 		<Empty icon="app" title="No Applications yet">

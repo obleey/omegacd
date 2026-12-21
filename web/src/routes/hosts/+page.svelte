@@ -163,7 +163,7 @@
 					<div class="row badges">
 						<Badge status={h.status.connected ? 'Online' : 'Offline'} label="Connection" size="sm" />
 						<Badge status={state} label="Enrollment" size="sm" />
-						<HostBadges badges={hostBadges(h).filter((b) => b.status !== 'Host offline')} />
+						<HostBadges badges={hostBadges(h).filter((b) => b.status !== 'Host offline' && b.status !== 'Locked')} /><!-- the card's own badges say these -->
 					</div>
 				</header>
 

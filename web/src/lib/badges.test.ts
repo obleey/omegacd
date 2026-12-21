@@ -25,6 +25,13 @@ test('offline (only once enrolled) and outdated, saying what to do', () => {
 	assert.deepEqual(hostBadges(undefined), []);
 });
 
+test('locked, not merely offline: its Applications say why their Host is away, and what to do', () => {
+	const c = { address: '127.0.0.1', since: '2026-12-21T19:00:00Z' } as NonNullable<HostView['locked']>[number];
+	const locked = hostBadges(host({ agent, locked: [c, c], status: { name: 'edge', connected: false } }));
+	assert.deepEqual(texts(locked), ['Podman', 'Host locked']);
+	assert.match(locked[1].title, /Two connections used the key of edge: unlock or revoke it on Hosts/);
+});
+
 test("an Application adds rolled back on the Host and a Sync waiting to its Host's", () => {
 	const h = host({ agent });
 	const rolled = app({ rolledBack: true, lastOperation: { trigger: 'host-rollback', phase: 'Succeeded' } as AppView['lastOperation'] });

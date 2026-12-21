@@ -228,6 +228,7 @@ test('every screen in every state', async ({ page, request }) => {
 	await expect(card.getByRole('alert').getByRole('button', { name: 'Revoke' })).toBeDisabled();
 	await page.goto('/');
 	await expect(page.getByRole('link', { name: 'good', exact: true })).toBeVisible();
+	await expect(page.getByText('Host locked').first()).toBeVisible(); // why its Host is away, not just offline
 	await shot(page, 'apps-host-locked');
 	clone.kill();
 	cli('host', 'unlock', 'edge');
@@ -303,6 +304,8 @@ test('every screen in every state', async ({ page, request }) => {
 		await page.goto(url);
 		await expect(page.getByText('the database is busy')).toBeVisible();
 		await shot(page, name);
+		// a page that failed to load never claims there is nothing
+		expect(await page.getByText(/^No (Applications|Hosts) yet$/).count()).toBe(0);
 		await page.unroute(route);
 		await page.getByRole('button', { name: 'Try again' }).click({ timeout: 30_000 });
 		await expect(page.getByText('the database is busy')).toHaveCount(0);
