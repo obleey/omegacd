@@ -8,9 +8,10 @@ Make it feel finished, then ship v0.2.0, the only release (Q489). The toasts (M8
 
 Walk every screen with real Agents: empty states, loading, errors, offline, locked, queued; wording consistent with
 the glossary; no dead ends (every error says what to do). The states and screenshots come from a Playwright spec,
-`web/e2e/screens.spec.ts`, that the gate runs (Q510).
+`web/e2e/screens.spec.ts`, that the gate runs (Q510, Q517). It does M8-04's work too, in the same PR (Q514).
 
-**Done when:** a list of findings is fixed and before/after screenshots are attached to the PR.
+**Done when:** a list of findings is fixed and before/after screenshots of the screens they changed are committed and
+in the PR (Q518).
 
 ### M8-02 · Accessibility and phones
 **Status:** todo
@@ -32,7 +33,7 @@ re-renders.
 apps), measured against a test-only load tool under `test/` that simulates the Agents (Q512).
 
 ### M8-04 · Visual consistency
-**Status:** todo
+**Status:** in progress (feat/m8-01-ux-pass): done with M8-01 (Q514)
 **Depends on:** M8-01
 
 Badges, colors, spacing and animations consistent in both themes, Catppuccin's Latte and Mocha (Q513); new README
