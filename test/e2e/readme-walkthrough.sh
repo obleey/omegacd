@@ -8,6 +8,13 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/omegacd-e2eh.XXXX")
 API=http://127.0.0.1:18080/api
 fail=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fail=1; fi; }
+# the README's names on this machine's engine: a Compose project of one already (a demo of yours, another OmegaCD's)
+# the Agent rightly won't take over, which would fail the walkthrough for a reason that isn't its own
+for p in hello whoami examples; do
+  [ -z "$(docker ps -aq --filter label=com.docker.compose.project=$p)" ] && continue
+  [ -z "${OMEGACD_TEST_ALL:-}" ] || { echo "FAIL  a Compose project $p is here already: the README's name"; rmdir "$T"; exit 1; }
+  echo "SKIP  a Compose project $p is here already (the README's name): remove it to run this"; rmdir "$T"; exit 0
+done
 # a page that answers within 10 s: "Healthy" without a healthcheck means running, not yet serving
 serves() { for _ in $(seq 20); do curl -s --max-time 2 "$1" | grep -q "$2" && return 0; sleep 0.5; done; return 1; }
 
