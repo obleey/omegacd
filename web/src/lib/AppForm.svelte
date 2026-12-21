@@ -288,7 +288,9 @@ prune: false</pre>
 			{#each hosts as h (h)}<option value={h}>{h}</option>{/each}
 		</select>
 		<span class="hint">
-			{editing ? 'To move the Application to another Host, delete and recreate it.' : 'The Host whose Agent deploys it. Add Hosts with omegacd host add.'}
+			{#if editing}To move the Application to another Host, delete and recreate it.
+			{:else if !hosts.length}No Hosts yet: <a href="/hosts?add">Add a Host</a> first.
+			{:else}The Host whose Agent deploys it.{/if}
 		</span>
 	</div>
 	<div class="field">

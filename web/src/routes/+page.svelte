@@ -8,6 +8,7 @@
 	import { live, loadApps } from '#lib/live.svelte.ts';
 	import Badge from '#lib/Badge.svelte';
 	import Icon from '#lib/Icon.svelte';
+	import LoadError from '#lib/LoadError.svelte';
 	import AppTile from '#lib/AppTile.svelte';
 	import Empty from '#lib/Empty.svelte';
 	import { refreshApp, syncApp } from '#lib/actions.ts';
@@ -31,8 +32,12 @@
 		} catch {
 			/* storage unavailable: keep the default */
 		}
-		loadApps().catch((e) => (error = errMsg(e)));
+		load();
 	});
+	function load() {
+		error = '';
+		loadApps().catch((e) => (error = errMsg(e)));
+	}
 	function setView(v: typeof view) {
 		view = v;
 		try {
@@ -166,7 +171,7 @@
 	</div>
 {/if}
 
-{#if error}<p class="error" role="alert">{error}</p>{/if}
+{#if error}<LoadError message={error} retry={load} />{/if}
 
 {#if !live.loaded && !error}
 	<div class="tiles" aria-busy="true" aria-label="Loading Applications">

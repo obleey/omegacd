@@ -6,6 +6,7 @@
 	import { type DateFormat, dateFormats, formatDate } from '#lib/datetime.ts';
 	import { display, setDateFormat } from '#lib/display.svelte.ts';
 	import Icon from '#lib/Icon.svelte';
+	import LoadError from '#lib/LoadError.svelte';
 	import { toastError } from '#lib/toast.svelte.ts';
 
 	let repos = $state<RepoCredential[]>([]);
@@ -115,6 +116,7 @@
 
 <h1>Settings</h1>
 <p class="muted small sub">How this browser shows OmegaCD, and the credentials and API tokens every Application uses. Hosts have their own page: <a href="/hosts">Hosts</a>.</p>
+{#if error}<LoadError message={error} retry={() => ((error = ''), load())} />{/if}
 
 <section class="card">
 	<h2><span class="hicon"><Icon name="clock" size={17} /></span>Display <span class="muted small">— in this browser only</span></h2>
@@ -127,7 +129,6 @@
 		</select>
 	</div>
 </section>
-{#if error}<p class="error" role="alert">{error}</p>{/if}
 
 <section class="card">
 	<h2><span class="hicon"><Icon name="branch" size={17} /></span>Source Server <span class="muted small">— reads Git and renders, with the credentials below</span></h2>

@@ -2,6 +2,7 @@
 	// Hosts (Q152): every machine Applications deploy to, through its Agent; added here (M5-01), one card each (M5-02,
 	// Q161), kept live (Q153).
 	import { onMount } from 'svelte';
+	import { page } from '$app/state';
 	import { ago, api, enc, errMsg, get, type EncryptionKey, type HostView } from '#lib/api.ts';
 	import AddHost from '#lib/AddHost.svelte';
 	import Badge from '#lib/Badge.svelte';
@@ -13,6 +14,7 @@
 	import { hostBadges } from '#lib/badges.ts';
 	import HostBadges from '#lib/HostBadges.svelte';
 	import Icon from '#lib/Icon.svelte';
+	import LoadError from '#lib/LoadError.svelte';
 	import { live, loadHosts } from '#lib/live.svelte.ts';
 	import { appTone } from '#lib/status.ts';
 	import { toast, toastError } from '#lib/toast.svelte.ts';
@@ -21,9 +23,15 @@
 	let adding = $state(false);
 	let keys = $state<EncryptionKey[]>([]); // the people's keys each Host's rule gets too (Q190)
 	onMount(() => {
+		// New Application links here when there is no Host yet: open Add Host at once
+		if (page.url.searchParams.has('add')) adding = true;
+		load();
+	});
+	function load() {
+		error = '';
 		loadHosts().catch((e) => (error = errMsg(e)));
 		get<EncryptionKey[]>('/settings/encryption-keys').then((k) => (keys = k ?? [])).catch((e) => (error = errMsg(e)));
-	});
+	}
 	let hosts = $derived(Object.values(live.hosts).sort((a, b) => a.name.localeCompare(b.name)));
 	// a Host's rule covers its Applications' folders (Q367); an App of Apps has no files of its own
 	const sopsHost = (h: HostView) => ({ name: h.name, recipient: h.ageRecipient ?? '',
@@ -129,11 +137,12 @@
 		<button class="primary" onclick={() => (adding = true)}><Icon name="plus" size={15} />Add Host</button>
 	</div>
 </div>
-{#if error}<p class="error" role="alert">{error}</p>{/if}
+{#if error}<LoadError message={error} retry={load} />{/if}
 
 {#if live.hostsLoaded && !hosts.length}
 	<Empty icon="server" title="No Hosts yet">
 		<p>Add the first machine: OmegaCD gives you the command that enrolls its Agent.</p>
+		<button class="primary" onclick={() => (adding = true)}><Icon name="plus" size={15} />Add Host</button>
 	</Empty>
 {:else}
 	<div class="grid">
@@ -160,7 +169,9 @@
 						<ul>{#each h.locked as c (c.address + c.since)}<li><code>{c.address}</code> since {when(c.since)}{#if lockFacts(c)}<div class="muted small">{lockFacts(c)}</div>{/if}</li>{/each}</ul>
 						<div class="row">
 							<button onclick={() => unlock(h)}>Unlock</button>
-							<button class="danger" onclick={() => revoke(h)}>Revoke</button>
+							<span title={h.apps.length ? 'Used by Applications; delete or move them first' : undefined}>
+								<button class="danger" onclick={() => revoke(h)} disabled={h.apps.length > 0}>Revoke</button>
+							</span>
 						</div>
 					</div>
 				{:else if h.agent?.refused}

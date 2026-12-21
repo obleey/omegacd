@@ -21,6 +21,7 @@
 	import Badge from '#lib/Badge.svelte';
 	import Dialog from '#lib/Dialog.svelte';
 	import Icon, { type IconName } from '#lib/Icon.svelte';
+	import LoadError from '#lib/LoadError.svelte';
 	import Empty from '#lib/Empty.svelte';
 	import SyncProgress from '#lib/app/SyncProgress.svelte';
 	import SyncPolicy from '#lib/app/SyncPolicy.svelte';
@@ -111,14 +112,15 @@
 	let progress = $derived(op ? (live.progress[op.id] ?? []) : []);
 
 	// Load the app on navigation (it may not be in the shared store yet).
-	$effect(() => {
-		const n = name;
+	$effect(() => loadApp(name));
+	function loadApp(n: string) {
 		notFound = false;
+		error = '';
 		liveState = diff = ops = null;
 		get<AppView>(`/apps/${enc(n)}`)
 			.then(putApp)
 			.catch((e) => (e.status === 404 ? (notFound = true) : (error = errMsg(e))));
-	});
+	}
 
 	// Refetch the active tab's data whenever the app changes (status, reconcile, operation).
 	$effect(() => {
@@ -223,7 +225,7 @@
 		</Empty>
 	</div>
 {:else if !app}
-	{#if error}<p class="error" role="alert">{error}</p>{:else}
+	{#if error}<LoadError message={error} retry={() => loadApp(name)} />{:else}
 		<div class="card hdr" aria-busy="true" aria-label="Loading Application">
 			<span class="skel" style="width: 240px; height: 30px"></span>
 			<div class="panels">{#each [0, 1, 2] as i (i)}<span class="skel" style="height: 92px"></span>{/each}</div>

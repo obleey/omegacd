@@ -87,6 +87,7 @@ test('every screen in every state', async ({ page, request }) => {
 	await shot(page, 'apps-empty');
 	await page.goto('/hosts');
 	await expect(page.getByText('No Hosts yet')).toBeVisible();
+	await expect(page.locator('.empty').getByRole('button', { name: 'Add Host' })).toBeVisible(); // its own way out
 	await shot(page, 'hosts-empty');
 	await page.getByRole('button', { name: 'Add Host' }).first().click();
 	await expect(page.getByRole('dialog')).toBeVisible();
@@ -95,6 +96,9 @@ test('every screen in every state', async ({ page, request }) => {
 	await page.goto('/apps/new');
 	await expect(page.getByRole('heading', { name: 'New Application' })).toBeVisible();
 	await shot(page, 'app-new-no-hosts');
+	await page.getByRole('link', { name: 'Add a Host' }).click(); // not a dead end: the way to a Host, its dialog open
+	await expect(page.getByRole('dialog', { name: 'Add Host' })).toBeVisible();
+	await page.keyboard.press('Escape');
 	await page.goto('/settings');
 	await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
 	await shot(page, 'settings');
@@ -135,6 +139,15 @@ test('every screen in every state', async ({ page, request }) => {
 		await expect(page.getByRole('tabpanel')).toBeVisible();
 		await shot(page, `app-${tab.toLowerCase()}`);
 	}
+	// the log stream cut: a way to start it again
+	await page.route('**/api/apps/good/logs/**', (r) => r.abort());
+	await page.getByRole('tab', { name: 'Resources' }).click();
+	await page.getByRole('tab', { name: 'Logs' }).click();
+	await expect(page.getByRole('tabpanel').getByText('Disconnected')).toBeVisible();
+	await shot(page, 'app-logs-disconnected');
+	await page.unroute('**/api/apps/good/logs/**');
+	await page.getByRole('tabpanel').getByRole('button', { name: 'Reconnect' }).click();
+	await expect(page.getByRole('tabpanel').getByText('Disconnected')).toHaveCount(0);
 	await page.getByRole('button', { name: 'Sync', exact: true }).click();
 	await expect(page.getByRole('dialog')).toBeVisible();
 	await shot(page, 'app-sync');
@@ -157,6 +170,8 @@ test('every screen in every state', async ({ page, request }) => {
 	await page.goto('/hosts');
 	await expect(card.getByText('Locked: two connections used its key at once.')).toBeVisible();
 	await shot(page, 'hosts-locked');
+	// Revoke is refused while Applications use the Host: the alert's button says so as the footer's does
+	await expect(card.getByRole('alert').getByRole('button', { name: 'Revoke' })).toBeDisabled();
 	await page.goto('/');
 	await expect(page.getByRole('link', { name: 'good', exact: true })).toBeVisible();
 	await shot(page, 'apps-host-locked');
@@ -224,4 +239,22 @@ test('every screen in every state', async ({ page, request }) => {
 	await expect(page.getByText('Reconnecting to OmegaCD')).toBeVisible();
 	await shot(page, 'reconnecting');
 	await page.unroute('**/api/events*');
+
+	// --- what failed to load says so, with a way to try again
+	const tryAgain = (route: string | RegExp, url: string, back: () => Promise<void>, name: string) => test.step(name, async () => {
+		await page.route(route, (r) => r.fulfill({ status: 500, json: { error: 'the database is busy' } }));
+		await page.goto(url);
+		await expect(page.getByText('the database is busy')).toBeVisible();
+		await shot(page, name);
+		await page.unroute(route);
+		await page.getByRole('button', { name: 'Try again' }).click({ timeout: 30_000 });
+		await expect(page.getByText('the database is busy')).toHaveCount(0);
+		await back();
+	});
+	await tryAgain('**/api/auth/me', '/', () => expect(page.getByRole('link', { name: 'good', exact: true })).toBeVisible(), 'error-me');
+	await tryAgain('**/api/apps', '/', () => expect(page.getByRole('link', { name: 'good', exact: true })).toBeVisible(), 'apps-error');
+	// the Application page on its own: the list doesn't load either, so the page has nothing to show
+	await tryAgain(/\/api\/apps(\/good)?$/, '/apps/good', () => expect(page.getByRole('heading', { name: 'good', exact: true })).toBeVisible(), 'app-error');
+	await tryAgain('**/api/settings/hosts', '/hosts', () => expect(card).toBeVisible(), 'hosts-error');
+	await tryAgain('**/api/settings/tokens', '/settings', () => expect(page.getByRole('heading', { name: 'API tokens' })).toBeVisible(), 'settings-error');
 });
