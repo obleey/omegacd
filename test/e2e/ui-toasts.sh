@@ -47,6 +47,6 @@ for a in good bad; do "$BIN" app create $a --repo "$REPO" --path $a --host edge 
 cd "$ROOT/web" || exit 1
 [ -d node_modules/@playwright/test ] || pnpm install --frozen-lockfile >/dev/null
 # a failure's trace stays in $T/playwright with KEEP=1
-ADMIN_PW=$ADMIN_PW AGENT_PID=$AGENT REPO=$REPO PLAYWRIGHT_OUTPUT=$T/playwright pnpm exec playwright test 2>&1; rc=$?
+ADMIN_PW=$ADMIN_PW AGENT_PID=$AGENT REPO=$REPO PLAYWRIGHT_OUTPUT=$T/playwright pnpm exec playwright test toasts 2>&1; rc=$?
 [ $rc -eq 0 ] && echo "ALL PASSED" || { tail -30 "$T/server.log"; tail -30 "$T/agent.log"; }
 exit $rc

@@ -1,0 +1,227 @@
+// Every screen in every state (M8-01, Q510, Q517), checked for what it says; with OMEGACD_SCREENSHOTS=DIR each is shot
+// light, dark and at a phone's width into DIR (Q518). Run by test/e2e/ui-screens.sh, which starts the Control Plane;
+// this spec enrolls, locks and cuts its one Agent itself, so the states come in the order a user meets them.
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { appendFileSync, cpSync, openSync, readFileSync } from 'node:fs';
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+
+const env = (k: string) => process.env[k] ?? '';
+const auth = { Authorization: `Bearer ${env('OMEGACD_TOKEN')}` };
+const T = env('T');
+
+test.use({ reducedMotion: 'reduce' }); // shots without half-finished animations
+
+/** Shoots the page as it is: light and dark at the desktop size, then light at a phone's width. */
+async function shot(page: Page, name: string) {
+	const dir = env('OMEGACD_SCREENSHOTS');
+	if (!dir) return;
+	const root = (theme: string) => page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme);
+	await root('latte');
+	await page.screenshot({ path: `${dir}/${name}-light.png`, fullPage: true });
+	await root('mocha');
+	await page.screenshot({ path: `${dir}/${name}-dark.png`, fullPage: true });
+	await root('latte');
+	const size = page.viewportSize()!;
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.screenshot({ path: `${dir}/${name}-phone.png`, fullPage: true });
+	await page.setViewportSize(size);
+	await page.evaluate(() => document.documentElement.removeAttribute('data-theme'));
+}
+
+const cli = (...args: string[]) => execFileSync(env('BIN'), args, { encoding: 'utf8' });
+
+/** Starts an Agent with its own home (its key and state), logging to $T/NAME.log; ui-screens.sh kills it at the end. */
+function agent(name: string, home: string, invite?: string): ChildProcess {
+	const log = openSync(`${T}/${name}.log`, 'a');
+	const p = spawn(env('BIN'), ['agent'], {
+		env: {
+			PATH: env('PATH'),
+			HOME: home,
+			XDG_RUNTIME_DIR: `${home}/run`,
+			OMEGACD_AGENT_CONTROL_PLANE: env('OMEGACD_SERVER'),
+			...(invite ? { OMEGACD_AGENT_INVITE: invite } : {}),
+			...(env('DOCKER_HOST') ? { DOCKER_HOST: env('DOCKER_HOST') } : {}),
+			...(env('GOCOVERDIR') ? { GOCOVERDIR: env('GOCOVERDIR') } : {})
+		},
+		stdio: ['ignore', log, log]
+	});
+	appendFileSync(`${T}/pids`, `${p.pid}\n`);
+	return p;
+}
+const logOf = (name: string) => {
+	try {
+		return readFileSync(`${T}/${name}.log`, 'utf8');
+	} catch {
+		return '';
+	}
+};
+const logHas = (name: string, text: string) => expect.poll(() => logOf(name).includes(text), { timeout: 60_000 }).toBe(true);
+
+type Host = { name: string; status: { connected: boolean } };
+const connected = async (request: APIRequestContext) =>
+	((await (await request.get('/api/settings/hosts', { headers: auth })).json()) as Host[]).find((h) => h.name === 'edge')?.status.connected;
+
+/** A tile's last Sync badge. */
+const lastSync = (page: Page, app: string, phase: string) =>
+	page.locator('article.tile', { has: page.getByRole('link', { name: app, exact: true }) }).locator(`[title="Last Sync Operation: ${phase}"]`);
+
+test('every screen in every state', async ({ page, request }) => {
+	test.setTimeout(600_000);
+	const card = page.locator('article.card.host', { has: page.getByRole('heading', { name: 'edge' }) });
+
+	// --- before anything: the login, a wrong password
+	await page.goto('/login');
+	await expect(page.getByRole('heading', { name: 'OmegaCD' })).toBeVisible();
+	await shot(page, 'login');
+	await page.getByLabel('Username').fill('admin');
+	await page.getByLabel('Password').fill('not-the-password');
+	await page.getByRole('button', { name: 'Log in' }).click();
+	await expect(page.getByRole('alert')).toBeVisible();
+	await shot(page, 'login-error');
+	await page.waitForTimeout(2500); // the Control Plane's backoff after a failed login (1 s, then doubling)
+	await page.getByLabel('Password').fill(env('ADMIN_PW'));
+	await page.getByRole('button', { name: 'Log in' }).click();
+
+	// --- empty: no Hosts, no Applications
+	await expect(page.getByText('No Applications yet')).toBeVisible();
+	await shot(page, 'apps-empty');
+	await page.goto('/hosts');
+	await expect(page.getByText('No Hosts yet')).toBeVisible();
+	await shot(page, 'hosts-empty');
+	await page.getByRole('button', { name: 'Add Host' }).first().click();
+	await expect(page.getByRole('dialog')).toBeVisible();
+	await shot(page, 'host-add');
+	await page.keyboard.press('Escape');
+	await page.goto('/apps/new');
+	await expect(page.getByRole('heading', { name: 'New Application' })).toBeVisible();
+	await shot(page, 'app-new-no-hosts');
+	await page.goto('/settings');
+	await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
+	await shot(page, 'settings');
+
+	// --- a Host: invited, its Agent waiting for approval, approved
+	const invite = cli('host', 'add', 'edge').match(/omegacd-invite-[0-9a-f]+/)![0];
+	await page.goto('/hosts');
+	await expect(card.getByText('Invited')).toBeVisible();
+	await shot(page, 'hosts-invited');
+	const home = `${T}/edge`;
+	let edge = agent('edge', home, invite);
+	await logHas('edge', 'waiting for an admin to approve');
+	await expect(card.getByRole('button', { name: 'Approve…' })).toBeVisible();
+	await shot(page, 'hosts-to-approve');
+	await card.getByRole('button', { name: 'Approve…' }).click();
+	await expect(page.getByRole('dialog')).toBeVisible();
+	await shot(page, 'host-approve');
+	await page.keyboard.press('Escape');
+	cli('host', 'approve', 'edge', logOf('edge').match(/fingerprint=(SHA256:[A-Za-z0-9+/]+)/)![1]);
+	await logHas('edge', 'connected to the Control Plane, approved');
+	await expect(card.getByText('Approved')).toBeVisible();
+	await shot(page, 'hosts');
+
+	// --- Applications: one synced, one failed
+	for (const a of ['good', 'bad']) cli('app', 'create', a, '--repo', env('REPO'), '--path', a, '--host', 'edge');
+	await page.goto('/');
+	await expect(page.getByRole('link', { name: 'good', exact: true })).toBeVisible();
+	await shot(page, 'apps-new');
+	for (const a of ['good', 'bad']) await request.post(`/api/apps/${a}/sync`, { headers: auth, data: {} });
+	await expect(lastSync(page, 'good', 'Succeeded')).toBeVisible();
+	await expect(lastSync(page, 'bad', 'Failed')).toBeVisible();
+	await shot(page, 'apps');
+
+	await page.goto('/apps/good');
+	await expect(page.getByRole('heading', { name: 'good', exact: true })).toBeVisible();
+	for (const tab of ['Resources', 'Diff', 'History', 'Logs']) {
+		await page.getByRole('tab', { name: tab }).click();
+		await expect(page.getByRole('tabpanel')).toBeVisible();
+		await shot(page, `app-${tab.toLowerCase()}`);
+	}
+	await page.getByRole('button', { name: 'Sync', exact: true }).click();
+	await expect(page.getByRole('dialog')).toBeVisible();
+	await shot(page, 'app-sync');
+	await page.keyboard.press('Escape');
+	await page.getByRole('button', { name: 'Delete' }).click();
+	await expect(page.getByRole('dialog')).toBeVisible();
+	await shot(page, 'app-delete');
+	await page.keyboard.press('Escape');
+	await page.goto('/apps/bad');
+	await expect(page.getByText('Last Sync failed')).toBeVisible();
+	await shot(page, 'app-failed');
+	await page.goto('/apps/nope');
+	await expect(page.getByText('Application not found')).toBeVisible();
+	await shot(page, 'app-not-found');
+
+	// --- locked: a copy of the Agent's home connects with its key at the same time
+	cpSync(home, `${T}/clone`, { recursive: true });
+	const clone = agent('clone', `${T}/clone`);
+	await logHas('clone', 'is locked');
+	await page.goto('/hosts');
+	await expect(card.getByText('Locked: two connections used its key at once.')).toBeVisible();
+	await shot(page, 'hosts-locked');
+	await page.goto('/');
+	await expect(page.getByRole('link', { name: 'good', exact: true })).toBeVisible();
+	await shot(page, 'apps-host-locked');
+	clone.kill();
+	cli('host', 'unlock', 'edge');
+	await expect.poll(() => connected(request), { timeout: 90_000 }).toBe(true);
+
+	// --- offline: the Agent stopped; then a Sync waiting for it
+	edge.kill();
+	await expect.poll(() => connected(request)).toBe(false);
+	await page.goto('/hosts');
+	await expect(card.getByText('last seen')).toBeVisible();
+	await shot(page, 'hosts-offline');
+	await page.goto('/');
+	await expect(page.getByRole('link', { name: 'good', exact: true })).toBeVisible();
+	await shot(page, 'apps-host-offline');
+	await page.goto('/apps/good');
+	await expect(page.getByRole('heading', { name: 'good', exact: true })).toBeVisible();
+	await shot(page, 'app-host-offline');
+	await request.post('/api/apps/good/sync', { headers: auth, data: {} });
+	await page.goto('/');
+	await expect(lastSync(page, 'good', 'Waiting')).toBeVisible();
+	await shot(page, 'apps-sync-waiting');
+	await page.goto('/apps/good');
+	await expect(page.getByText('Waiting').first()).toBeVisible();
+	await shot(page, 'app-sync-waiting');
+	cli('app', 'cancel', 'good');
+	edge = agent('edge', home);
+	await expect.poll(() => connected(request), { timeout: 90_000 }).toBe(true);
+
+	// --- what a gate run can't make for real, faked (Q517): an Agent older than OmegaCD
+	await page.route('**/api/settings/hosts', async (r) => {
+		const res = await r.fetch();
+		const hosts = (await res.json()) as { agent?: { outdated?: boolean } }[];
+		for (const h of hosts) if (h.agent) h.agent.outdated = true;
+		await r.fulfill({ response: res, json: hosts });
+	});
+	await page.goto('/hosts');
+	await expect(card.getByText('Agent outdated')).toBeVisible();
+	await shot(page, 'hosts-agent-outdated');
+	await page.unroute('**/api/settings/hosts');
+	// an invite that expired before an Agent used it (never made on the Control Plane)
+	await page.route('**/api/settings/hosts/*/invite', (r) =>
+		r.fulfill({ json: { invite: 'omegacd-invite-00', expiresAt: new Date(Date.now() - 60_000).toISOString() } })
+	);
+	await page.getByRole('button', { name: 'Add Host' }).first().click();
+	await page.getByRole('textbox', { name: 'Name', exact: true }).fill('late');
+	await page.getByRole('button', { name: 'Next' }).click();
+	await expect(page.getByText('The invite expired before an Agent used it.')).toBeVisible();
+	await shot(page, 'host-add-expired');
+	await page.getByRole('button', { name: 'Close' }).click();
+	await page.unroute('**/api/settings/hosts/*/invite');
+	// a standalone Source Server that doesn't answer
+	await page.route('**/api/settings/source', (r) =>
+		r.fulfill({ json: { mode: 'standalone', url: 'https://source.example:9443', reachable: false, error: 'dial tcp: connection refused' } })
+	);
+	await page.goto('/settings');
+	await expect(page.getByText('dial tcp: connection refused')).toBeVisible();
+	await shot(page, 'settings-source-unreachable');
+	await page.unroute('**/api/settings/source');
+
+	// --- the live stream lost: the Reconnecting banner
+	await page.route('**/api/events*', (r) => r.abort());
+	await page.goto('/');
+	await expect(page.getByText('Reconnecting to OmegaCD')).toBeVisible();
+	await shot(page, 'reconnecting');
+	await page.unroute('**/api/events*');
+});
