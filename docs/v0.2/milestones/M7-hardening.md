@@ -70,7 +70,7 @@ again and retry once, logging it; a failed fetch never does (Q348).
 **Done when:** in every case all apps run afterwards with their data, and nothing was recreated that didn't change.
 
 ### M7-04 · Real-world run
-**Status:** in progress (fix/m7-04-finding-83): every row run; row 17e's finding 83 (Q508, Q509) fixed here
+**Status:** done (2026-12-21, PR #208): every row run; row 17e's finding 83 (Q508, Q509) fixed
 **Depends on:** M6-01
 
 Your VPS and a Host behind NAT, installed with `install.sh`, a real stack imported and taken over, a week of normal use.

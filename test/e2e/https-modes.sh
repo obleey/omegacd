@@ -10,7 +10,11 @@
 # internal name pointed at cloudflare-dns (Q503); several proxy addresses (Q501); every switch with the Source Server
 # reachable by its name (Q502). "Another machine" is a network namespace on a Linux bridge of this machine's (Q509).
 set -u # no pipefail: grep -q closing the pipe early must not fail a check
-[ "$(uname)" = Linux ] || { echo "SKIP  Linux only: Docker's networks reached from this machine"; exit 0; }
+[ "$(uname)" = Linux ] || { echo "SKIP  Linux only: Docker's networks, a bridge and a network namespace of this machine's"; exit 0; }
+if ! sudo -n true 2>/dev/null; then
+  [ -z "${OMEGACD_TEST_ALL:-}" ] || { echo "FAIL  passwordless sudo, which the proxy's bridge and namespace need (Q509)"; exit 1; }
+  echo "SKIP  no passwordless sudo"; exit 0
+fi
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 BIN=${OMEGACD_BIN:-$ROOT/bin/omegacd}
 D=${TMPDIR:-/tmp} T=$(mktemp -d "${D%/}/omegacd-e2eh.XXXX")
@@ -41,7 +45,7 @@ served() { openssl s_client -connect 127.0.0.1:18443 -servername $DOM </dev/null
 cleanup() {
   cp_ down -v >/dev/null 2>&1
   docker network rm $PXNET $BUSY ${CP}_omegacd-proxy >/dev/null 2>&1 # Caddy's, which compose.yaml alone leaves
-  sudo ip netns del $PXNS 2>/dev/null; sudo ip link del $LANNET 2>/dev/null
+  sudo -n ip netns del $PXNS 2>/dev/null; sudo -n ip link del $LANNET 2>/dev/null
   docker rmi $IMAGE $CADDY >/dev/null 2>&1
   rm -rf "$T"
 }
@@ -160,10 +164,12 @@ check "this checkout's install.sh, no image built for it: cloudflare-dns stops, 
 
 # --- a proxy on another machine: this machine's address on their network bound, the proxy's alone trusted; a public one
 # refused. Their network a Linux bridge, the proxy's machine a network namespace on it: Docker masquerades what leaves
-# its own networks, so a proxy on one would reach OmegaCD as the gateway (Q509)
-sudo ip link add $LANNET type bridge && sudo ip addr add $LAN/24 dev $LANNET && sudo ip link set $LANNET up &&
-  sudo ip netns add $PXNS && sudo ip link add e2e-https-v type veth peer name v0 netns $PXNS &&
-  sudo ip link set e2e-https-v master $LANNET up && sudo ip -n $PXNS addr add $PX/24 dev v0 && sudo ip -n $PXNS link set v0 up
+# its own networks, so a proxy on one would reach OmegaCD as the gateway (Q509); a killed run's left first
+sudo ip netns del $PXNS 2>/dev/null; sudo ip link del $LANNET 2>/dev/null
+check "their network: a Linux bridge here, the proxy's machine a network namespace on it (Q509)" \
+  'sudo ip link add $LANNET type bridge && sudo ip addr add $LAN/24 dev $LANNET && sudo ip link set $LANNET up &&
+   sudo ip netns add $PXNS && sudo ip link add e2e-https-v type veth peer name v0 netns $PXNS &&
+   sudo ip link set e2e-https-v master $LANNET up && sudo ip -n $PXNS addr add $PX/24 dev v0 && sudo ip -n $PXNS link set v0 up'
 out=$(env COMPOSE_PROJECT_NAME=$CP OMEGACD_VERSION=v0.0.0-e2e OMEGACD_RAW="file://$ROOT/deploy" OMEGACD_IMAGE=$IMAGE OMEGACD_MODE=full OMEGACD_DIR="$CPD" \
   OMEGACD_PORT=18080 OMEGACD_PROXY=external OMEGACD_PROXY_AT=machine OMEGACD_PROXY_IP=1.1.1.1 OMEGACD_DOMAIN=none sh "$ROOT/deploy/install.sh" 2>&1 </dev/null); rc=$?
 check "external: a proxy reached over a public address is refused, plain http on the internet (Q418)" \
@@ -186,8 +192,9 @@ check "an X-Forwarded-For from another address is ignored, said once, naming tha
   '[ "$(logs | grep -c "X-Forwarded-For from an address not in trustedProxies")" = 1 ] && logs | grep "not in trustedProxies" | grep -q "from=[0-9]" &&
    ! logs | grep -q "from=$PX" && ! logs | grep "login failed" | grep -q "client=198.51.100" || { logs | grep -e trustedProxies -e "login failed"; false; }'
 login 198.51.100.7 $LAN:18080 px
-check "and the proxy's own, from its machine: its X-Forwarded-For taken as the client (Q412, Q509)" \
-  'logs | grep "login failed" | grep -q "client=198.51.100.7" || { logs | grep -e trustedProxies -e "login failed"; false; }'
+check "and the proxy's own, from its machine: its X-Forwarded-For taken as the client, no warning (Q412, Q509)" \
+  'logs | grep "login failed" | grep -q "client=198.51.100.7" && [ "$(logs | grep -c "not in trustedProxies")" = 1 ] ||
+   { logs | grep -e trustedProxies -e "login failed"; false; }'
 
 # --- a proxy installed on this machine: the network's fixed gateway trusted, configs printed
 setup compose.yaml:proxy/host.yaml OMEGACD_PROXY=external OMEGACD_PROXY_AT=host OMEGACD_DOMAIN=$DOM OMEGACD_HTTPS_WAIT=5
