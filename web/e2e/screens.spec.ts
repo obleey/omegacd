@@ -152,6 +152,9 @@ test('every screen in every state', async ({ page, request }) => {
 	let edge = agent('edge', home, invite);
 	await logHas('edge', 'waiting for an admin to approve');
 	await expect(card.getByRole('button', { name: 'Approve…' })).toBeVisible();
+	// its footer on one row: Rotate key only once approved (it needs the Agent's key in use)
+	const tops = await card.locator('footer button').evaluateAll((bs) => bs.map((b) => Math.round(b.getBoundingClientRect().top)));
+	expect(new Set(tops).size).toBe(1);
 	await shot(page, 'hosts-to-approve');
 	await card.getByRole('button', { name: 'Approve…' }).click();
 	await expect(page.getByRole('dialog')).toBeVisible();

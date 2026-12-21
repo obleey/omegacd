@@ -237,9 +237,11 @@
 
 				<footer class="row">
 					{#if state === 'To approve'}<button class="primary" onclick={() => approve(h)}><Icon name="check" size={15} />Approve…</button>{/if}
-					<span title={h.status.connected ? undefined : 'Its Agent must be connected'}>
-						<button onclick={() => rotate(h)} disabled={!h.status.connected || !h.approved}><Icon name="key" size={15} />Rotate key</button>
-					</span>
+					{#if h.approved}
+						<span title={h.status.connected ? undefined : 'Its Agent must be connected'}>
+							<button onclick={() => rotate(h)} disabled={!h.status.connected}><Icon name="key" size={15} />Rotate key</button>
+						</span>
+					{/if}
 					<button onclick={() => edit(h, 'allow')}>Allowlist…</button>
 					<span title={renameBlocked(h)}><button onclick={() => edit(h, 'rename')} disabled={!!renameBlocked(h)}>Rename…</button></span>
 					<span title={h.apps.length ? 'Used by Applications; delete or move them first' : undefined}>
