@@ -1743,3 +1743,17 @@ Row 17e, the placement switches (Q505), passed on rc.10 on one Hetzner server; r
 - **Q509** (Q505) `https-modes`' "another machine" is a Linux bridge with the proxy in a network namespace, not a
   Docker network: Docker masquerades what leaves its own networks, so the proxy's address never reached OmegaCD and the
   e2e could only check an untrusted X-Forwarded-For. It now checks a trusted proxy's client too, as row 17e did by hand.
+
+## M8 tickets, how they're built (2026-12-21)
+
+- **Q510** (refines Q487) M8-01's states and screenshots come from a Playwright spec, `web/e2e/screens.spec.ts`, run by
+  an e2e script as `ui-toasts` is: it makes each state (empty, loading, errors, offline, locked, queued) and shoots every
+  screen in light, dark and a phone's width into `docs/screenshots/m8-01/` (Q488); the gate runs it, so they can be
+  taken again; M8-02 and M8-04 reuse it.
+- **Q511** M8-02's automated check is `@axe-core/playwright` over every screen of that spec in both themes: no serious
+  or critical violation, run by the gate. Phones: the spec's phone width, and one walk-through on the maintainer's
+  phone, noted in TESTING.md.
+- **Q512** M8-03 measures against a test-only load tool (Go, under `test/`, not shipped) that opens hundreds of Agent
+  connections reporting simulated Applications; the numbers (bundle size, time to interactive, update latency with 200
+  Applications) go into TESTING.md, before and after.
+- **Q513** The UI keeps Catppuccin's Latte (light) and Mocha (dark); M8-04's "all flavors" reads "both themes".
