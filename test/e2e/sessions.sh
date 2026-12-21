@@ -9,7 +9,7 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/omegacd-e2es.XXXX")
 API=http://127.0.0.1:18080/api
 fail=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fail=1; fi; }
-mkdir -p "$T/data" && age-keygen -o "$T/age.key" 2>/dev/null
+mkdir -p "$T/data" && "$BIN" keygen --out "$T/age.key" 2>/dev/null || { echo "FAIL  omegacd keygen"; exit 1; }
 
 LIMIT=$(command -v timeout || command -v gtimeout) # macOS has neither: a refusal ends by itself
 out=$(OMEGACD_ADDR=127.0.0.1:18080 OMEGACD_DATA=$T/data OMEGACD_AGE_KEY_FILE=$T/age.key OMEGACD_SESSION_IDLE=0 ${LIMIT:+$LIMIT 20} "$BIN" 2>&1); rc=$?

@@ -40,7 +40,7 @@ EOF
 gitc init -q -b main && gitc add -A && gitc commit -qm v1
 
 "$BIN" source-certs --out "$T/tls" 2>/dev/null
-age-keygen -o "$T/age.key" 2>/dev/null
+"$BIN" keygen --out "$T/age.key" 2>/dev/null || { echo "FAIL  omegacd keygen"; exit 1; }
 OMEGACD_SOURCE_ADDR=127.0.0.1:19090 OMEGACD_DATA=$T/src-data OMEGACD_SOURCE_TLS_DIR=$T/tls "$BIN" source-server > "$T/source.log" 2>&1 &
 PIDS+=($!)
 for _ in $(seq 50); do curl -s --cacert "$T/tls/ca.pem" https://127.0.0.1:19090/ -o /dev/null; [ $? -ne 7 ] && break; sleep 0.2; done

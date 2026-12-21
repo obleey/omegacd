@@ -11,7 +11,7 @@ check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fail=1; fi; 
 # a page that answers within 10 s: "Healthy" without a healthcheck means running, not yet serving
 serves() { for _ in $(seq 20); do curl -s --max-time 2 "$1" | grep -q "$2" && return 0; sleep 0.5; done; return 1; }
 
-age-keygen -o "$T/age.key" 2>/dev/null
+"$BIN" keygen --out "$T/age.key" 2>/dev/null || { echo "FAIL  omegacd keygen"; exit 1; }
 mkdir -p "$T/data"
 OMEGACD_ADDR=127.0.0.1:18080 OMEGACD_DATA=$T/data OMEGACD_AGE_KEY_FILE=$T/age.key \
   OMEGACD_POLL_INTERVAL=1h "$BIN" > "$T/server.log" 2>&1 &

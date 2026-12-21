@@ -2,8 +2,9 @@
 # End-to-end tests: each script starts a throwaway OmegaCD (on 127.0.0.1:18080) against the local Docker engine,
 # drives it through the CLI and API, and removes everything it created. Run them one at a time (make e2e).
 #
-# Needs: docker with compose, git, curl, python3, age-keygen, sops; node and pnpm, and Playwright's Chromium for
-# ui-toasts.sh (on the Mac PLAYWRIGHT_BROWSERS_PATH from nix's playwright-driver.browsers, Q486); readme-walkthrough.sh fetches this repository
+# Needs: docker with compose, git, curl, python3, sops (keys from omegacd keygen: age-keygen 1.4 makes post-quantum
+# ones); node and pnpm, and Playwright's Chromium for ui-toasts.sh (on the Mac PLAYWRIGHT_BROWSERS_PATH from nix's
+# playwright-driver.browsers, Q486); readme-walkthrough.sh fetches this repository
 # from GitHub; webhook.sh needs a running Forgejo (OMEGACD_E2E_FORGEJO, default forgejo-forgejo-1; start one with
 # docker compose -f test/e2e/forgejo.yaml up -d) and skips without.
 # systemd.sh installs the Agent's units and a user (Linux with systemd and passwordless sudo; skipped elsewhere).

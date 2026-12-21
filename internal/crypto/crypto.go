@@ -30,7 +30,8 @@ func LoadIdentity(path string) (*age.X25519Identity, error) {
 			return x, nil
 		}
 	}
-	return nil, fmt.Errorf("no X25519 identity in %s: a post-quantum key (age-keygen -pq) isn't supported; make one with age-keygen", path)
+	return nil, fmt.Errorf("no X25519 identity in %s: a post-quantum key isn't supported (age-keygen makes one by default since age 1.4); "+
+		"make one with omegacd keygen, or age-keygen -pq=false", path)
 }
 
 // LoadOrCreateIdentity reads the age key at path, creating it (owner-only, its folder too) when there is none; created

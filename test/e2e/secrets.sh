@@ -10,7 +10,7 @@ fail=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fail=1; fi; }
 gitc() { git -C "$REPO" -c user.name=e2e -c user.email=e2e@local "$@"; }
 
-age-keygen -o "$T/age.key" 2>/dev/null
+"$BIN" keygen --out "$T/age.key" 2>/dev/null || { echo "FAIL  omegacd keygen"; exit 1; }
 
 OMEGACD_ADDR=127.0.0.1:18080 OMEGACD_DATA=$T/data OMEGACD_AGE_KEY_FILE=$T/age.key \
   OMEGACD_POLL_INTERVAL=1h "$BIN" > "$T/server.log" 2>&1 &
@@ -79,7 +79,7 @@ check "app is Synced again" '"$BIN" app get e2e-sec -o json | grep -q "\"Synced\
 
 # M5-08: a file encrypted for another key than this Host's fails the Sync, saying which file, the key it's for, this
 # Host's key in full and the fix; the message holds no secret (Q215, Q216, Q219)
-age-keygen -o "$T/other.key" 2>/dev/null
+"$BIN" keygen --out "$T/other.key" 2>/dev/null || { echo "FAIL  omegacd keygen"; exit 1; }
 OTHER=$(grep -o 'age1[a-z0-9]*' "$T/other.key" | head -1)
 printf 'STRAY=%s\n' "$(openssl rand -hex 8)" > "$REPO/apps/box/stray.sops.env"
 (cd "$REPO" && sops --encrypt --age "$OTHER" --in-place apps/box/stray.sops.env) && gitc add -A && gitc commit -qm "a file for another key"
