@@ -166,6 +166,10 @@ test('every screen in every state', async ({ page, request }) => {
 	await expect(card.getByText('Online', { exact: true })).toBeVisible(); // a Host is Online or Offline (Q515)
 	await expect(page.getByText('The machines your Applications run on.')).toBeVisible(); // Hosts, not servers
 	await expect(page.locator('.conn')).toHaveText('Live');
+	// the version on one line, however long a development build's (the whole one in its tooltip)
+	const version = page.locator('a.version');
+	expect((await version.boundingBox())!.height).toBeLessThan(20);
+	expect(await version.getAttribute('title')).toContain(await version.innerText());
 	await shot(page, 'hosts');
 
 	// --- Settings with an API token and a person's key: deleting either asks in the UI's own dialog (Q516)
