@@ -347,15 +347,20 @@ test('every screen in every state', async ({ page, request }) => {
 	// a proxy's 502 while OmegaCD restarts closes the stream for good (EventSource gives up on an HTTP error) and
 	// /auth/me fails too: the page keeps trying, and is Live again once OmegaCD answers
 	let restarting = false;
+	let meRefused = false;
 	await page.route('**/api/events*', (r) => {
 		restarting = true;
 		return r.fulfill({ status: 502, body: 'Bad Gateway' });
 	});
-	await page.route('**/api/auth/me', (r) => (restarting ? r.fulfill({ status: 502, body: 'Bad Gateway' }) : r.continue()));
+	await page.route('**/api/auth/me', (r) => {
+		if (!restarting) return r.continue();
+		meRefused = true;
+		return r.fulfill({ status: 502, body: 'Bad Gateway' });
+	});
 	await page.goto('/');
 	await expect(page.locator('.conn')).toHaveText('Reconnecting');
-	await expect.poll(() => restarting).toBe(true);
-	await page.waitForTimeout(500); // the /auth/me check has failed by now
+	await expect.poll(() => meRefused).toBe(true); // the page's check after the stream closed has failed too
+	await page.waitForTimeout(200); // its 502 reached the page
 	await page.unroute('**/api/events*');
 	await page.unroute('**/api/auth/me');
 	await expect(page.locator('.conn')).toHaveText('Live', { timeout: 15_000 });
