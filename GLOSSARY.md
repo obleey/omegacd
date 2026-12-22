@@ -20,6 +20,7 @@ _Avoid_: Sub-app, managed app
 
 **Host**:
 A machine omegacd deploys Applications to, through its Agent; the machine the Control Plane runs on is a Host like any other.
+Online while its Agent is connected, Offline otherwise (Q515).
 _Avoid_: Server, node, cluster, target, edge host, workload node
 
 **Agent**:
@@ -61,7 +62,7 @@ Making the Live State of an Application match its Desired State.
 _Avoid_: Deploy, apply, rollout, reconcile
 
 **Sync Operation**:
-One attempt to Sync an Application to a Revision, recorded in its sync history as Running, Succeeded or Failed.
+One attempt to Sync an Application to a Revision, recorded in its sync history as Running, Succeeded or Failed; Waiting while its Host is offline (it runs when the Host is back), Superseded when a newer Sync took its place first.
 _Avoid_: Deployment, job, run
 
 **Managed**:
@@ -77,7 +78,7 @@ Whether an Application's Live State matches its Desired State: Synced, OutOfSync
 _Avoid_: Drift status, state
 
 **Health Status**:
-Whether an Application's running containers are working, independent of Sync Status: Healthy, Progressing, Degraded, Missing, or Unknown when its Host cannot be reached. A container that exited 0 counts as Healthy, unless its service has a restart policy (then it is long-running, and stopped means Degraded and drifted).
+Whether an Application's running containers are working, independent of Sync Status: Healthy, Progressing, Degraded, Missing, or Unknown; while its Host is offline, the last known Health, shown dimmed (Q185). A container that exited 0 counts as Healthy, unless its service has a restart policy (then it is long-running, and stopped means Degraded and drifted).
 _Avoid_: Status, liveness
 
 **Rollback**:

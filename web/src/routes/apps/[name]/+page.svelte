@@ -21,6 +21,7 @@
 	import Badge from '#lib/Badge.svelte';
 	import Dialog from '#lib/Dialog.svelte';
 	import Icon, { type IconName } from '#lib/Icon.svelte';
+	import LoadError from '#lib/LoadError.svelte';
 	import Empty from '#lib/Empty.svelte';
 	import SyncProgress from '#lib/app/SyncProgress.svelte';
 	import SyncPolicy from '#lib/app/SyncPolicy.svelte';
@@ -111,14 +112,15 @@
 	let progress = $derived(op ? (live.progress[op.id] ?? []) : []);
 
 	// Load the app on navigation (it may not be in the shared store yet).
-	$effect(() => {
-		const n = name;
+	$effect(() => loadApp(name));
+	function loadApp(n: string) {
 		notFound = false;
+		error = '';
 		liveState = diff = ops = null;
 		get<AppView>(`/apps/${enc(n)}`)
 			.then(putApp)
 			.catch((e) => (e.status === 404 ? (notFound = true) : (error = errMsg(e))));
-	});
+	}
 
 	// Refetch the active tab's data whenever the app changes (status, reconcile, operation).
 	$effect(() => {
@@ -223,7 +225,7 @@
 		</Empty>
 	</div>
 {:else if !app}
-	{#if error}<p class="error" role="alert">{error}</p>{:else}
+	{#if error}<LoadError message={error} retry={() => loadApp(name)} />{:else}
 		<div class="card hdr" aria-busy="true" aria-label="Loading Application">
 			<span class="skel" style="width: 240px; height: 30px"></span>
 			<div class="panels">{#each [0, 1, 2] as i (i)}<span class="skel" style="height: 92px"></span>{/each}</div>
@@ -277,7 +279,7 @@
 
 		<dl class="meta">
 			{#if isApps}<div><dt><Icon name="server" size={12} />Hosts</dt><dd class="mono">{app.hosts?.join(', ') || '—'}</dd></div>{:else}<div><dt><Icon name="server" size={12} />Host</dt><dd class="mono hostline"><a href="/hosts#host-{app.host}">{app.host}</a>{#if live.hosts[app.host ?? '']?.agent?.engine}<span class="muted">{`· ${engineLabel(live.hosts[app.host ?? ''].agent)}`}</span>{/if}<HostBadges badges={appBadges(app, live.hosts[app.host ?? ''])} /></dd></div>{/if}
-			{#if !isApps}<div><dt><Icon name="folder" size={12} />Work dir</dt><dd class="mono">{app.workDir || `${live.hosts[app.host ?? '']?.agent?.workDir ?? '—'} (the Host's)`}</dd></div>{/if}
+			{#if !isApps}<div><dt><Icon name="folder" size={12} />Work dir</dt><dd>{#if app.workDir}<span class="mono path">{app.workDir}</span>{:else}<span class="mono path">{live.hosts[app.host ?? '']?.agent?.workDir ?? '—'}</span> <span class="muted small">(the Host's)</span>{/if}</dd></div>{/if}
 			<div class="wide"><dt><Icon name="folder" size={12} />Repository</dt><dd class="mono"><GitLink href={web?.repo} title="Open the Repository">{app.repoURL}</GitLink></dd></div>
 			<div><dt><Icon name="folder" size={12} />Path</dt><dd class="mono"><GitLink href={web && (app.deployedSHA || app.targetSHA) ? web.tree(app.deployedSHA || app.targetSHA!, app.path || '') : null} title="Open this folder in the Repository">{app.path || '.'}</GitLink></dd></div>
 			<div><dt><Icon name="branch" size={12} />Target Revision</dt><dd class="mono">{app.targetRevision} <span class="muted">(<GitLink href={app.targetSHA && web?.commit(app.targetSHA)} title="Open commit {app.targetSHA}">{short(app.targetSHA)}</GitLink>)</span></dd></div>
@@ -411,12 +413,12 @@
 		</div>
 		{#snippet actions()}
 			<button onclick={() => (syncOpen = false)}>Cancel</button>
-			<button class="primary" onclick={sync}><Icon name="sync" size={15} />Synchronize</button>
+			<button class="primary" onclick={sync}><Icon name="sync" size={15} />Sync</button>
 		{/snippet}
 	</Dialog>
 
 	<Dialog bind:open={delOpen} title="Delete {app.name}?">
-		<p>The Application is removed from omegacd.</p>
+		<p>The Application is removed from OmegaCD.</p>
 		<div class="check">
 			<input id="cascade" type="checkbox" bind:checked={cascade} disabled={forget} />
 			<label for="cascade">Also remove containers and networks</label>
@@ -430,7 +432,7 @@
 				<input id="forget" type="checkbox" bind:checked={forget} />
 				<label for="forget"
 					>Forget it: its Host is gone for good<span class="hint"
-						>Removes it from omegacd only, asking no Agent; any containers are left as they are.</span
+						>Removes it from OmegaCD only, asking no Agent; any containers are left as they are.</span
 					></label
 				>
 			</div>
@@ -487,7 +489,8 @@
 	.meta { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 0.7rem 1.4rem; margin: 0; }
 	.meta .wide { grid-column: span 2; }
 	.meta dt { display: flex; align-items: center; gap: 0.3rem; font-size: 0.7rem; color: var(--subtext0); text-transform: uppercase; letter-spacing: 0.05em; font-weight: 600; }
-	.meta dd { margin: 0.1rem 0 0; word-break: break-all; }
+	.meta dd { margin: 0.1rem 0 0; overflow-wrap: anywhere; } /* a long path breaks where it must, words where they end */
+	.meta .path { word-break: break-all; }
 	.syncmsg { margin: 0; color: var(--subtext1); display: flex; gap: 0.4rem; align-items: flex-start; }
 	.syncmsg :global(.icon) { margin-top: 0.15rem; color: var(--blue); }
 	.banner, .error, .note { margin: 0 0 1rem; }
@@ -506,7 +509,9 @@
 	#panel { border-top-left-radius: 0; min-height: 200px; }
 	@media (max-width: 640px) {
 		.meta .wide { grid-column: auto; }
-		.panels { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.6rem; }
+		.panels { grid-template-columns: 1fr; gap: 0.6rem; } /* stacked: three in two columns left one alone */
+		.tabs { gap: 0; }
+		.tab { padding: 0.45rem 0.55rem; } /* all four in view at a phone's width */
 		.panel { padding: 0.65rem 0.8rem; }
 		.actions { width: 100%; }
 		.actions > :global(*) { flex: 1 1 auto; }

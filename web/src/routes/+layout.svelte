@@ -12,6 +12,7 @@
 	import ThemeToggle from '#lib/ThemeToggle.svelte';
 	import Version from '#lib/Version.svelte';
 	import Toasts from '#lib/Toasts.svelte';
+	import LoadError from '#lib/LoadError.svelte';
 
 	let { children } = $props();
 
@@ -29,6 +30,12 @@
 	});
 
 	let meErr = $state('');
+	function loadMe() {
+		meErr = '';
+		get<{ username: string; mustChangePassword: boolean }>('/auth/me')
+			.then((me) => (live.me = me))
+			.catch((e) => (meErr = errMsg(e)));
+	}
 	let bare = $derived(page.url.pathname === '/login');
 	const pwPath = '/account/password';
 	// Any Sync Operation running anywhere drives the top progress bar.
@@ -37,9 +44,7 @@
 	$effect(() => {
 		if (bare) return;
 		if (!live.me) {
-			get<{ username: string; mustChangePassword: boolean }>('/auth/me')
-				.then((me) => (live.me = me))
-				.catch((e) => (meErr = errMsg(e)));
+			loadMe();
 			return;
 		}
 		if (live.me.mustChangePassword) {
@@ -88,7 +93,7 @@
 			<div class="ver"><Version /></div>
 			<div class="foot">
 				<span class="conn small" class:on={live.connected} title={live.connected ? 'Receiving live updates' : 'Live updates disconnected'}>
-					<span class="dot" aria-hidden="true"></span><span class="lbl">{live.connected ? 'Live' : 'Offline'}</span>
+					<span class="dot" aria-hidden="true"></span><span class="lbl">{live.connected ? 'Live' : 'Reconnecting'}</span>
 				</span>
 				<a class="user small" href={pwPath} title="Change password"><Icon name="user" size={15} /><span class="lbl">{live.me.username}</span></a>
 				<ThemeToggle />
@@ -107,7 +112,7 @@
 		</div>
 	</div>
 {:else if meErr}
-	<p class="error" style="margin: 2rem">Cannot reach OmegaCD: {meErr}</p>
+	<div style="margin: 2rem"><LoadError message="Cannot reach OmegaCD: {meErr}" retry={loadMe} /></div>
 {/if}
 
 <Toasts />

@@ -3,7 +3,7 @@
 # drives it through the CLI and API, and removes everything it created. Run them one at a time (make e2e).
 #
 # Needs: docker with compose, git, curl, python3, sops (keys from omegacd keygen: age-keygen 1.4 makes post-quantum
-# ones); node and pnpm, and Playwright's Chromium for ui-toasts.sh (on the Mac PLAYWRIGHT_BROWSERS_PATH from nix's
+# ones); node and pnpm, and Playwright's Chromium for ui-toasts.sh and ui-screens.sh (on the Mac PLAYWRIGHT_BROWSERS_PATH from nix's
 # playwright-driver.browsers, Q486); readme-walkthrough.sh fetches this repository
 # from GitHub; webhook.sh needs a running Forgejo (OMEGACD_E2E_FORGEJO, default forgejo-forgejo-1; start one with
 # docker compose -f test/e2e/forgejo.yaml up -d) and skips without.
@@ -14,7 +14,7 @@ cd "$(dirname "$0")"
 # at debug, the most a log says: the scripts holding known secrets check that none of them is in it (Q62)
 export OMEGACD_LOG_LEVEL=${OMEGACD_LOG_LEVEL:-debug}
 scripts=("$@")
-[ ${#scripts[@]} -gt 0 ] || scripts=(install-output admin-password sessions mounts compose-views secrets secrets-helper migrations child-rollback adopt import readme-walkthrough webhook source-server source-paths recovery payloads agent enrollment agent-sync agent-ops agent-self ownership chaos deploy-compose proxies https-modes old-database startup systemd ui-toasts)
+[ ${#scripts[@]} -gt 0 ] || scripts=(install-output admin-password sessions mounts compose-views secrets secrets-helper migrations child-rollback adopt import readme-walkthrough webhook source-server source-paths recovery payloads agent enrollment agent-sync agent-ops agent-self ownership chaos deploy-compose proxies https-modes old-database startup systemd ui-toasts ui-screens)
 failed=()
 for s in "${scripts[@]}"; do
 	out=$(bash "./${s%.sh}.sh" 2>&1)

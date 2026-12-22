@@ -1,10 +1,10 @@
-// Badges about an Application's Host (M5-03, Q39): its engine, offline, Agent outdated; and the Application's own
-// rolled back on the Host and queued Sync. Each with a tooltip saying what it means and what to do.
+// Badges about an Application's Host (M5-03, Q39): its engine, locked or offline, Agent outdated; and the Application's own
+// rolled back on the Host and Sync waiting for its Host. Each with a tooltip saying what it means and what to do.
 import type { AppView, HostView } from './api.ts';
 
 export type HostBadge = { status: string; text: string; title: string };
 
-/** What a Host shows wherever it's named: its engine; offline; its Agent outdated. */
+/** What a Host shows wherever it's named: its engine; locked or offline; its Agent outdated. */
 export function hostBadges(h?: HostView): HostBadge[] {
 	if (!h) return [];
 	const out: HostBadge[] = [];
@@ -13,7 +13,9 @@ export function hostBadges(h?: HostView): HostBadge[] {
 		const name = a.engine === 'podman' ? 'Podman' : 'Docker';
 		out.push({ status: name, text: name, title: `Engine: ${name} ${a.engineVersion ?? ''}${a.rootless ? ', rootless' : ''}`.trim() });
 	}
-	if (h.fingerprint && !h.status.connected)
+	if (h.locked?.length)
+		out.push({ status: 'Locked', text: 'Host locked', title: `Two connections used the key of ${h.name}: unlock or revoke it on Hosts` });
+	else if (h.fingerprint && !h.status.connected)
 		out.push({ status: 'Host offline', text: 'Host offline', title: `Host ${h.name} is offline: its Applications keep running; Syncs wait for it` });
 	if (a?.outdated) out.push({ status: 'Outdated', text: 'Agent outdated', title: `Agent ${a.version} is older than OmegaCD: upgrade it on ${h.name}` });
 	return out;
@@ -34,7 +36,7 @@ export function appBadges(app: AppView, host?: HostView): HostBadge[] {
 			title: `Rolled back${op?.revision ? ` to ${op.revision.slice(0, 7)}` : ''}: Auto-Sync off; ${app.parent ? `its App of Apps ${app.parent} skips it until you Sync it` : 'a Sync to the target Revision ends it'}`
 		}); // Q224
 	if (op?.phase === 'Waiting')
-		out.push({ status: 'Queued', text: 'Sync queued', title: `A Sync waits for Host ${app.host}: it runs when its Agent connects` });
+		out.push({ status: 'Waiting', text: 'Sync waiting', title: `A Sync waits for Host ${app.host}: it runs when its Agent connects` });
 	return out;
 }
 

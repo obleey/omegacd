@@ -6,6 +6,8 @@
 	import { type DateFormat, dateFormats, formatDate } from '#lib/datetime.ts';
 	import { display, setDateFormat } from '#lib/display.svelte.ts';
 	import Icon from '#lib/Icon.svelte';
+	import LoadError from '#lib/LoadError.svelte';
+	import Dialog from '#lib/Dialog.svelte';
 	import { toastError } from '#lib/toast.svelte.ts';
 
 	let repos = $state<RepoCredential[]>([]);
@@ -26,6 +28,7 @@
 		}
 	}
 	let error = $state('');
+	let loaded = $state(false); // the lists below: none shown as empty before they are known
 
 	// Forms: id 0 = create. Secret fields are write-only; empty keeps the stored value on edit.
 	const blankRepo = () => ({ id: 0, urlPrefix: '', username: '', password: '', sshPrivateKey: '' });
@@ -48,6 +51,7 @@
 				get<EncryptionKey[]>('/settings/encryption-keys')
 			]).then((r) => r.map((x) => x ?? []) as [RepoCredential[], RegistryCredential[], APIToken[], EncryptionKey[]]);
 			hostNames = ((await get<HostView[]>('/settings/hosts')) ?? []).map((h) => h.name).sort();
+			loaded = true;
 		} catch (e) {
 			error = errMsg(e);
 		}
@@ -80,8 +84,15 @@
 		e.preventDefault();
 		if (await run(() => save('registry-credentials', regForm))) regForm = blankReg();
 	}
+	// Deleting a credential, key or token asks first, in the UI's own dialog (Q516).
+	let asking = $state<{ title: string; body?: string; go: () => void } | null>(null);
+	let askOpen = $state(false);
+	function ask(title: string, go: () => void, body?: string) {
+		asking = { title, body, go };
+		askOpen = true;
+	}
 	function del(kind: string, id: number, what: string) {
-		if (confirm(`Delete ${what}?`)) run(() => api('DELETE', `/settings/${kind}/${id}`));
+		ask(`Delete ${what}?`, () => run(() => api('DELETE', `/settings/${kind}/${id}`)));
 	}
 	async function saveKey(e: SubmitEvent) {
 		e.preventDefault();
@@ -90,8 +101,11 @@
 		if (await run(() => api('PUT', `/settings/encryption-keys/${enc(k.name.trim())}`, body))) keyForm = blankKey();
 	}
 	function delKey(k: EncryptionKey) {
-		if (confirm(`Remove ${k.name}?\n\nFiles stay encrypted for it until omegacd secrets rekey in each repository, and old commits stay readable to it: change the values of the secrets it could read.`))
-			run(() => api('DELETE', `/settings/encryption-keys/${enc(k.name)}`));
+		ask(
+			`Delete the key ${k.name}?`,
+			() => run(() => api('DELETE', `/settings/encryption-keys/${enc(k.name)}`)),
+			'Files stay encrypted for it until omegacd secrets rekey in each repository, and old commits stay readable to it: change the values of the secrets it could read.'
+		);
 	}
 	const covers = (k: EncryptionKey) => (k.allHosts ? 'All Hosts' : k.hosts.join(', ') || 'No Host');
 
@@ -111,10 +125,13 @@
 
 </script>
 
+{#snippet loading(what: string)}<p class="muted small" aria-busy="true" aria-label="Loading {what}"><span class="skel" style="display: block; height: 2.2rem"></span></p>{/snippet}
+
 <svelte:head><title>Settings · OmegaCD</title></svelte:head>
 
 <h1>Settings</h1>
 <p class="muted small sub">How this browser shows OmegaCD, and the credentials and API tokens every Application uses. Hosts have their own page: <a href="/hosts">Hosts</a>.</p>
+{#if error}<LoadError message={error} retry={() => ((error = ''), load())} />{/if}
 
 <section class="card">
 	<h2><span class="hicon"><Icon name="clock" size={17} /></span>Display <span class="muted small">— in this browser only</span></h2>
@@ -127,7 +144,6 @@
 		</select>
 	</div>
 </section>
-{#if error}<p class="error" role="alert">{error}</p>{/if}
 
 <section class="card">
 	<h2><span class="hicon"><Icon name="branch" size={17} /></span>Source Server <span class="muted small">— reads Git and renders, with the credentials below</span></h2>
@@ -155,8 +171,8 @@
 
 <section class="card">
 	<h2><span class="hicon"><Icon name="folder" size={17} /></span>Repository credentials <span class="muted small">— for reading Git repositories</span></h2>
-	<p class="muted small">Private Git repos (e.g. <code>https://github.com/you/</code> + a token with read access). Used for every Repository whose URL starts with the prefix. Secrets are stored encrypted and never shown.</p>
-	{#if repos.length}
+	<p class="muted small">Private Git Repositories (e.g. <code>https://github.com/you/</code> + a token with read access). Used for every Repository whose URL starts with the prefix. Secrets are stored encrypted and never shown.</p>
+	{#if !loaded && !error}{@render loading('Repository credentials')}{:else if repos.length}
 		<div class="scroll-x"><table>
 			<thead><tr><th>URL prefix</th><th>Username</th><th>Password / token</th><th>SSH key</th><th>Used by</th><th><span class="sr-only">Actions</span></th></tr></thead>
 			<tbody>
@@ -206,7 +222,7 @@
 <section class="card">
 	<h2><span class="hicon"><Icon name="container" size={17} /></span>Registry credentials <span class="muted small">— for pulling Docker images</span></h2>
 	<p class="muted small">Private image registries (e.g. <code>ghcr.io</code>, <code>registry.example.com:5000</code>) — a host, not a URL. For Git repositories use Repository credentials above.</p>
-	{#if regs.length}
+	{#if !loaded && !error}{@render loading('Registry credentials')}{:else if regs.length}
 		<div class="scroll-x"><table>
 			<thead><tr><th>Registry</th><th>Username</th><th>Password</th><th><span class="sr-only">Actions</span></th></tr></thead>
 			<tbody>
@@ -253,7 +269,7 @@
 		secrets are encrypted for its Host Key and the keys covering it, by <code>omegacd secrets init</code>, the Host card's rule and the import;
 		after a change, run <code>omegacd secrets rekey</code> in each repository. Keep one key offline for recovery. This list decides who can
 		<em>read</em> the secrets; who may <em>change</em> them is decided in Git (branch protection, reviews).</p>
-	{#if keys.length}
+	{#if !loaded && !error}{@render loading('Encryption keys')}{:else if keys.length}
 		<div class="scroll-x"><table>
 			<thead><tr><th>Name</th><th>Public key</th><th>Hosts</th><th><span class="sr-only">Actions</span></th></tr></thead>
 			<tbody>
@@ -264,13 +280,13 @@
 						<td>{covers(k)}</td>
 						<td class="right">
 							<button onclick={() => (keyForm = { editing: true, name: k.name, recipient: k.recipient, allHosts: k.allHosts, hosts: [...k.hosts] })}>Edit</button>
-							<button class="danger" onclick={() => delKey(k)}>Remove</button>
+							<button class="danger" onclick={() => delKey(k)}>Delete</button>
 						</td>
 					</tr>
 				{/each}
 			</tbody>
 		</table></div>
-	{:else}
+	{:else if loaded}
 		<p class="warn small" role="note"><Icon name="alert" size={14} />No keys: only the Hosts can decrypt their secrets, so nobody can edit them and a lost Host loses them. Add yours.</p>
 	{/if}
 	<form onsubmit={saveKey}>
@@ -313,7 +329,7 @@
 			</div>
 		</div>
 	{/if}
-	{#if tokens.length}
+	{#if !loaded && !error}{@render loading('API tokens')}{:else if tokens.length}
 		<div class="scroll-x"><table>
 			<thead><tr><th>Name</th><th>Created</th><th>Last used</th><th><span class="sr-only">Actions</span></th></tr></thead>
 			<tbody>
@@ -322,7 +338,7 @@
 						<td>{t.name}</td>
 						<td>{ago(t.createdAt)}</td>
 						<td>{t.lastUsed ? ago(t.lastUsed) : 'Never'}</td>
-						<td class="right"><button class="danger" onclick={() => del('tokens', t.id, `token “${t.name}”`)}>Delete</button></td>
+						<td class="right"><button class="danger" onclick={() => del('tokens', t.id, `the token “${t.name}”`)}>Delete</button></td>
 					</tr>
 				{/each}
 			</tbody>
@@ -335,14 +351,24 @@
 	</form>
 </section>
 
+{#if asking}
+	<Dialog bind:open={askOpen} title={asking.title}>
+		{#if asking.body}<p>{asking.body}</p>{:else}<p>It can't be undone.</p>{/if}
+		{#snippet actions()}
+			<button onclick={() => (askOpen = false)}>Cancel</button>
+			<button class="danger" onclick={() => ((askOpen = false), asking?.go())}><Icon name="trash" size={15} />Delete</button>
+		{/snippet}
+	</Dialog>
+{/if}
+
 <style>
 	.sub { margin: 0.15rem 0 1.2rem; }
 	section { margin-bottom: 1.2rem; }
-	h2 { display: flex; align-items: center; gap: 0.6rem; }
+	h2 { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.75rem; } /* one heading-to-text spacing in every card */
 	.hicon { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; color: var(--accent); background: color-mix(in srgb, var(--accent) 13%, transparent); }
 	form h3 { padding-top: 1rem; border-top: 1px dashed var(--border); }
 	tbody tr:hover { background: color-mix(in srgb, var(--surface0) 35%, transparent); }
-	section > p { margin: 0.2rem 0 0.8rem; }
+	section > p { margin: 0 0 0.8rem; }
 	h3 { margin: 1.2rem 0 0.6rem; }
 	.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0 1rem; }
 	.right { text-align: right; white-space: nowrap; }

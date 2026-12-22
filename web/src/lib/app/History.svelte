@@ -43,7 +43,7 @@
 				{#each ops as o (o.id)}
 					<tr>
 						<td class="mono"><GitLink href={web?.commit(o.revision)} title="Open commit {o.revision}">{short(o.revision)}</GitLink></td>
-						<td>{triggerLabel(o.trigger)}</td>
+						<td class="small">{triggerLabel(o.trigger)}</td>
 						<td><Badge status={o.phase} label="Phase" /></td>
 						<td class="msg small">{o.message || '—'}</td>
 						<td class="small nowrap" title={when(o.startedAt)}>

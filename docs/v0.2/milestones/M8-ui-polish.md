@@ -3,13 +3,15 @@
 Make it feel finished, then ship v0.2.0, the only release (Q489). The toasts (M8-07) go first (Q485).
 
 ### M8-01 · UX pass over every screen
-**Status:** todo
+**Status:** done (2026-12-21, PR #211)
 **Depends on:** M5-04
 
 Walk every screen with real Agents: empty states, loading, errors, offline, locked, queued; wording consistent with
-the glossary; no dead ends (every error says what to do).
+the glossary; no dead ends (every error says what to do). The states and screenshots come from a Playwright spec,
+`web/e2e/screens.spec.ts`, that the gate runs (Q510, Q517). It does M8-04's work too, in the same PR (Q514).
 
-**Done when:** a list of findings is fixed and before/after screenshots are attached to the PR.
+**Done when:** a list of findings is fixed and before/after screenshots of the screens they changed are committed and
+in the PR (Q518).
 
 ### M8-02 · Accessibility and phones
 **Status:** todo
@@ -17,7 +19,8 @@ the glossary; no dead ends (every error says what to do).
 
 Keyboard navigation, focus, contrast in both themes, screen-reader labels; every screen usable on a phone.
 
-**Done when:** an automated accessibility check passes and a phone walk-through is recorded.
+**Done when:** `@axe-core/playwright` finds no serious or critical violation on any screen of M8-01's spec in either
+theme, in the gate, and a walk-through on a real phone is noted in TESTING.md (Q511).
 
 ### M8-03 · Performance
 **Status:** todo
@@ -26,13 +29,15 @@ Keyboard navigation, focus, contrast in both themes, screen-reader labels; every
 Fast first load (bundle sizes, lazy loading), smooth live updates with many apps and Hosts (hundreds), no needless
 re-renders.
 
-**Done when:** numbers before/after are recorded (load size, time to interactive, update latency with 200 apps).
+**Done when:** numbers before/after are recorded in TESTING.md (load size, time to interactive, update latency with 200
+apps), measured against a test-only load tool under `test/` that simulates the Agents (Q512).
 
 ### M8-04 · Visual consistency
-**Status:** todo
+**Status:** done (2026-12-21, PR #211, with M8-01: Q514)
 **Depends on:** M8-01
 
-Badges, colors, spacing and animations consistent; Catppuccin in all flavors where shown; new README screenshots.
+Badges, colors, spacing and animations consistent in both themes, Catppuccin's Latte and Mocha (Q513); new README
+screenshots.
 
 Found on 2026-11-22: on Settings, a section's heading sits too close to the text under it (Registry credentials and
 its "Private image registries…" line, and the other sections the same way): one heading-to-text spacing for every card.

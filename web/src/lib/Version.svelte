@@ -14,11 +14,12 @@
 		href={version.startsWith('v') && !version.includes('-') ? `https://github.com/obleey/omegacd/releases/tag/${version}` : 'https://github.com/obleey/omegacd'}
 		target="_blank"
 		rel="noopener noreferrer"
-		title="OmegaCD version — release notes on GitHub">{version}</a
+		title="OmegaCD {version} — release notes on GitHub">{version}</a
 	>
 {/if}
 
 <style>
-	.version { font-size: 0.72rem; color: var(--overlay1); text-decoration: none; }
+	/* one line: a development build's long version ends in …, the whole one in the tooltip */
+	.version { display: block; font-size: 0.72rem; color: var(--overlay1); text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 	.version:hover { color: var(--subtext1); text-decoration: underline; }
 </style>

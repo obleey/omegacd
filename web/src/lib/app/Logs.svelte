@@ -2,6 +2,7 @@
 	import { tick } from 'svelte';
 	import { enc, type Container } from '../api.ts';
 	import Empty from '../Empty.svelte';
+	import Icon from '../Icon.svelte';
 	import { parseLine, type Line } from '../ansi.ts';
 
 	let {
@@ -53,8 +54,10 @@
 		if (next) selected = next.id;
 	});
 
+	let attempt = $state(0); // Reconnect bumps it: the stream starts again
 	$effect(() => {
 		if (!selected) return;
+		void attempt;
 		lines = [];
 		held = [];
 		status = 'Connecting…';
@@ -102,6 +105,9 @@
 		</select>
 		<span class="spacer"></span>
 		<span class="muted small" role="status">{paused ? 'Paused' : status}</span>
+		{#if status === 'Disconnected' || status.startsWith('Error') || status === 'Stream ended'}
+			<button class="sm" onclick={() => attempt++}><Icon name="refresh" size={14} />Reconnect</button>
+		{/if}
 		<label class="chk small"><input type="checkbox" bind:checked={colors} /> Colors</label>
 		<label class="chk small"><input type="checkbox" bind:checked={wrap} /> Wrap</label>
 		<label class="chk small"><input type="checkbox" bind:checked={times} /> Time</label>

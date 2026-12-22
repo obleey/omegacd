@@ -8,6 +8,7 @@
 	import { live, loadApps } from '#lib/live.svelte.ts';
 	import Badge from '#lib/Badge.svelte';
 	import Icon from '#lib/Icon.svelte';
+	import LoadError from '#lib/LoadError.svelte';
 	import AppTile from '#lib/AppTile.svelte';
 	import Empty from '#lib/Empty.svelte';
 	import { refreshApp, syncApp } from '#lib/actions.ts';
@@ -31,8 +32,12 @@
 		} catch {
 			/* storage unavailable: keep the default */
 		}
-		loadApps().catch((e) => (error = errMsg(e)));
+		load();
 	});
+	function load() {
+		error = '';
+		loadApps().catch((e) => (error = errMsg(e)));
+	}
 	function setView(v: typeof view) {
 		view = v;
 		try {
@@ -44,16 +49,19 @@
 
 	// Status filters: OR within Sync Status / Health Status, AND across them.
 	const syncKeys = ['Synced', 'OutOfSync', 'Syncing', 'Unknown'];
-	const healthKeys = ['Healthy', 'Progressing', 'Degraded', 'Missing'];
+	const healthKeys = ['Healthy', 'Progressing', 'Degraded', 'Missing', 'Unknown'];
 	let selSync = $state<string[]>([]);
 	let selHealth = $state<string[]>([]);
 	const toggle = (list: string[], k: string) => (list.includes(k) ? list.filter((x) => x !== k) : [...list, k]);
 	let all = $derived(Object.values(live.apps));
+	// The filters count the Sync Status itself, not a tile's brief "Done" or "Sync failed" after a Sync, which no chip has.
+	const syncKey = (a: AppView) => (isSyncing(a) ? 'Syncing' : a.syncStatus || 'Unknown');
+	// per group: Unknown is both a Sync Status and a Health Status
 	let counts = $derived.by(() => {
-		const c: Record<string, number> = {};
+		const c = { sync: {} as Record<string, number>, health: {} as Record<string, number> };
 		for (const a of all) {
-			c[shownSync(a)] = (c[shownSync(a)] ?? 0) + 1;
-			c[a.health] = (c[a.health] ?? 0) + 1;
+			c.sync[syncKey(a)] = (c.sync[syncKey(a)] ?? 0) + 1;
+			c.health[a.health] = (c.health[a.health] ?? 0) + 1;
 		}
 		return c;
 	});
@@ -63,7 +71,7 @@
 	let q = $derived(filter.trim().toLowerCase());
 	const matches = (a: AppView) =>
 		(!q || [a.name, a.host, a.hosts?.join(' '), a.repoURL, a.path, a.syncStatus, a.health].some((s) => s?.toLowerCase().includes(q))) &&
-		(!selSync.length || selSync.includes(shownSync(a))) &&
+		(!selSync.length || selSync.includes(syncKey(a))) &&
 		(!selHealth.length || selHealth.includes(a.health));
 
 	// Child Applications grouped by their App of Apps; a child whose parent is gone is shown top-level.
@@ -142,15 +150,15 @@
 	<a class="btn primary" href="/apps/new"><Icon name="plus" size={15} />New Application</a>
 </div>
 
-{#snippet chips(title: string, keys: string[], sel: string[], set: (v: string[]) => void)}
+{#snippet chips(title: string, keys: string[], counted: Record<string, number>, sel: string[], set: (v: string[]) => void)}
 	<div class="sgroup" role="group" aria-label={title}>
 		<span class="slabel">{title}</span>
 		{#each keys as k (k)}
 			{@const m = meta(k)}
-			<button class="chip {m[0]}" aria-pressed={sel.includes(k)} disabled={!counts[k] && !sel.includes(k)} onclick={() => set(toggle(sel, k))}>
-				<Icon name={m[1]} size={14} spin={m[2] && !!counts[k]} />
+			<button class="chip {m[0]}" aria-pressed={sel.includes(k)} disabled={!counted[k] && !sel.includes(k)} onclick={() => set(toggle(sel, k))}>
+				<Icon name={m[1]} size={14} spin={m[2] && !!counted[k]} />
 				<span>{k}</span>
-				<span class="count num">{counts[k] ?? 0}</span>
+				<span class="count num">{counted[k] ?? 0}</span>
 			</button>
 		{/each}
 	</div>
@@ -158,15 +166,15 @@
 
 {#if all.length}
 	<div class="summary" aria-label="Filter by status">
-		{@render chips('Sync Status', syncKeys, selSync, (v) => (selSync = v))}
-		{@render chips('Health Status', healthKeys, selHealth, (v) => (selHealth = v))}
+		{@render chips('Sync Status', syncKeys, counts.sync, selSync, (v) => (selSync = v))}
+		{@render chips('Health Status', healthKeys, counts.health, selHealth, (v) => (selHealth = v))}
 		{#if filtering}
 			<button class="ghost sm" onclick={() => ((selSync = []), (selHealth = []), (filter = ''))}><Icon name="x" size={13} />Clear filters</button>
 		{/if}
 	</div>
 {/if}
 
-{#if error}<p class="error" role="alert">{error}</p>{/if}
+{#if error}<LoadError message={error} retry={load} />{/if}
 
 {#if !live.loaded && !error}
 	<div class="tiles" aria-busy="true" aria-label="Loading Applications">
@@ -179,6 +187,8 @@
 			</div>
 		{/each}
 	</div>
+{:else if !live.loaded}
+	<!-- it failed to load: the error above says so, with Try again; nothing claims there are none -->
 {:else if all.length === 0}
 	<div class="card">
 		<Empty icon="app" title="No Applications yet">

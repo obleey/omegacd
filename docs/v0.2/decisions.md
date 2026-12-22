@@ -1743,3 +1743,30 @@ Row 17e, the placement switches (Q505), passed on rc.10 on one Hetzner server; r
 - **Q509** (Q505) `https-modes`' "another machine" is a Linux bridge with the proxy in a network namespace, not a
   Docker network: Docker masquerades what leaves its own networks, so the proxy's address never reached OmegaCD and the
   e2e could only check an untrusted X-Forwarded-For. It now checks a trusted proxy's client too, as row 17e did by hand.
+
+## M8 tickets, how they're built (2026-12-21)
+
+- **Q510** (refines Q487) M8-01's states and screenshots come from a Playwright spec, `web/e2e/screens.spec.ts`, run by
+  an e2e script as `ui-toasts` is: it makes each state (empty, loading, errors, offline, locked, queued) and shoots every
+  screen in light, dark and a phone's width into `docs/screenshots/m8-01/` (Q488); the gate runs it, so they can be
+  taken again; M8-02 and M8-04 reuse it.
+- **Q511** M8-02's automated check is `@axe-core/playwright` over every screen of that spec in both themes: no serious
+  or critical violation, run by the gate. Phones: the spec's phone width, and one walk-through on the maintainer's
+  phone, noted in TESTING.md.
+- **Q512** M8-03 measures against a test-only load tool (Go, under `test/`, not shipped) that opens hundreds of Agent
+  connections reporting simulated Applications; the numbers (bundle size, time to interactive, update latency with 200
+  Applications) go into TESTING.md, before and after.
+- **Q513** The UI keeps Catppuccin's Latte (light) and Mocha (dark); M8-04's "all flavors" reads "both themes".
+- **Q514** (widens M8-01, takes M8-04) M8-01 fixes every finding of its walk, M8-04's visual work too (badges,
+  colours, spacing, animations, Settings' heading spacing, the README's screenshots), in one PR that sets both done.
+- **Q515** One name per state. A Sync for an offline Host is Waiting, its phase: the badge "Sync waiting", History and
+  Last Sync "Waiting", the toast "Sync waiting for its Host"; GLOSSARY.md lists the phase. A Host not connected is
+  Offline everywhere ("Host offline" on its Applications); the live-stream dot says Live or Reconnecting.
+- **Q516** Every confirmation is the UI's Dialog (Settings' native `confirm()` goes). Credentials, keys and tokens are
+  Deleted; only a Host is Revoked (its trust, GLOSSARY.md).
+- **Q517** (refines Q487, Q510) The screens spec runs one Control Plane and one local Agent, as `ui-toasts` does: the
+  engine never changes what a screen shows. What a gate run can't make for real (an expired invite, an outdated Agent,
+  an unreachable Source Server) it fakes with Playwright's `page.route`.
+- **Q518** (refines Q488) Committed screenshots are the before and after of each screen a finding changed, light, dark
+  and a phone's width, taken on the Mac (nix's Chromium, one set of fonts) so they compare. The full set is written
+  only with `OMEGACD_SCREENSHOTS=<dir>` and never committed; the gate runs the spec on every server for its checks.

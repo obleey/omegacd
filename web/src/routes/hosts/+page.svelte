@@ -2,6 +2,8 @@
 	// Hosts (Q152): every machine Applications deploy to, through its Agent; added here (M5-01), one card each (M5-02,
 	// Q161), kept live (Q153).
 	import { onMount } from 'svelte';
+	import { page } from '$app/state';
+	import { replaceState } from '$app/navigation';
 	import { ago, api, enc, errMsg, get, type EncryptionKey, type HostView } from '#lib/api.ts';
 	import AddHost from '#lib/AddHost.svelte';
 	import Badge from '#lib/Badge.svelte';
@@ -13,6 +15,7 @@
 	import { hostBadges } from '#lib/badges.ts';
 	import HostBadges from '#lib/HostBadges.svelte';
 	import Icon from '#lib/Icon.svelte';
+	import LoadError from '#lib/LoadError.svelte';
 	import { live, loadHosts } from '#lib/live.svelte.ts';
 	import { appTone } from '#lib/status.ts';
 	import { toast, toastError } from '#lib/toast.svelte.ts';
@@ -21,9 +24,18 @@
 	let adding = $state(false);
 	let keys = $state<EncryptionKey[]>([]); // the people's keys each Host's rule gets too (Q190)
 	onMount(() => {
-		loadHosts().catch((e) => (error = errMsg(e)));
-		get<EncryptionKey[]>('/settings/encryption-keys').then((k) => (keys = k ?? [])).catch((e) => (error = errMsg(e)));
+		// New Application links here when there is no Host yet: open Add Host at once, once (a reload doesn't again)
+		if (page.url.searchParams.has('add')) {
+			adding = true;
+			replaceState('/hosts', {});
+		}
+		load();
 	});
+	function load() {
+		error = '';
+		loadHosts().catch((e) => (error = errMsg(e)));
+		get<EncryptionKey[]>('/settings/encryption-keys').then((k) => (keys = k ?? [])).catch((e) => (error = `The people's keys didn't load: ${errMsg(e)}`));
+	}
 	let hosts = $derived(Object.values(live.hosts).sort((a, b) => a.name.localeCompare(b.name)));
 	// a Host's rule covers its Applications' folders (Q367); an App of Apps has no files of its own
 	const sopsHost = (h: HostView) => ({ name: h.name, recipient: h.ageRecipient ?? '',
@@ -120,7 +132,7 @@
 <div class="head">
 	<div>
 		<h1>Hosts</h1>
-		<p class="muted small sub">The servers your Applications run on. Each runs an Agent that connects out to OmegaCD.
+		<p class="muted small sub">The machines your Applications run on. Each runs an Agent that connects out to OmegaCD.
 			Encrypt a Host's secrets for its Host Key and the people's keys covering it (<a href="/settings#encryption-keys">Settings → Encryption keys</a>):
 			copy its rule into <code>.sops.yaml</code>, or run <code>omegacd secrets init --host NAME</code> in your checkout.</p>
 	</div>
@@ -129,11 +141,16 @@
 		<button class="primary" onclick={() => (adding = true)}><Icon name="plus" size={15} />Add Host</button>
 	</div>
 </div>
-{#if error}<p class="error" role="alert">{error}</p>{/if}
+{#if error}<LoadError message={error} retry={load} />{/if}
 
-{#if live.hostsLoaded && !hosts.length}
+{#if !live.hostsLoaded && !error}
+	<div class="grid" aria-busy="true" aria-label="Loading Hosts">
+		{#each [0, 1] as i (i)}<div class="card host"><span class="skel" style="width: 40%; height: 22px"></span><span class="skel" style="height: 160px"></span></div>{/each}
+	</div>
+{:else if live.hostsLoaded && !hosts.length}
 	<Empty icon="server" title="No Hosts yet">
 		<p>Add the first machine: OmegaCD gives you the command that enrolls its Agent.</p>
+		<button class="primary" onclick={() => (adding = true)}><Icon name="plus" size={15} />Add Host</button>
 	</Empty>
 {:else}
 	<div class="grid">
@@ -148,9 +165,9 @@
 						{#if seen && seen !== 'online'}<span class="muted small">last seen {ago(seen)}</span>{/if}
 					</div>
 					<div class="row badges">
-						<Badge status={h.status.connected ? 'Connected' : 'Disconnected'} label="Connection" size="sm" />
+						<Badge status={h.status.connected ? 'Online' : 'Offline'} label="Connection" size="sm" />
 						<Badge status={state} label="Enrollment" size="sm" />
-						<HostBadges badges={hostBadges(h).filter((b) => b.status !== 'Host offline')} />
+						<HostBadges badges={hostBadges(h).filter((b) => b.status !== 'Host offline' && b.status !== 'Locked')} /><!-- the card's own badges say these -->
 					</div>
 				</header>
 
@@ -160,7 +177,9 @@
 						<ul>{#each h.locked as c (c.address + c.since)}<li><code>{c.address}</code> since {when(c.since)}{#if lockFacts(c)}<div class="muted small">{lockFacts(c)}</div>{/if}</li>{/each}</ul>
 						<div class="row">
 							<button onclick={() => unlock(h)}>Unlock</button>
-							<button class="danger" onclick={() => revoke(h)}>Revoke</button>
+							<span title={h.apps.length ? 'Used by Applications; delete or move them first' : undefined}>
+								<button class="danger" onclick={() => revoke(h)} disabled={h.apps.length > 0}>Revoke</button>
+							</span>
 						</div>
 					</div>
 				{:else if h.agent?.refused}
@@ -222,9 +241,11 @@
 
 				<footer class="row">
 					{#if state === 'To approve'}<button class="primary" onclick={() => approve(h)}><Icon name="check" size={15} />Approve…</button>{/if}
-					<span title={h.status.connected ? undefined : 'Its Agent must be connected'}>
-						<button onclick={() => rotate(h)} disabled={!h.status.connected || !h.approved}><Icon name="key" size={15} />Rotate key</button>
-					</span>
+					{#if h.approved}
+						<span title={h.status.connected ? undefined : 'Its Agent must be connected'}>
+							<button onclick={() => rotate(h)} disabled={!h.status.connected}><Icon name="key" size={15} />Rotate key</button>
+						</span>
+					{/if}
 					<button onclick={() => edit(h, 'allow')}>Allowlist…</button>
 					<span title={renameBlocked(h)}><button onclick={() => edit(h, 'rename')} disabled={!!renameBlocked(h)}>Rename…</button></span>
 					<span title={h.apps.length ? 'Used by Applications; delete or move them first' : undefined}>
@@ -275,7 +296,8 @@
 	.head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.2rem; }
 	.warn { color: var(--yellow); display: flex; align-items: flex-start; gap: 0.4rem; margin: 0.4rem 0 0; }
 	.sub { margin: 0.15rem 0 0; max-width: 70ch; }
-	.grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 24rem), 1fr)); }
+	/* a card wide enough for its footer on one row (Rotate key, Allowlist…, Rename…, Revoke) */
+	.grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 30rem), 1fr)); }
 	/* the status bar on the left, as an Application's tile has */
 	.host { display: grid; gap: 0.8rem; align-content: start; min-width: 0; position: relative; overflow: hidden; padding-left: 1.4rem;
 		transition: transform 0.2s var(--ease), box-shadow 0.2s, border-color 0.2s; }
