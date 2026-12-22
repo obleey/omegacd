@@ -344,6 +344,21 @@ test('every screen in every state', async ({ page, request }) => {
 	await expect(page.locator('.conn')).toHaveText('Reconnecting'); // not Offline: that's a Host's (Q515)
 	await shot(page, 'reconnecting');
 	await page.unroute('**/api/events*');
+	// a proxy's 502 while OmegaCD restarts closes the stream for good (EventSource gives up on an HTTP error) and
+	// /auth/me fails too: the page keeps trying, and is Live again once OmegaCD answers
+	let restarting = false;
+	await page.route('**/api/events*', (r) => {
+		restarting = true;
+		return r.fulfill({ status: 502, body: 'Bad Gateway' });
+	});
+	await page.route('**/api/auth/me', (r) => (restarting ? r.fulfill({ status: 502, body: 'Bad Gateway' }) : r.continue()));
+	await page.goto('/');
+	await expect(page.locator('.conn')).toHaveText('Reconnecting');
+	await expect.poll(() => restarting).toBe(true);
+	await page.waitForTimeout(500); // the /auth/me check has failed by now
+	await page.unroute('**/api/events*');
+	await page.unroute('**/api/auth/me');
+	await expect(page.locator('.conn')).toHaveText('Live', { timeout: 15_000 });
 
 	// --- what failed to load says so, with a way to try again
 	const tryAgain = (route: string | RegExp, url: string, back: () => Promise<void>, name: string) => test.step(name, async () => {

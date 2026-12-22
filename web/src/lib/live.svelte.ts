@@ -51,9 +51,10 @@ let es: EventSource | null = null;
 // Events sent while the stream was down are lost (OmegaCD restarted, network blip): resync on reconnect.
 let openedBefore = false;
 let watchingVisibility = false;
+// the lists stay as they were: the banner says OmegaCD is unreachable, and the next reconnect or shown tab resyncs
 const resync = () => {
-	if (live.loaded) loadApps().catch(() => {});
-	if (live.hostsLoaded) loadHosts().catch(() => {});
+	if (live.loaded) loadApps().catch(() => {}); // as above
+	if (live.hostsLoaded) loadHosts().catch(() => {}); // as above
 };
 
 // Data is a domain.Event ({type, app, data}); tolerate a bare payload too.
@@ -81,11 +82,15 @@ export function connectEvents() {
 	es.onerror = () => {
 		live.connected = false;
 		if (es?.readyState === EventSource.CLOSED) {
-			// HTTP error (e.g. 401): get() redirects to /login on 401; otherwise retry.
+			// HTTP error (e.g. 401): get() redirects to /login on 401; anything else (a proxy's 502 while OmegaCD
+			// restarts, OmegaCD unreachable) tries again, so the stream comes back with OmegaCD
 			es = null;
+			const again = () => setTimeout(connectEvents, 3000);
 			get('/auth/me')
-				.then(() => setTimeout(connectEvents, 3000))
-				.catch(() => {});
+				.then(again)
+				.catch((e: { status?: number }) => {
+					if (e.status !== 401) again();
+				});
 		}
 	};
 	es.addEventListener('app', (e) => {
