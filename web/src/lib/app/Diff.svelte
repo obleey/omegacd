@@ -76,7 +76,7 @@
 		<div class="seg views" role="group" aria-label="Diff view">
 			<button aria-pressed={view === 'summary'} onclick={() => (view = 'summary')}>Summary</button>
 			<button aria-pressed={view === 'compose'} onclick={() => (view = 'compose')}
-				>Compose diff{#if composeChanged}<span class="dot" title="Desired differs from Live"></span>{/if}</button
+				>Compose diff{#if composeChanged}<span class="dot" title="Desired differs from Live"></span><span class="sr-only">(changed)</span>{/if}</button
 			>
 			<button aria-pressed={view === 'live'} onclick={() => (view = 'live')}>Live</button>
 			<button aria-pressed={view === 'desired'} onclick={() => (view = 'desired')}>Desired</button>

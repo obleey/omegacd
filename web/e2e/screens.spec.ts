@@ -304,6 +304,8 @@ test('every screen in every state', async ({ page, request }) => {
 	await logHas('clone', 'is locked');
 	await page.goto('/hosts');
 	await expect(card.getByText('Locked: two connections used its key at once.')).toBeVisible();
+	// an Application's dot on its Host's card says its state in words too, not only in colour (Q521)
+	await expect(card.getByRole('link', { name: /\bgood \(\w+, \w+\)$/ })).toBeVisible();
 	await shot(page, 'hosts-locked');
 	// Revoke is refused while Applications use the Host, saying why where a keyboard, a phone and a screen reader find
 	// it, not in a tooltip (Q522)

@@ -202,11 +202,11 @@
 								<span class="apps">
 									{#if g.parent}
 										{@const pa = live.apps[g.parent]}
-										<a class="appchip {pa ? appTone(pa) : 'overlay'}" href="/apps/{enc(g.parent)}" title="App of Apps{pa ? ` · ${pa.syncStatus} · ${pa.health}` : ''}"><Icon name="apps" size={13} />{g.parent}</a>
+										<a class="appchip {pa ? appTone(pa) : 'overlay'}" href="/apps/{enc(g.parent)}" title="App of Apps{pa ? ` · ${pa.syncStatus} · ${pa.health}` : ''}"><Icon name="apps" size={13} />{g.parent}{#if pa}<span class="sr-only">({pa.syncStatus}, {pa.health})</span>{/if}</a>
 									{/if}
 									{#each g.apps as name (name)}
 										{@const a = live.apps[name]}
-										<a class="appchip {a ? appTone(a) : 'overlay'}" href="/apps/{enc(name)}" title={a ? `${a.syncStatus} · ${a.health}` : undefined}><Icon name="app" size={13} />{name}</a>
+										<a class="appchip {a ? appTone(a) : 'overlay'}" href="/apps/{enc(name)}" title={a ? `${a.syncStatus} · ${a.health}` : undefined}><Icon name="app" size={13} />{name}{#if a}<span class="sr-only">({a.syncStatus}, {a.health})</span>{/if}</a><!-- its dot's colour in words -->
 									{/each}
 								</span>
 							{/each}
