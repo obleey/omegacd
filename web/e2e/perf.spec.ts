@@ -1,0 +1,60 @@
+// The UI under load (M8-03, Q527, Q528, Q532), run by test/e2e/load.sh with test/load's fleet running: each run is a
+// fresh browser, logged in, loading Applications. It measures the first load's compressed bytes, the time until every
+// tile is drawn (also at 4× CPU slowdown, a phone) and an update's latency, from /flip to the tile showing it, while
+// the fleet's other changes go on. It prints the medians and holds the two ceilings that don't depend on the machine.
+import { expect, test, type Browser } from '@playwright/test';
+
+const hosts = Number(process.env.HOSTS);
+const runs = process.env.OMEGACD_PERF === 'full' ? 5 : 3;
+const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
+
+/** A fresh browser, logged in by the API so its first load of the UI is cold. */
+async function fresh(browser: Browser) {
+	const ctx = await browser.newContext();
+	const login = await ctx.request.post('/api/auth/login', { data: { username: 'admin', password: process.env.ADMIN_PW } });
+	expect(login.ok()).toBe(true);
+	return ctx;
+}
+
+test('the UI under load', async ({ browser }) => {
+	test.setTimeout(10 * 60_000);
+	const js: number[] = [], bytes: number[] = [], drawn: number[] = [], slow: number[] = [], latency: number[] = [];
+	for (let i = 0; i < runs; i++) {
+		for (const rate of [1, 4]) {
+			const ctx = await fresh(browser);
+			const page = await ctx.newPage();
+			const cdp = await ctx.newCDPSession(page);
+			await cdp.send('Emulation.setCPUThrottlingRate', { rate });
+			await page.goto('/');
+			// every tile drawn: the time since navigation started, as the page measures it
+			const ms = await page.waitForFunction((n) => document.querySelectorAll('article.tile').length >= n && performance.now(), hosts, { timeout: 120_000 });
+			(rate === 1 ? drawn : slow).push(Math.round((await ms.jsonValue()) as number));
+			if (rate === 1) {
+				const sizes = await page.evaluate(() =>
+					(performance.getEntriesByType('resource') as PerformanceResourceTiming[])
+						.concat(performance.getEntriesByType('navigation') as PerformanceResourceTiming[])
+						.filter((e) => !e.name.includes('/api/'))
+						.map((e) => ({ js: e.name.endsWith('.js'), size: e.transferSize }))
+				);
+				js.push(sizes.filter((s) => s.js).reduce((n, s) => n + s.size, 0));
+				bytes.push(sizes.reduce((n, s) => n + s.size, 0));
+				// an update: a Health no tile has yet, on a different Application each run
+				const app = `load-${String(i + 1).padStart(3, '0')}`;
+				const badge = page.locator('article.tile', { has: page.getByRole('link', { name: app, exact: true }) }).locator('[title="Health Status: Degraded"]');
+				expect(await badge.count()).toBe(0);
+				const t0 = Date.now();
+				expect((await ctx.request.post(`http://127.0.0.1:18099/flip?app=${app}&health=Degraded`)).status()).toBe(204);
+				await badge.waitFor({ timeout: 5000 });
+				latency.push(Date.now() - t0);
+			}
+			await ctx.close();
+		}
+	}
+	const kb = (n: number) => `${(n / 1024).toFixed(1)} KB`;
+	console.log(`[perf] ${hosts} Applications, median of ${runs}: first load ${kb(median(bytes))} (JS ${kb(median(js))}), ` +
+		`every tile drawn ${median(drawn)} ms (4× slower CPU: ${median(slow)} ms), update latency ${median(latency)} ms`);
+	console.log(`[perf] runs: drawn ${drawn.join(' ')} · slow ${slow.join(' ')} · latency ${latency.join(' ')}`);
+	// the two ceilings that hold on any machine (Q528)
+	expect(median(js), 'the first load\'s JavaScript, compressed').toBeLessThan(80 * 1024);
+	expect(median(latency), 'an update reaching its tile, ms').toBeLessThan(1000);
+});
