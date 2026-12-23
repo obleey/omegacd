@@ -1770,3 +1770,25 @@ Row 17e, the placement switches (Q505), passed on rc.10 on one Hetzner server; r
 - **Q518** (refines Q488) Committed screenshots are the before and after of each screen a finding changed, light, dark
   and a phone's width, taken on the Mac (nix's Chromium, one set of fonts) so they compare. The full set is written
   only with `OMEGACD_SCREENSHOTS=<dir>` and never committed; the gate runs the spec on every server for its checks.
+
+## M8-02, accessibility and phones (2026-12-23)
+
+Before it, axe-core on the demo's screens found four serious rules: `color-contrast` (Latte's accents as text, 2.4 to
+3.06:1; Mocha's overlay grey 4.33), `link-name` (the logo at a phone's width), `link-in-text-block`,
+`label-content-name-mismatch` (the Copy buttons).
+
+- **Q519** Latte gets a darker text variant of each accent (`color-mix` with black) wherever an accent is text; the
+  original stays for icons, dots, stripes and tints. Mocha keeps its accents; its overlay greys as text become
+  `--subtext0`. Text on a solid primary or danger button is white. Catppuccin's look stays, WCAG AA holds.
+- **Q520** `@axe-core/playwright` (a dev dependency) runs in `screens.spec.ts` at every state `shot()` marks, in Latte,
+  Mocha and at a phone's width, screenshots or not; serious or critical violations fail it, so the gate checks them.
+- **Q521** Beyond what axe finds: a skip link, Home/End on the tabs, a clear input focus ring, heading order, text for
+  a screen reader where only colour means something (the Diff's dot, a Host card's stripe), links in running text
+  underlined, axe's WCAG 2.2 `target-size` on (24 px), and one keyboard-only walk in the spec (log in, an Application,
+  tabs by arrow keys, the Sync dialog closed with Escape, focus back on its button).
+- **Q522** A disabled action says why where everyone can read it: the button stays focusable with
+  `aria-disabled="true"`, its reason visible text beside it, joined by `aria-describedby`; `title` alone goes.
+- **Q523** The real-phone walk runs against the demo from the branch on the Mac's LAN address (plain http on a LAN;
+  the homelab VM behind https if login refuses it), by a checklist: log in, Applications, an Application's tabs, Sync,
+  Logs, Hosts, Settings, both themes.
+- **Q524** The phone is the user's own with its default browser, recorded in TESTING.md by model, OS and browser.
