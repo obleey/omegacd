@@ -27,7 +27,7 @@ for _ in $(seq 50); do curl -sf $API/version >/dev/null && break; sleep 0.2; don
 curl -sf $API/version >/dev/null || { echo "FAIL  the Control Plane didn't start"; tail -20 "$T/server.log"; exit 1; }
 admin_login "$API" "$T/data"
 
-"$T/load" -hosts $HOSTS -dir "$T" > "$T/load.log" 2>&1 &
+"$T/load" -hosts $HOSTS -dir "$T" -trigger 127.0.0.1:18099 > "$T/load.log" 2>&1 &
 LOAD=$!
 for _ in $(seq 300); do grep -q '^ready' "$T/load.log" && break; kill -0 $LOAD 2>/dev/null || break; sleep 0.2; done
 grep -q '^ready' "$T/load.log" || { echo "FAIL  the fleet didn't come up"; cat "$T/load.log"; tail -20 "$T/server.log"; exit 1; }
@@ -35,7 +35,11 @@ echo "ok    $(cat "$T/load.log")"
 
 cd "$ROOT/web" || exit 1
 [ -d node_modules/@playwright/test ] || pnpm install --frozen-lockfile >/dev/null
-HOSTS=$HOSTS ADMIN_PW=$ADMIN_PW PLAYWRIGHT_OUTPUT=$T/playwright pnpm exec playwright test perf 2>&1; rc=$?
+LOAD_TRIGGER=http://127.0.0.1:18099 HOSTS=$HOSTS ADMIN_PW=$ADMIN_PW PLAYWRIGHT_OUTPUT=$T/playwright \
+  pnpm exec playwright test perf 2>&1; rc=$?
 kill -0 $LOAD 2>/dev/null || { echo "FAIL  the fleet stopped"; cat "$T/load.log"; rc=1; }
+# every status report kept: a fleet reporting at once lost some to "database is locked" (Q534)
+lost=$(grep -c "keep an agent's status report" "$T/server.log")
+[ "$lost" -eq 0 ] && echo "ok    no status report lost" || { echo "FAIL  $lost status reports lost"; rc=1; }
 [ $rc -eq 0 ] && echo "ALL PASSED" || tail -30 "$T/server.log"
 exit $rc

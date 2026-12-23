@@ -53,7 +53,8 @@ type fleet struct {
 	api, token, repo, sha string
 	agents                map[string]*wire.Conn
 	errc                  chan error
-	flipped               sync.Map // Applications /flip set: the schedule leaves them alone, so the measured change stays
+	mu                    sync.Mutex      // a scheduled report and a flip of the same Application, one after the other
+	flipped               map[string]bool // Applications /flip set: the schedule leaves them alone, so the measured change stays
 }
 
 func (f *fleet) run(ctx context.Context, dir string, n int, every time.Duration, trigger string) error {
@@ -70,7 +71,7 @@ func (f *fleet) run(ctx context.Context, dir string, n int, every time.Duration,
 	if err := f.newRepo(dir, n); err != nil {
 		return err
 	}
-	f.agents, f.errc = map[string]*wire.Conn{}, make(chan error, n)
+	f.agents, f.errc, f.flipped = map[string]*wire.Conn{}, make(chan error, n+1), map[string]bool{}
 	start := time.Now()
 	for i := range n {
 		if err := f.add(ctx, name(i)); err != nil {
@@ -78,9 +79,11 @@ func (f *fleet) run(ctx context.Context, dir string, n int, every time.Duration,
 		}
 	}
 	for i := range n {
-		f.report(ctx, name(i), domain.Healthy)
+		if err := f.report(ctx, name(i), domain.Healthy); err != nil {
+			return err
+		}
 	}
-	go http.Serve(ln, http.HandlerFunc(f.flip))
+	go func() { f.errc <- http.Serve(ln, http.HandlerFunc(f.flip)) }()
 	fmt.Printf("ready: %d Hosts with an Application each in %s; one changes every %s; POST http://%s/flip?app=NAME&health=H\n",
 		n, time.Since(start).Round(time.Millisecond), every, ln.Addr())
 	t := time.NewTicker(every)
@@ -93,8 +96,13 @@ func (f *fleet) run(ctx context.Context, dir string, n int, every time.Duration,
 			return err
 		case <-t.C:
 			i, health := change(tick, n)
-			if _, held := f.flipped.Load(name(i)); !held {
-				f.report(ctx, name(i), health)
+			f.mu.Lock()
+			if !f.flipped[name(i)] {
+				err = f.report(ctx, name(i), health)
+			}
+			f.mu.Unlock()
+			if err != nil {
+				return err
 			}
 		}
 	}
@@ -139,8 +147,8 @@ func (f *fleet) add(ctx context.Context, host string) error {
 	if err := f.call(ctx, "/api/settings/hosts/"+host+"/invite", nil, &inv); err != nil {
 		return err
 	}
-	pub, key, _ := ed25519.GenerateKey(nil)
-	id, _ := age.GenerateX25519Identity()
+	pub, key, _ := ed25519.GenerateKey(nil) // nil: crypto/rand, which doesn't fail
+	id, _ := age.GenerateX25519Identity()   // the same
 	c, err := wire.Dial(ctx, "ws"+strings.TrimPrefix(f.api, "http")+"/api/agents/v1/connect", nil)
 	if err != nil {
 		return err
@@ -150,9 +158,15 @@ func (f *fleet) add(ctx context.Context, host string) error {
 		return fmt.Errorf("want a challenge first, got %v, %v", e, err)
 	}
 	sig := ed25519.Sign(key, append([]byte(agents.ChallengePrefix), e.GetChallenge().Nonce...))
-	c.Send(ctx, &agentv1.Envelope{Body: &agentv1.Envelope_Hello{Hello: &agentv1.Hello{AgentVersion: "(devel)", ProtocolVersion: 1}}})
-	c.Send(ctx, &agentv1.Envelope{Body: &agentv1.Envelope_Enroll{Enroll: &agentv1.Enroll{Invite: inv.Invite, AgeRecipient: id.Recipient().String()}}})
-	c.Send(ctx, &agentv1.Envelope{Body: &agentv1.Envelope_ChallengeResponse{ChallengeResponse: &agentv1.ChallengeResponse{PublicKey: pub, Signature: sig}}})
+	for _, e := range []*agentv1.Envelope{
+		{Body: &agentv1.Envelope_Hello{Hello: &agentv1.Hello{AgentVersion: "(devel)", ProtocolVersion: 1}}},
+		{Body: &agentv1.Envelope_Enroll{Enroll: &agentv1.Enroll{Invite: inv.Invite, AgeRecipient: id.Recipient().String()}}},
+		{Body: &agentv1.Envelope_ChallengeResponse{ChallengeResponse: &agentv1.ChallengeResponse{PublicKey: pub, Signature: sig}}},
+	} {
+		if err := c.Send(ctx, e); err != nil {
+			return err
+		}
+	}
 	if err := enrolled(ctx, c, false); err != nil {
 		return err
 	}
@@ -185,8 +199,8 @@ func enrolled(ctx context.Context, c *wire.Conn, approved bool) error {
 	return nil
 }
 
-func (f *fleet) report(ctx context.Context, app string, health domain.HealthStatus) {
-	f.agents[app].Send(ctx, &agentv1.Envelope{Body: &agentv1.Envelope_StatusReport{StatusReport: &agentv1.StatusReport{
+func (f *fleet) report(ctx context.Context, app string, health domain.HealthStatus) error {
+	return f.agents[app].Send(ctx, &agentv1.Envelope{Body: &agentv1.Envelope_StatusReport{StatusReport: &agentv1.StatusReport{
 		App: app, Revision: f.sha, Health: string(health), TimeUnix: time.Now().Unix()}}})
 }
 
@@ -197,8 +211,13 @@ func (f *fleet) flip(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "POST /flip?app=NAME&health=H, NAME one of this fleet's", http.StatusBadRequest)
 		return
 	}
-	f.flipped.Store(app, true)
-	f.report(r.Context(), app, domain.HealthStatus(r.URL.Query().Get("health")))
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.flipped[app] = true
+	if err := f.report(r.Context(), app, domain.HealthStatus(r.URL.Query().Get("health"))); err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

@@ -44,14 +44,16 @@ block has been covered since M4-10 (2026-11-17; on 2026-11-09 there were 987 unc
 
 ## Under load (M8-03, Q527, Q532)
 
-200 Hosts with an Application each, one changing every 100 ms, on the maintainer's Mac (M-series), the median of 5 fresh
-browsers: `OMEGACD_PERF=full test/e2e/run.sh load`. The UI was fast enough as it was, so it is unchanged (Q535); what
-the fleet found was in the store: Agents reporting at once lost reports to "database is locked" (Q534).
+200 Hosts with an Application each, one changing every 100 ms, on the maintainer's Mac (M-series):
+`OMEGACD_PERF=full test/e2e/run.sh load`, three times each way, every figure the median of a run's 5 fresh browsers
+(the range over the three runs). The UI was fast enough as it was, so it is unchanged (Q535); what the fleet found was
+in the store: Agents reporting at once lost status reports to "database is locked" (Q534). Before is the same branch
+with main's `internal/store/store.go`.
 
-| | First load (JS) | Every tile drawn | At 4× slower CPU | Update on its tile | Reports lost |
-| --- | --- | --- | --- | --- | --- |
-| Before (2026-12-23) | 129.8 KB (71.0 KB) | 104 ms | 405 ms | 46 ms; 1.4–2.4 s in 3 of 7 sets | 13 of 200 at once |
-| After | 129.8 KB (71.0 KB) | 111 ms | 413–434 ms | 44–52 ms, none above 62 ms in 20 runs | none |
+| 2026-12-23 | First load (JS) | Every tile drawn | At 4× slower CPU | Update on its tile | Every Host card | Reports lost |
+| --- | --- | --- | --- | --- | --- | --- |
+| Before | 130.0 KB (71.2 KB) | 107–123 ms | 415–423 ms | 44–49 ms; single updates up to 3.9 s | 116–129 ms | 22–26 a run |
+| After | 130.0 KB (71.2 KB) | 110–117 ms | 407–439 ms | 45–52 ms; none above 109 ms | 112–125 ms | none |
 
 ## On a real phone (M8-02, Q523, Q524)
 

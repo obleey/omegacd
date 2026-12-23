@@ -1,7 +1,8 @@
 // The UI under load (M8-03, Q527, Q528, Q532), run by test/e2e/load.sh with test/load's fleet running: each run is a
 // fresh browser, logged in, loading Applications. It measures the first load's compressed bytes, the time until every
-// tile is drawn (also at 4× CPU slowdown, a phone) and an update's latency, from /flip to the tile showing it, while
-// the fleet's other changes go on. It prints the medians and holds the two ceilings that don't depend on the machine.
+// tile is drawn (also at 4× CPU slowdown, a phone), an update's latency, from /flip to the tile showing it, while the
+// fleet's other changes go on, and the time until every Host card is drawn. It prints the medians and holds the two
+// ceilings that don't depend on the machine.
 import { expect, test, type Browser } from '@playwright/test';
 
 const hosts = Number(process.env.HOSTS);
@@ -18,7 +19,7 @@ async function fresh(browser: Browser) {
 
 test('the UI under load', async ({ browser }) => {
 	test.setTimeout(10 * 60_000);
-	const js: number[] = [], bytes: number[] = [], drawn: number[] = [], slow: number[] = [], latency: number[] = [];
+	const js: number[] = [], bytes: number[] = [], drawn: number[] = [], slow: number[] = [], latency: number[] = [], hostsDrawn: number[] = [];
 	for (let i = 0; i < runs; i++) {
 		for (const rate of [1, 4]) {
 			const ctx = await fresh(browser);
@@ -43,17 +44,22 @@ test('the UI under load', async ({ browser }) => {
 				const badge = page.locator('article.tile', { has: page.getByRole('link', { name: app, exact: true }) }).locator('[title="Health Status: Degraded"]');
 				expect(await badge.count()).toBe(0);
 				const t0 = Date.now();
-				expect((await ctx.request.post(`http://127.0.0.1:18099/flip?app=${app}&health=Degraded`)).status()).toBe(204);
+				expect((await ctx.request.post(`${process.env.LOAD_TRIGGER}/flip?app=${app}&health=Degraded`)).status()).toBe(204);
 				await badge.waitFor({ timeout: 5000 });
 				latency.push(Date.now() - t0);
+				// the Hosts page: a card per Host (Q526)
+				await page.goto('/hosts');
+				const hms = await page.waitForFunction((n) => document.querySelectorAll('article.host').length >= n && performance.now(), hosts, { timeout: 120_000 });
+				hostsDrawn.push(Math.round((await hms.jsonValue()) as number));
 			}
 			await ctx.close();
 		}
 	}
 	const kb = (n: number) => `${(n / 1024).toFixed(1)} KB`;
 	console.log(`[perf] ${hosts} Applications, median of ${runs}: first load ${kb(median(bytes))} (JS ${kb(median(js))}), ` +
-		`every tile drawn ${median(drawn)} ms (4× slower CPU: ${median(slow)} ms), update latency ${median(latency)} ms`);
-	console.log(`[perf] runs: drawn ${drawn.join(' ')} · slow ${slow.join(' ')} · latency ${latency.join(' ')}`);
+		`every tile drawn ${median(drawn)} ms (4× slower CPU: ${median(slow)} ms), update latency ${median(latency)} ms, ` +
+		`every Host card drawn ${median(hostsDrawn)} ms`);
+	console.log(`[perf] runs: drawn ${drawn.join(' ')} · slow ${slow.join(' ')} · latency ${latency.join(' ')} · hosts ${hostsDrawn.join(' ')}`);
 	// the two ceilings that hold on any machine (Q528)
 	expect(median(js), 'the first load\'s JavaScript, compressed').toBeLessThan(80 * 1024);
 	expect(median(latency), 'an update reaching its tile, ms').toBeLessThan(1000);

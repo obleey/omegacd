@@ -1800,7 +1800,7 @@ Before it, axe-core on the demo's screens found four serious rules: `color-contr
 
 ## M8-03, performance (2026-12-23)
 
-Before it: Shiki already loads lazily (the first load's JS about 54 KB gzip); every `app` event replaces the
+Before it: Shiki already loads lazily (the entry's JS about 54 KB gzip); every `app` event replaces the
 Application in the live store and the Applications page recomputes its counts, groups and rows over all of them; a
 browser's event buffer (64) drops what overflows silently; each status report reconciles, listing every Sync Operation
 of its Application.
@@ -1830,7 +1830,10 @@ of its Application.
   UI as a resync); Go unit tests in `test/load` for its fleet setup (against an `httptest` Control Plane) and its
   schedule, the two together covering it; the overflow in a controller unit test (one `resync`, a warning logged); an
   unchanged update ignored in a node unit test; batching judged by the latency number; a store test for a limit only
-  if the profile shows its cost.
+  if the profile shows its cost. (Refined by Q535 and Q536: no unchanged-update test, as that fix isn't made; the
+  fleet setup is driven by `load.sh` against the real binary, not an `httptest` copy of it; the server's overflow is
+  a unit test, the UI's reload on a `resync` a browser test with the stream faked, since making a real stream fall
+  behind takes filling the kernel's socket buffers.)
 
 Found by the load tool (2026-12-23):
 
@@ -1840,6 +1843,7 @@ Found by the load tool (2026-12-23):
   reports waited behind it.
 - **Q535** The UI is fast enough as it is (200 Applications on the Mac: first load 129.8 KB, 71.0 KB of it JS; every
   tile drawn in 104 ms, 405 ms at 4× slower CPU; an update in 46 ms), so none of Q530's fixes is made. A list that
-  comes back keeps any Application an event changed while it was in flight: replacing the whole list lost it.
+  comes back keeps any Application or Host an event changed while it was in flight (replacing the whole list lost
+  it), and one older than a list already applied is dropped.
 - **Q536** `test/load` is test tooling like `test/coverage`, outside Q96's coverage (cmd/ and internal/): unit tests
   for its logic, `load.sh` driving it end to end.
