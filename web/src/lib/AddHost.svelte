@@ -181,6 +181,6 @@
 	.seg { margin-top: 0.4rem; }
 	.fp { display: block; background: var(--crust); padding: 0.4rem 0.6rem; border-radius: 4px; margin: 0.4rem 0 0.6rem; word-break: break-all; }
 	.warn, .ok, .waiting { display: flex; align-items: center; gap: 0.4rem; }
-	.warn { color: var(--yellow); }
-	.ok { color: var(--green); }
+	.warn { color: var(--yellow-text); }
+	.ok { color: var(--green-text); }
 </style>

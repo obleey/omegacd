@@ -131,15 +131,15 @@
 	.ln { white-space: pre; padding: 0 0.8rem; border-left: 2px solid transparent; }
 	.wrap .ln { white-space: pre-wrap; word-break: break-word; }
 	.ln:hover { background: color-mix(in srgb, var(--surface0) 45%, transparent); }
-	.ts { color: var(--overlay0); margin-right: 0.75rem; user-select: none; }
+	.ts { color: var(--subtext0); margin-right: 0.75rem; user-select: none; }
 	.chk { display: inline-flex; align-items: center; gap: 0.3rem; color: var(--subtext0); }
 	/* highlighting for plain lines (ANSI-colored lines use the program's own colors) */
 	.logs:not(.plain) .lv-row-error { background: color-mix(in srgb, var(--red) 9%, transparent); border-left-color: var(--red); }
 	.logs:not(.plain) .lv-row-warn { border-left-color: var(--yellow); }
-	.logs:not(.plain) .lv-error { color: var(--red); font-weight: 700; }
-	.logs:not(.plain) .lv-warn { color: var(--yellow); font-weight: 700; }
-	.logs:not(.plain) .lv-info { color: var(--blue); }
-	.logs:not(.plain) .lv-debug { color: var(--overlay1); }
+	.logs:not(.plain) .lv-error { color: var(--red-text); font-weight: 700; }
+	.logs:not(.plain) .lv-warn { color: var(--yellow-text); font-weight: 700; }
+	.logs:not(.plain) .lv-info { color: var(--blue-text); }
+	.logs:not(.plain) .lv-debug { color: var(--subtext0); }
 	.logs:not(.plain) .lv-row-debug { color: var(--subtext0); }
-	.logs:not(.plain) .key { color: var(--mauve); }
+	.logs:not(.plain) .key { color: var(--mauve-text); }
 </style>

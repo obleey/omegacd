@@ -3,6 +3,7 @@
 // this spec enrolls, locks and cuts its one Agent itself, so the states come in the order a user meets them.
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { appendFileSync, cpSync, openSync, readFileSync } from 'node:fs';
+import { AxeBuilder } from '@axe-core/playwright';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 
 const env = (k: string) => process.env[k] ?? '';
@@ -11,19 +12,32 @@ const T = env('T');
 
 test.use({ reducedMotion: 'reduce', actionTimeout: 30_000 }); // shots without half-finished animations; a missing button fails in 30 s, not at the test's end
 
-/** Shoots the page as it is: light and dark at the desktop size, then light at a phone's width. */
+/** axe on the page as it is: every serious or critical violation fails the walk, which goes on to list them all (Q520). */
+async function accessible(page: Page, where: string) {
+	// target-size (WCAG 2.2: 24 px) is off by default (Q521)
+	const { violations } = await new AxeBuilder({ page }).options({ rules: { 'target-size': { enabled: true } } }).analyze();
+	const bad = violations
+		.filter((v) => v.impact === 'serious' || v.impact === 'critical' || v.id === 'heading-order') // heading order is moderate, kept too (Q521)
+		.map((v) => `${v.id}: ${v.nodes.slice(0, 3).map((n) => n.target.join(' ')).join(', ')}${v.nodes.length > 3 ? ` (+${v.nodes.length - 3})` : ''}`);
+	expect.soft(bad, `accessibility of ${where}`).toEqual([]);
+}
+
+/** Checks the page as it is with axe, light and dark at the desktop size, then light at a phone's width; with
+ * OMEGACD_SCREENSHOTS each one is shot too. */
 async function shot(page: Page, name: string) {
 	const dir = env('OMEGACD_SCREENSHOTS');
-	if (!dir) return;
 	const root = (theme: string) => page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme);
 	await root('latte');
-	await page.screenshot({ path: `${dir}/${name}-light.png`, fullPage: true });
+	await accessible(page, `${name}, light`);
+	if (dir) await page.screenshot({ path: `${dir}/${name}-light.png`, fullPage: true });
 	await root('mocha');
-	await page.screenshot({ path: `${dir}/${name}-dark.png`, fullPage: true });
+	await accessible(page, `${name}, dark`);
+	if (dir) await page.screenshot({ path: `${dir}/${name}-dark.png`, fullPage: true });
 	await root('latte');
 	const size = page.viewportSize()!;
 	await page.setViewportSize({ width: 390, height: 844 });
-	await page.screenshot({ path: `${dir}/${name}-phone.png`, fullPage: true });
+	await accessible(page, `${name}, phone`);
+	if (dir) await page.screenshot({ path: `${dir}/${name}-phone.png`, fullPage: true });
 	await page.setViewportSize(size);
 	await page.evaluate(() => document.documentElement.removeAttribute('data-theme'));
 }
@@ -89,6 +103,42 @@ test('every screen in every state', async ({ page, request }) => {
 	await page.goto('/login');
 	await expect(page.getByRole('heading', { name: 'OmegaCD' })).toBeVisible();
 	await shot(page, 'login');
+	// a light-preferring browser without a theme set gets the very same Latte as data-theme="latte" (two copies in app.css)
+	const tokens = () => page.evaluate(() => {
+		const c = getComputedStyle(document.documentElement);
+		return ['--red', '--yellow', '--green', '--blue', '--mauve', '--text', '--subtext0', '--overlay1', '--bg', '--card', '--text-darken', '--on-accent', '--green-text']
+			.map((k) => `${k}=${c.getPropertyValue(k).trim()}`);
+	});
+	await page.emulateMedia({ colorScheme: 'light' });
+	await page.evaluate(() => document.documentElement.removeAttribute('data-theme'));
+	const preferred = await tokens();
+	await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'latte'));
+	expect(preferred).toEqual(await tokens());
+	await page.evaluate(() => document.documentElement.removeAttribute('data-theme'));
+	await page.emulateMedia({ colorScheme: null });
+	// a focused field shows a ring a keyboard user can see: an outline, not a faint glow (Q521)
+	await page.getByLabel('Username').focus();
+	const ring = await page.getByLabel('Username').evaluate((e) => {
+		const c = getComputedStyle(e);
+		return { outlineStyle: c.outlineStyle, outlineWidth: c.outlineWidth };
+	});
+	expect(ring.outlineStyle).toBe('solid');
+	expect(parseFloat(ring.outlineWidth)).toBeGreaterThanOrEqual(2);
+	// on a phone a field's text is 16 px or more: iOS Safari zooms the page in on a smaller one and stays zoomed
+	const atDesk = page.viewportSize()!;
+	await page.setViewportSize({ width: 390, height: 844 });
+	expect(parseFloat(await page.getByLabel('Username').evaluate((e) => getComputedStyle(e).fontSize))).toBeGreaterThanOrEqual(16);
+	await page.setViewportSize(atDesk);
+	// a larger default font in the browser makes the UI's text larger: the root follows it, it isn't fixed in px (WCAG 1.4.4)
+	const cdp = await page.context().newCDPSession(page);
+	await cdp.send('Page.setFontSizes', { fontSizes: { standard: 20 } });
+	const rootPx = () => page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
+	expect(await rootPx()).toBe(17.5); // 87.5% of 20
+	await cdp.send('Page.setFontSizes', { fontSizes: { standard: 16 } }); // Chromium's default
+	expect(await rootPx()).toBe(14);
+	// the phone's browser never inflates a paragraph's text on its own (iOS text autosizing made long descriptions
+	// larger than short ones); only Safari on a phone autosizes, so this checks the rule is there, the phone walk the rest
+	expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('text-size-adjust'))).toBe('100%');
 	await page.getByLabel('Username').fill('admin');
 	await page.getByLabel('Password').fill('not-the-password');
 	await page.getByRole('button', { name: 'Log in' }).click();
@@ -96,7 +146,7 @@ test('every screen in every state', async ({ page, request }) => {
 	await shot(page, 'login-error');
 	await page.waitForTimeout(2500); // the Control Plane's backoff after a failed login (1 s, then doubling)
 	await page.getByLabel('Password').fill(env('ADMIN_PW'));
-	await page.getByRole('button', { name: 'Log in' }).click();
+	await page.getByLabel('Password').press('Enter'); // by keyboard (Q521)
 
 	// --- empty: no Hosts, no Applications
 	await expect(page.getByText('No Applications yet')).toBeVisible();
@@ -171,7 +221,7 @@ test('every screen in every state', async ({ page, request }) => {
 	const approvedTops = await card.locator('footer button').evaluateAll((bs) => bs.map((b) => Math.round(b.getBoundingClientRect().top)));
 	expect(new Set(approvedTops).size, JSON.stringify([await card.locator("footer button").evaluateAll((bs) => bs.map((b) => [b.textContent, Math.round(b.getBoundingClientRect().top), Math.round(b.getBoundingClientRect().width)])), await card.evaluate((c) => c.getBoundingClientRect().width)])).toBe(1);
 	await page.setViewportSize(before);
-	await expect(page.getByText('The machines your Applications run on.')).toBeVisible(); // Hosts, not servers
+	await expect(page.getByText('The machines your Applications run on, each with an Agent', { exact: false })).toBeVisible(); // Hosts, not servers; one line, as Applications' (M8-02)
 	await expect(page.locator('.conn')).toHaveText('Live');
 	// the version on one line, however long a development build's (the whole one in its tooltip)
 	const version = page.locator('a.version');
@@ -263,6 +313,30 @@ test('every screen in every state', async ({ page, request }) => {
 	await page.goto('/apps/nope');
 	await expect(page.getByText('Application not found')).toBeVisible();
 	await shot(page, 'app-not-found');
+	// a Child Application's settings come from Git: Edit says so where everyone reads it (Q522); faked, the spec has
+	// no App of Apps
+	const asChild = async (r: import('@playwright/test').Route) => {
+		const res = await r.fetch();
+		const body = await res.json();
+		const mark = (a: { name: string; parent?: string }) => (a.name === 'good' ? { ...a, parent: 'platform' } : a);
+		await r.fulfill({ response: res, json: Array.isArray(body) ? body.map(mark) : mark(body) });
+	};
+	await page.route(/\/api\/apps(\/good)?$/, asChild);
+	await page.goto('/apps/good');
+	const editBtn = page.getByRole('button', { name: 'Edit' });
+	await expect(editBtn).toHaveAttribute('aria-disabled', 'true');
+	await expect(editBtn).toHaveAccessibleDescription(/owned by Git/);
+	await expect(page.getByText(/owned by Git/)).toBeVisible();
+	await editBtn.focus();
+	await page.keyboard.press('Enter'); // Playwright won't click an aria-disabled button; a keyboard still can
+	expect(await editBtn.getAttribute('aria-expanded')).toBe('false'); // refused, not opened
+	const delBtn = page.getByRole('button', { name: 'Delete' });
+	await expect(delBtn).toHaveAttribute('aria-disabled', 'true');
+	await expect(delBtn).toHaveAccessibleDescription(/owned by Git/);
+	await delBtn.focus();
+	await page.keyboard.press('Enter');
+	expect(await page.getByRole('dialog').count()).toBe(0);
+	await page.unroute(/\/api\/apps(\/good)?$/);
 
 	// --- locked: a copy of the Agent's home connects with its key at the same time
 	cpSync(home, `${T}/clone`, { recursive: true });
@@ -270,9 +344,19 @@ test('every screen in every state', async ({ page, request }) => {
 	await logHas('clone', 'is locked');
 	await page.goto('/hosts');
 	await expect(card.getByText('Locked: two connections used its key at once.')).toBeVisible();
+	// an Application's dot on its Host's card says its state in words too, not only in colour (Q521)
+	await expect(card.getByRole('link', { name: /\bgood \(\w+, \w+\)$/ })).toBeVisible();
 	await shot(page, 'hosts-locked');
-	// Revoke is refused while Applications use the Host: the alert's button says so as the footer's does
-	await expect(card.getByRole('alert').getByRole('button', { name: 'Revoke' })).toBeDisabled();
+	// Revoke is refused while Applications use the Host, saying why where a keyboard, a phone and a screen reader find
+	// it, not in a tooltip (Q522)
+	const revoke = card.getByRole('alert').getByRole('button', { name: 'Revoke' });
+	await expect(revoke).toHaveAttribute('aria-disabled', 'true');
+	await expect(revoke).toHaveAccessibleDescription(/Used by .*good/);
+	await expect(card.getByText(/Used by .*good/)).toBeVisible();
+	await revoke.focus();
+	await expect(revoke).toBeFocused();
+	await page.keyboard.press('Enter'); // focused above
+	expect(await page.getByRole('dialog').count()).toBe(0); // refused, nothing asked
 	await page.goto('/');
 	await expect(page.getByRole('link', { name: 'good', exact: true })).toBeVisible();
 	await expect(page.getByText('Host locked').first()).toBeVisible(); // why its Host is away, not just offline
@@ -287,6 +371,9 @@ test('every screen in every state', async ({ page, request }) => {
 	await page.goto('/hosts');
 	await expect(card.getByText('last seen')).toBeVisible();
 	await expect(card.getByText('Offline', { exact: true })).toBeVisible();
+	const rotate = card.getByRole('button', { name: 'Rotate key' });
+	await expect(rotate).toHaveAttribute('aria-disabled', 'true');
+	await expect(rotate).toHaveAccessibleDescription(/Agent must be connected/);
 	await shot(page, 'hosts-offline');
 	await page.goto('/');
 	await expect(page.getByRole('link', { name: 'good', exact: true })).toBeVisible();
@@ -390,4 +477,39 @@ test('every screen in every state', async ({ page, request }) => {
 	await expect(page.getByText("The Hosts didn't load: the database is busy")).toBeVisible();
 	expect(await page.getByText('No Hosts yet').count()).toBe(0);
 	await page.unroute('**/api/settings/hosts');
+
+	// --- by keyboard alone (Q521): the skip link, an Application's tabs by arrows, Home and End, a dialog and back
+	await page.goto('/');
+	await expect(page.getByRole('link', { name: 'good', exact: true })).toBeVisible();
+	await page.keyboard.press('Tab');
+	const skip = page.getByRole('link', { name: 'Skip to content' });
+	await expect(skip).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(page.locator('main')).toBeFocused();
+	// Tab until the element has focus, as a keyboard user does
+	const tabTo = async (target: import('@playwright/test').Locator, key = 'Tab') => {
+		for (let i = 0; i < 80 && !(await target.evaluate((e) => e === document.activeElement)); i++) await page.keyboard.press(key);
+		await expect(target).toBeFocused();
+	};
+	await tabTo(page.getByRole('link', { name: 'good', exact: true }));
+	await page.keyboard.press('Enter');
+	await expect(page).toHaveURL(/\/apps\/good$/);
+	const tab = (name: string) => page.getByRole('tab', { name });
+	await tabTo(tab('Resources'));
+	await page.keyboard.press('ArrowRight');
+	await expect(tab('Diff')).toBeFocused();
+	await expect(tab('Diff')).toHaveAttribute('aria-selected', 'true');
+	await page.keyboard.press('End');
+	await expect(tab('Logs')).toBeFocused();
+	await expect(tab('Logs')).toHaveAttribute('aria-selected', 'true');
+	await page.keyboard.press('Home');
+	await expect(tab('Resources')).toBeFocused();
+	await expect(tab('Resources')).toHaveAttribute('aria-selected', 'true');
+	const sync = page.getByRole('button', { name: 'Sync', exact: true });
+	await tabTo(sync, 'Shift+Tab'); // back: the header's actions come before the tabs
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('dialog')).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	await expect(sync).toBeFocused();
 });

@@ -56,8 +56,8 @@
 	.prog { margin-bottom: 1rem; border-color: color-mix(in srgb, var(--blue) 40%, var(--border)); background: linear-gradient(180deg, color-mix(in srgb, var(--blue) 6%, var(--card)), var(--card)); }
 	.head { display: flex; align-items: center; gap: 0.8rem; }
 	.head p { margin: 0; }
-	.spinner { color: var(--blue); width: 38px; height: 38px; display: grid; place-items: center; border-radius: 50%; background: color-mix(in srgb, var(--blue) 14%, transparent); }
-	.count { color: var(--blue); font-weight: 600; }
+	.spinner { color: var(--blue-text); width: 38px; height: 38px; display: grid; place-items: center; border-radius: 50%; background: color-mix(in srgb, var(--blue) 14%, transparent); }
+	.count { color: var(--blue-text); font-weight: 600; }
 	.bar { height: 4px; border-radius: 4px; background: color-mix(in srgb, var(--blue) 15%, transparent); overflow: hidden; margin: 0.8rem 0 0.7rem; position: relative; }
 	.bar span { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; background: linear-gradient(90deg, var(--blue), var(--mauve)); transition: width 0.5s var(--ease); }
 	.bar .indet { width: 35%; animation: indet 1.2s var(--ease) infinite; }
@@ -67,9 +67,9 @@
 	li:hover { background: color-mix(in srgb, var(--surface0) 40%, transparent); }
 	.ic { display: grid; width: 16px; height: 16px; place-items: center; }
 	.k { display: inline-flex; }
-	.ok { color: var(--green); }
-	.err { color: var(--red); }
-	.busy { color: var(--blue); }
+	.ok { color: var(--green-text); }
+	.err { color: var(--red-text); }
+	.busy { color: var(--blue-text); }
 	.res { font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.st { font-size: 0.8rem; font-weight: 600; }
 	.txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

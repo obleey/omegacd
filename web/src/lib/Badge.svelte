@@ -47,7 +47,7 @@
 		white-space: nowrap;
 		border: 1px solid color-mix(in srgb, var(--c) 35%, transparent);
 		background: color-mix(in srgb, var(--c) 12%, transparent);
-		color: var(--c);
+		color: var(--ct); /* the status colour as text (Q519) */
 		transition: color 0.3s, background-color 0.3s, border-color 0.3s;
 	}
 	.in { display: inline-flex; align-items: center; gap: 0.32rem; }
@@ -68,9 +68,9 @@
 	.sm { font-size: 0.72rem; padding: 0 0.45rem 0 0.32rem; }
 	.lg { border: 0; background: none; padding: 0; font-size: 1.05rem; font-weight: 650; }
 	.lg .in { gap: 0.55rem; }
-	.green { --c: var(--green); }
-	.yellow { --c: var(--yellow); }
-	.red { --c: var(--red); }
-	.blue { --c: var(--blue); }
-	.overlay { --c: var(--overlay1); }
+	.green { --c: var(--green); --ct: var(--green-text); }
+	.yellow { --c: var(--yellow); --ct: var(--yellow-text); }
+	.red { --c: var(--red); --ct: var(--red-text); }
+	.blue { --c: var(--blue); --ct: var(--blue-text); }
+	.overlay { --c: var(--overlay1); --ct: var(--subtext0); }
 </style>

@@ -26,7 +26,7 @@
 </script>
 
 {#if !ops}
-	<div class="loading" aria-busy="true" aria-label="Loading history">
+	<div class="loading" role="status" aria-busy="true" aria-label="Loading history">
 		{#each [0, 1, 2, 3] as i (i)}<span class="skel" style="height: 38px"></span>{/each}
 	</div>
 {:else if ops.length === 0}
@@ -34,7 +34,8 @@
 		<p>Every Sync and Rollback of this Application is recorded here.</p>
 	</Empty>
 {:else}
-	<div class="scroll">
+	<!-- svelte-ignore a11y_no_noninteractive_tabindex: it scrolls sideways on a phone, so a keyboard has to reach it (axe scrollable-region-focusable) -->
+	<div class="scroll" tabindex="0" role="region" aria-label="Sync Operations">
 		<table>
 			<thead>
 				<tr><th>Revision</th><th>Trigger</th><th>Phase</th><th>Message</th><th>Started</th><th><span class="sr-only">Actions</span></th></tr>

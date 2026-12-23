@@ -11,7 +11,7 @@
 	import { when } from '#lib/display.svelte.ts';
 	import Empty from '#lib/Empty.svelte';
 	import { peopleFor, shortKey, sopsYaml } from '#lib/hostkeys.ts';
-	import { groupByParent, hostState, hostTone, inviteRefusal, lastSeen, lockFacts, parseAllowlist, renameBlocked, workDirLabel } from '#lib/hosts.ts';
+	import { groupByParent, hostState, hostTone, inviteRefusal, lastSeen, lockFacts, parseAllowlist, hostRefusals, workDirLabel } from '#lib/hosts.ts';
 	import { hostBadges } from '#lib/badges.ts';
 	import HostBadges from '#lib/HostBadges.svelte';
 	import Icon from '#lib/Icon.svelte';
@@ -132,9 +132,7 @@
 <div class="head">
 	<div>
 		<h1>Hosts</h1>
-		<p class="muted small sub">The machines your Applications run on. Each runs an Agent that connects out to OmegaCD.
-			Encrypt a Host's secrets for its Host Key and the people's keys covering it (<a href="/settings#encryption-keys">Settings → Encryption keys</a>):
-			copy its rule into <code>.sops.yaml</code>, or run <code>omegacd secrets init --host NAME</code> in your checkout.</p>
+		<p class="muted small sub">The machines your Applications run on, each with an Agent that connects out to OmegaCD</p>
 	</div>
 	<div class="row">
 		{#if hosts.length}<button onclick={() => copyText(allSops, '.sops.yaml')}><Icon name="file-text" size={15} />Copy .sops.yaml for all Hosts</button>{/if}
@@ -144,7 +142,7 @@
 {#if error}<LoadError message={error} retry={load} />{/if}
 
 {#if !live.hostsLoaded && !error}
-	<div class="grid" aria-busy="true" aria-label="Loading Hosts">
+	<div class="grid" role="status" aria-busy="true" aria-label="Loading Hosts">
 		{#each [0, 1] as i (i)}<div class="card host"><span class="skel" style="width: 40%; height: 22px"></span><span class="skel" style="height: 160px"></span></div>{/each}
 	</div>
 {:else if live.hostsLoaded && !hosts.length}
@@ -157,6 +155,7 @@
 		{#each hosts as h (h.name)}
 			{@const state = hostState(h)}
 			{@const seen = lastSeen(h)}
+			{@const why = hostRefusals(h)}
 			<article class="card host {hostTone(h)}" aria-labelledby="host-{h.name}">
 				<header>
 					<div class="title">
@@ -177,9 +176,7 @@
 						<ul>{#each h.locked as c (c.address + c.since)}<li><code>{c.address}</code> since {when(c.since)}{#if lockFacts(c)}<div class="muted small">{lockFacts(c)}</div>{/if}</li>{/each}</ul>
 						<div class="row">
 							<button onclick={() => unlock(h)}>Unlock</button>
-							<span title={h.apps.length ? 'Used by Applications; delete or move them first' : undefined}>
-								<button class="danger" onclick={() => revoke(h)} disabled={h.apps.length > 0}>Revoke</button>
-							</span>
+							<button class="danger" onclick={() => !why.inUse && revoke(h)} aria-disabled={!!why.inUse || undefined} aria-describedby={why.inUse ? `why-use-${h.name}` : undefined}>Revoke</button>
 						</div>
 					</div>
 				{:else if h.agent?.refused}
@@ -203,11 +200,11 @@
 								<span class="apps">
 									{#if g.parent}
 										{@const pa = live.apps[g.parent]}
-										<a class="appchip {pa ? appTone(pa) : 'overlay'}" href="/apps/{enc(g.parent)}" title="App of Apps{pa ? ` · ${pa.syncStatus} · ${pa.health}` : ''}"><Icon name="apps" size={13} />{g.parent}</a>
+										<a class="appchip {pa ? appTone(pa) : 'overlay'}" href="/apps/{enc(g.parent)}" title="App of Apps{pa ? ` · ${pa.syncStatus} · ${pa.health}` : ''}"><Icon name="apps" size={13} />{g.parent}{#if pa}<span class="sr-only">({pa.syncStatus}, {pa.health})</span>{/if}</a>
 									{/if}
 									{#each g.apps as name (name)}
 										{@const a = live.apps[name]}
-										<a class="appchip {a ? appTone(a) : 'overlay'}" href="/apps/{enc(name)}" title={a ? `${a.syncStatus} · ${a.health}` : undefined}><Icon name="app" size={13} />{name}</a>
+										<a class="appchip {a ? appTone(a) : 'overlay'}" href="/apps/{enc(name)}" title={a ? `${a.syncStatus} · ${a.health}` : undefined}><Icon name="app" size={13} />{name}{#if a}<span class="sr-only">({a.syncStatus}, {a.health})</span>{/if}</a><!-- its dot's colour in words -->
 									{/each}
 								</span>
 							{/each}
@@ -225,9 +222,9 @@
 						{#if h.ageRecipient}
 							<code title={h.ageRecipient}>{shortKey(h.ageRecipient)}</code>
 							<div class="row copies">
-								<button class="sm" onclick={() => copyText(h.ageRecipient!, `Public key of ${h.name}`)} aria-label="Copy the public key of {h.name}">Copy key</button>
+								<button class="sm" onclick={() => copyText(h.ageRecipient!, `Public key of ${h.name}`)} aria-label="Copy key of {h.name}">Copy key</button>
 								<button class="sm" onclick={() => copyText(sopsYaml([sopsHost(h)], keys), `.sops.yaml rule for ${h.name}`)}
-									aria-label="Copy the .sops.yaml rule for {h.name}">Copy .sops.yaml rule</button>
+									aria-label="Copy .sops.yaml rule for {h.name}">Copy .sops.yaml rule</button>
 							</div>
 							{#if !peopleFor(h.name, keys).length}
 								<p class="warn small" role="note"><Icon name="alert" size={14} /><span>No person's key covers this Host: files encrypted for it alone
@@ -242,16 +239,18 @@
 				<footer class="row">
 					{#if state === 'To approve'}<button class="primary" onclick={() => approve(h)}><Icon name="check" size={15} />Approve…</button>{/if}
 					{#if h.approved}
-						<span title={h.status.connected ? undefined : 'Its Agent must be connected'}>
-							<button onclick={() => rotate(h)} disabled={!h.status.connected}><Icon name="key" size={15} />Rotate key</button>
-						</span>
+						<button onclick={() => !why.offline && rotate(h)} aria-disabled={!!why.offline || undefined} aria-describedby={why.offline ? `why-off-${h.name}` : undefined}><Icon name="key" size={15} />Rotate key</button>
 					{/if}
 					<button onclick={() => edit(h, 'allow')}>Allowlist…</button>
-					<span title={renameBlocked(h)}><button onclick={() => edit(h, 'rename')} disabled={!!renameBlocked(h)}>Rename…</button></span>
-					<span title={h.apps.length ? 'Used by Applications; delete or move them first' : undefined}>
-						<button class="danger" onclick={() => revoke(h)} disabled={h.apps.length > 0}><Icon name="trash" size={15} />Revoke</button>
-					</span>
+					<button onclick={() => !why.inUse && edit(h, 'rename')} aria-disabled={!!why.inUse || undefined} aria-describedby={why.inUse ? `why-use-${h.name}` : undefined}>Rename…</button>
+					<button class="danger" onclick={() => !why.inUse && revoke(h)} aria-disabled={!!why.inUse || undefined} aria-describedby={why.inUse ? `why-use-${h.name}` : undefined}><Icon name="trash" size={15} />Revoke</button>
 				</footer>
+				{#if why.inUse || why.offline}
+					<p class="muted small why">
+						{#if why.inUse}<span id="why-use-{h.name}">{why.inUse}</span>{/if}
+						{#if why.offline}{' '}<span id="why-off-{h.name}">{why.offline}</span>{/if}
+					</p>
+				{/if}
 			</article>
 		{/each}
 	</div>
@@ -294,7 +293,7 @@
 
 <style>
 	.head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.2rem; }
-	.warn { color: var(--yellow); display: flex; align-items: flex-start; gap: 0.4rem; margin: 0.4rem 0 0; }
+	.warn { color: var(--yellow-text); display: flex; align-items: flex-start; gap: 0.4rem; margin: 0.4rem 0 0; }
 	.sub { margin: 0.15rem 0 0; max-width: 70ch; }
 	/* a card wide enough for its footer on one row (Rotate key, Allowlist…, Rename…, Revoke) */
 	.grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 30rem), 1fr)); }
@@ -327,7 +326,7 @@
 	.appchip:hover { border-color: color-mix(in srgb, var(--c) 50%, var(--border)); }
 	button.sm { padding: 0.15rem 0.5rem; font-size: 0.78rem; }
 	footer { border-top: 1px solid var(--border); padding-top: 0.8rem; gap: 0.4rem; }
-	.alert { margin: 0; color: var(--red); background: color-mix(in srgb, var(--red) 10%, transparent); border: 1px solid color-mix(in srgb, var(--red) 35%, transparent);
+	.alert { margin: 0; color: var(--red-text); background: color-mix(in srgb, var(--red) 10%, transparent); border: 1px solid color-mix(in srgb, var(--red) 35%, transparent);
 		border-radius: var(--radius); padding: 0.55rem 0.85rem; font-size: 0.88rem; overflow-wrap: anywhere; }
 	.alert p, p.alert { display: flex; gap: 0.4rem; align-items: center; margin: 0; }
 	.alert ul { margin: 0.4rem 0 0.6rem; padding-left: 1.2rem; color: var(--text); }

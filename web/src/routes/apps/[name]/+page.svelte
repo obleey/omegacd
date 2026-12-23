@@ -202,9 +202,10 @@
 
 	function tabKey(e: KeyboardEvent) {
 		const i = tabs.findIndex(([t]) => t === tab);
-		const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
-		if (!d) return;
-		tab = tabs[(i + d + tabs.length) % tabs.length][0];
+		const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
+		if (to === undefined) return;
+		e.preventDefault(); // Home and End would scroll the page
+		tab = tabs[(to + tabs.length) % tabs.length][0];
 		(document.getElementById(`tab-${tab}`) as HTMLElement | null)?.focus();
 	}
 </script>
@@ -226,7 +227,7 @@
 	</div>
 {:else if !app}
 	{#if error}<LoadError message={error} retry={() => loadApp(name)} />{:else}
-		<div class="card hdr" aria-busy="true" aria-label="Loading Application">
+		<div class="card hdr" role="status" aria-busy="true" aria-label="Loading Application">
 			<span class="skel" style="width: 240px; height: 30px"></span>
 			<div class="panels">{#each [0, 1, 2] as i (i)}<span class="skel" style="height: 92px"></span>{/each}</div>
 		</div>
@@ -244,11 +245,12 @@
 				<button class="primary" onclick={openSync} disabled={!!busy || running}><Icon name="sync" size={15} spin={running} />{running ? 'Syncing…' : 'Sync'}</button>
 				<button onclick={refresh} disabled={!!busy}><Icon name="refresh" size={15} spin={busy === 'refresh'} />Refresh</button>
 				<RefreshNote app={name} />
-				<button onclick={() => (editing = !editing)} aria-expanded={editing} disabled={!!app.parent} title={app.parent ? 'Settings of a Child Application are owned by Git' : undefined}><Icon name="edit" size={15} />Edit</button>
+				<button onclick={() => !app.parent && (editing = !editing)} aria-expanded={editing} aria-disabled={!!app.parent || undefined} aria-describedby={app.parent ? 'why-edit' : undefined}><Icon name="edit" size={15} />Edit</button>
 				<a class="btn" href="/api/apps/{enc(app.name)}/export" download="{app.name}.yaml"><Icon name="download" size={15} />Export YAML</a>
-				<button class="danger" onclick={() => ((delVolumes = false), (delConfirm = ''), (delOpen = true))} disabled={!!busy || !canDelete}><Icon name="trash" size={15} />Delete</button>
+				<button class="danger" onclick={() => canDelete && ((delVolumes = false), (delConfirm = ''), (delOpen = true))} disabled={!!busy} aria-disabled={!canDelete || undefined} aria-describedby={canDelete ? undefined : 'why-edit'}><Icon name="trash" size={15} />Delete</button>
 			</div>
 		</div>
+		{#if app.parent}<p class="muted small why" id="why-edit">A Child Application is owned by Git: change or delete it where its App of Apps declares it.</p>{/if}
 
 		<div class="panels">
 			<section class="panel" aria-label="Health Status">
@@ -476,11 +478,11 @@
 <style>
 	.crumbs { display: flex; align-items: center; gap: 0.35rem; color: var(--subtext0); margin-bottom: 0.8rem; flex-wrap: wrap; }
 	.crumbs a { color: var(--subtext0); }
-	.crumbs a:hover { color: var(--accent); }
+	.crumbs a:hover { color: var(--accent-text); }
 	.crumbs [aria-current] { color: var(--text); font-weight: 550; }
 	.hdr { margin-bottom: 1rem; display: grid; gap: 1.1rem; }
 	.title { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
-	.appicon { width: 40px; height: 40px; border-radius: 11px; display: grid; place-items: center; color: var(--accent); background: linear-gradient(135deg, color-mix(in srgb, var(--mauve) 22%, transparent), color-mix(in srgb, var(--blue) 16%, transparent)); border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent); }
+	.appicon { width: 40px; height: 40px; border-radius: 11px; display: grid; place-items: center; color: var(--accent-text); background: linear-gradient(135deg, color-mix(in srgb, var(--mauve) 22%, transparent), color-mix(in srgb, var(--blue) 16%, transparent)); border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent); }
 	h1 { overflow-wrap: anywhere; }
 	.actions { display: flex; gap: 0.45rem; flex-wrap: wrap; }
 	.panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.8rem; }
@@ -492,9 +494,9 @@
 	.meta dd { margin: 0.1rem 0 0; overflow-wrap: anywhere; } /* a long path breaks where it must, words where they end */
 	.meta .path { word-break: break-all; }
 	.syncmsg { margin: 0; color: var(--subtext1); display: flex; gap: 0.4rem; align-items: flex-start; }
-	.syncmsg :global(.icon) { margin-top: 0.15rem; color: var(--blue); }
+	.syncmsg :global(.icon) { margin-top: 0.15rem; color: var(--blue-text); }
 	.banner, .error, .note { margin: 0 0 1rem; }
-	.note { display: flex; gap: 0.5rem; align-items: flex-start; padding: 0.55rem 0.85rem; border-radius: var(--radius); color: var(--blue); background: color-mix(in srgb, var(--blue) 10%, transparent); border: 1px solid color-mix(in srgb, var(--blue) 35%, transparent); }
+	.note { display: flex; gap: 0.5rem; align-items: flex-start; padding: 0.55rem 0.85rem; border-radius: var(--radius); color: var(--blue-text); background: color-mix(in srgb, var(--blue) 10%, transparent); border: 1px solid color-mix(in srgb, var(--blue) 35%, transparent); }
 	.note strong { color: var(--text); }
 	.banner :global(.icon), .error :global(.icon), .note :global(.icon) { margin-top: 0.15rem; }
 	.mb { margin-bottom: 1rem; }
@@ -517,7 +519,8 @@
 		.actions > :global(*) { flex: 1 1 auto; }
 	}
 	.hostline { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.5rem; }
-	.stale { opacity: 0.55; } /* last known, its Host offline (Q185) */
-	.syncmsg.offline, .syncmsg.offline :global(.icon) { color: var(--red); }
+	/* last known, its Host offline (Q185): grey and dashed, not faded, so it stays readable (Q519) */
+	.stale :global(.badge) { --c: var(--overlay1); --ct: var(--subtext0); border-style: dashed; }
+	.syncmsg.offline, .syncmsg.offline :global(.icon) { color: var(--red-text); }
 	.offnote { display: flex; align-items: center; gap: 0.4rem; }
 </style>

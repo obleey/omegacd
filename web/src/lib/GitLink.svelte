@@ -9,5 +9,5 @@
 
 <style>
 	.gitlink { color: inherit; text-decoration: underline dotted color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 3px; }
-	.gitlink:hover { color: var(--accent); text-decoration: underline; }
+	.gitlink:hover { color: var(--accent-text); text-decoration: underline; }
 </style>

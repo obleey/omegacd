@@ -20,6 +20,6 @@
 
 <style>
 	/* one line: a development build's long version ends in …, the whole one in the tooltip */
-	.version { display: block; font-size: 0.72rem; color: var(--overlay1); text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+	.version { display: block; font-size: 0.72rem; color: var(--subtext0); text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 	.version:hover { color: var(--subtext1); text-decoration: underline; }
 </style>

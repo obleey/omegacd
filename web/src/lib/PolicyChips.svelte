@@ -18,6 +18,6 @@
 <style>
 	.chips { display: inline-flex; gap: 0.25rem; flex-wrap: wrap; }
 	.pc { display: inline-flex; align-items: center; gap: 0.2rem; padding: 0 0.4rem; border-radius: 5px; font-size: 0.7rem; font-weight: 600; color: var(--subtext1); background: color-mix(in srgb, var(--surface0) 70%, transparent); border: 1px solid var(--border); }
-	.vol { color: var(--red); border-color: color-mix(in srgb, var(--red) 40%, var(--border)); }
+	.vol { color: var(--red-text); border-color: color-mix(in srgb, var(--red) 40%, var(--border)); }
 	.off { opacity: 0.5; text-decoration: line-through; }
 </style>

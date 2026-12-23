@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { HostView } from './api.ts';
-import { engineLabel, inviteRefusal, lockFacts, groupByParent, workDirLabel, workDirProblem, hostState, hostTone, lastSeen, parseAllowlist, renameBlocked } from './hosts.ts';
+import { engineLabel, inviteRefusal, lockFacts, groupByParent, workDirLabel, workDirProblem, hostState, hostTone, lastSeen, parseAllowlist, hostRefusals } from './hosts.ts';
 
 const host = (h: Partial<HostView>): HostView =>
 	({ name: 'web', createdAt: '', approved: false, status: { name: 'web', connected: false }, apps: [], ...h }) as HostView;
@@ -46,9 +46,14 @@ test('the allowlist editor takes lines, commas or spaces; empty is any', () => {
 	assert.deepEqual(parseAllowlist('  \n'), []);
 });
 
-test('renamed only while no Application uses it', () => {
-	assert.equal(renameBlocked(host({})), undefined);
-	assert.match(renameBlocked(host({ apps: ['shop', 'blog'] }))!, /shop, blog/);
+test('a Host is renamed or revoked only while no Application uses it, its key rotated only while its Agent is connected', () => {
+	const status = (connected: boolean) => ({ ...host({}).status, connected });
+	const on = { status: status(true), approved: true };
+	assert.deepEqual(hostRefusals(host(on)), { inUse: undefined, offline: undefined });
+	assert.match(hostRefusals(host({ ...on, apps: ['shop', 'blog'] })).inUse!, /^Used by shop, blog: Rename… and Revoke/);
+	assert.match(hostRefusals(host({ approved: true, status: status(false) })).offline!, /Agent must be connected/);
+	assert.equal(hostRefusals(host({ approved: false, status: status(false) })).offline, undefined); // no Rotate key yet
+	assert.equal(hostRefusals(host({ ...on, apps: ['shop'] })).offline, undefined); // in use, but its Agent is there
 });
 
 test("a Host's Applications grouped by their App of Apps, standalone ones last", () => {
