@@ -2,8 +2,10 @@ package agent
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 
 	"github.com/obleey/omegacd/internal/domain"
@@ -22,6 +24,35 @@ func openDB(t *testing.T, path string) *DB {
 func rollback(app, rev string) *agentv1.OutboxEntry {
 	return &agentv1.OutboxEntry{Event: &agentv1.OutboxEntry_SyncOperationReport{SyncOperationReport: &agentv1.SyncOperationReport{
 		App: app, Revision: rev, Phase: string(domain.OpSucceeded), Trigger: "rollback"}}}
+}
+
+// Q534 on a Host: an Agent writing for many Applications at once (Syncs recording to the outbox, apps saved) has each
+// write wait its turn; none fails with "database is locked" for losing SQLite's busy handler race for 5 s.
+func TestDBWritesAtOnce(t *testing.T) {
+	ctx := t.Context()
+	d := openDB(t, filepath.Join(t.TempDir(), "agent.db"))
+	const n = 200
+	errs := make(chan error, n*30)
+	var wg sync.WaitGroup
+	for i := range n {
+		app := fmt.Sprintf("app%03d", i)
+		wg.Go(func() {
+			for j := range 10 {
+				_, err := d.Record(ctx, rollback(app, fmt.Sprint(j)))
+				errs <- err
+				errs <- d.SaveApp(ctx, App{Name: app, Revision: fmt.Sprint(j)})
+				_, err = d.Outbox(ctx)
+				errs <- err
+			}
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func TestOutboxOrderAndRestarts(t *testing.T) {

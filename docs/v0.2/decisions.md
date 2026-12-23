@@ -1840,7 +1840,8 @@ Found by the load tool (2026-12-23):
 - **Q534** The store writes through a second pool of one connection: writes queue in Go, in order, reads stay side by
   side (WAL). With one unbounded pool, 200 Agents reporting at once (as after a restart) raced in SQLite's busy
   handler; 13 of 200 status reports waited out busy_timeout (5 s) and were dropped, and each stuck Agent's later
-  reports waited behind it.
+  reports waited behind it. The Agent's own database on each Host is opened the same way (an Agent writing for many
+  Applications at once failed the same way, `TestDBWritesAtOnce`).
 - **Q535** The UI is fast enough as it is (200 Applications on the Mac: first load 129.8 KB, 71.0 KB of it JS; every
   tile drawn in 104 ms, 405 ms at 4× slower CPU; an update in 46 ms), so none of Q530's fixes is made. A list that
   comes back keeps any Application or Host an event changed while it was in flight (replacing the whole list lost
