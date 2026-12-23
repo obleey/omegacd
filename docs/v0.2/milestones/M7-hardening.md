@@ -129,7 +129,7 @@ for a proxy on another machine too (83, Q508); `https-modes` checks a trusted pr
 **Done when:** every row of that checklist is run and recorded in TESTING.md with what was found and fixed.
 
 ### M7-05 · Documentation
-**Status:** todo
+**Status:** in progress (feat/m7-05-docs)
 **Depends on:** M7-03
 
 README rewritten for v0.2 (concepts, install modes, Agents, Source Server, proxies, security model, upgrade note:
