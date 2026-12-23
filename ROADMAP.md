@@ -22,12 +22,15 @@ This is the plan, most important first — it changes as real users report what 
 - [x] `omegacd import`: move stacks started by hand into Git from your laptop over SSH — config into Git, data stays, secrets encrypted for the Host Key, `adopt: true` definitions
 - [x] Release candidates `v0.1.0-rc.1` … `rc.4`: binaries and multi-arch image published by CI
 
-v0.1 is deprecated (Q97): `v0.1.0-rc.10` is its last release, there is no v0.1.0. What was still to test ran in
-v0.2's real-world run instead ([TESTING.md](TESTING.md)): a fresh install from the README (row 1), `omegacd import` of
-the Compose projects running on a VPS (row 10), a private Git repository over SSH and a private registry (row 5). A
-remote Host over SSH is gone with v0.2: every Host runs an Agent.
+v0.1 is deprecated (Q97): `v0.1.0-rc.10` is its last release, there is no v0.1.0. What was still to test moved to
+v0.2's real-world run ([TESTING.md](TESTING.md)):
 
-## v0.2 — pull-based Agents
+- [ ] A fresh install from the README alone: row 1, again on the rc before v0.2.0 (Q545)
+- [x] `omegacd import` of the Compose projects running on a VPS, Adopted (row 10)
+- [x] A private Git repository over SSH, and images from a private registry (row 5)
+- A remote Host over SSH: gone with v0.2, where every Host runs an Agent
+
+## v0.2 — pull-based Agents (v0.2.0)
 
 A breaking redesign, and the MVP: what a small team needs to run its Compose Hosts with it, on Debian/Ubuntu; more
 platforms (the RHEL family) and features come after it. v0.2.0 is OmegaCD's first stable release; v0.1 stays on the

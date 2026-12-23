@@ -65,6 +65,7 @@ server "$T/data" "$T/age.key"
 check "the first start makes the Master Key itself, saying where (Q115)" '[ -s "$T/age.key" ] && grep -q "created the Master Key" "$T/server.log"'
 enroll edge
 "$BIN" backup "$T/early.tar" >/dev/null 2>&1 # from before the apps, for the older backup below
+check "omegacd --help lists backup" '"$BIN" --help 2>&1 | grep -q "^  backup FILE"'
 "$BIN" app create rec --repo "$REPO" --path apps --kind apps --auto-sync >/dev/null
 waitfor '"$BIN" app wait rec-web --sync --timeout 5s >/dev/null 2>&1 && "$BIN" app wait rec-db --sync --timeout 5s >/dev/null 2>&1'
 check "the App of Apps' children run on the Agent's Host" '[ -n "$(ctr rec-web)" ] && [ -n "$(ctr rec-db)" ]'

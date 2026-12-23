@@ -17,4 +17,4 @@ Fetching Git, validating and rendering an Application's Desired State is done by
 
 ## Amended (2026-12-23, M7-05)
 
-The Compose files and the `.deb` run the Source Server standalone by default; in-process remains for a single binary (`omegacd` with no `sourceServer:` settings).
+The Compose files and the `.deb` run the Source Server standalone by default; in-process remains for a single binary (the Control Plane without its `sourceServer` setting, `OMEGACD_SOURCE_SERVER`). The Source Server does hold one key after all: `source.key`, which seals the repository credentials it keeps.

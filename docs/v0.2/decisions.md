@@ -1877,7 +1877,10 @@ trust boundaries, and named seven CLI commands and flags nowhere. SECURITY.md ha
   Control Plane, Source Server, Enrollment, Host Key and Master Key.
 - **Q542** The CLI table gains what it lacked (`source-certs`, `config show|example`, `agent restore --files`, `agent
   rollback`, `reset-admin-password`, `--source sops`, `app rollback --no-health/--timeout`), and a unit test fails when
-  a command the CLI dispatches is missing from it, as Q392's test holds the configuration tables.
+  a command the CLI dispatches is missing from it, as Q392's test holds the configuration tables. (The code review
+  refined it: the test reads each command's usage line, so that line now names every flag, `import --repo-url` was
+  missing; a second test holds `omegacd --help` to every command, which had left out `backup`; the table of the
+  server, Agent and config commands, dispatched in `cmd/omegacd`, is kept by hand.)
 - **Q543** The README's 11 pictures are shot again from the demo on the finished UI (after M7-13 and M8); none added.
 - **Q544** ROADMAP.md: v0.2 done as of v0.2.0; v0.1's open leftovers made obsolete by v0.2 dropped, those the
   real-world run covered marked; the YAML configuration file moved out of v0.4 (it is `omegacd.yaml`); the move to

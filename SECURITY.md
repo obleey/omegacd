@@ -52,7 +52,8 @@ An Agent controls its Host's container engine, and what that is worth depends on
   uses it. The Agent runs as its own user (`omegacd-agent`, or `omegacd` in a container), never root, but in the
   `docker` group. So a compromised Agent, or a compromised Control Plane through it, controls that Host entirely.
 - **Rootless Docker or Podman**: the engine runs as an ordinary user, the Agent as that same user, and container root
-  is that user. A compromise reaches that user's files and containers, not the machine.
+  is that user. A compromise reaches that user's files and containers, the Host's secrets among them (that user reads
+  `host.key`), not the machine.
 
 Choosing an engine: [Engines, users and files](README.md#engines-users-and-files).
 

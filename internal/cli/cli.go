@@ -90,7 +90,7 @@ func init() { // init breaks the cycle commands → run funcs → flags → comm
 		"backup":             {"backup FILE", (*CLI).backup},
 		"keygen":             {"keygen [--out FILE]   (a new age key like age-keygen; the public key also goes to stderr)", (*CLI).keygen},
 		"source-certs":       {"source-certs [--out DIR] [--host NAME]...   (mTLS certificates for a standalone Source Server; --host: the names the Control Plane dials it by)", (*CLI).sourceCerts},
-		"import":             {"import --host NAME [STACK]... [--recipient age1…] [--host-only] [--apps-dir apps] [--definitions platform/apps.yaml] [--dry-run] [--force] [--timeout 5m]\n    (run in your repository's checkout: Host NAME's Agent reads the Compose stacks running there and writes them into it as Applications)", (*CLI).importStacks},
+		"import":             {"import --host NAME [STACK]... [--recipient age1…] [--host-only] [--apps-dir apps] [--definitions platform/apps.yaml] [--repo-url URL] [--dry-run] [--force] [--timeout 5m]\n    (run in your repository's checkout: Host NAME's Agent reads the Compose stacks running there and writes them into it as Applications)", (*CLI).importStacks},
 		"app list":           {"app list", (*CLI).appList},
 		"app get":            {"app get NAME", (*CLI).appGet},
 		"app create":         {"app create NAME --repo URL [--path P] [--revision R] [--file F]... [--profile P]... [--host H] [--kind apps] [--auto-sync] [--self-heal] [--prune [--prune-volumes]] [--adopt] [--work-dir PATH]\n  app create -f app.yaml", (*CLI).appCreate},
@@ -122,7 +122,7 @@ func init() { // init breaks the cycle commands → run funcs → flags → comm
 	}
 }
 
-var order = []string{"login", "logout", "version", "keygen", "source-certs", "import", "app list", "app get", "app create", "app set", "app delete", "app sync", "app refresh",
+var order = []string{"login", "logout", "version", "backup", "keygen", "source-certs", "import", "app list", "app get", "app create", "app set", "app delete", "app sync", "app refresh",
 	"app diff", "app history", "app cancel", "app rollback", "app wait", "app logs", "app export", "host list", "host add", "host approve", "host rotate", "host allow", "host unlock", "host rename", "host delete",
 	"host key show", "secrets init", "secrets rekey", "secrets key add", "secrets key list", "secrets key remove"}
 

@@ -15,4 +15,4 @@ omegacd embeds Docker Compose as a Go library (`github.com/docker/compose/v5`, p
 
 ## Amended (2026-12-23, M7-05)
 
-Remote Hosts never came over `ssh://` or TLS: from v0.2 each Host runs an Agent that drives its own engine through the local socket ([ADR 0003](0003-pull-based-agents.md)).
+v0.1's remote Hosts over `ssh://` and TLS are gone in v0.2: each Host runs an Agent that drives its own engine through the local socket ([ADR 0003](0003-pull-based-agents.md)).

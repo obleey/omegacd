@@ -1,11 +1,23 @@
 package cli
 
 import (
+	"bytes"
 	"os"
 	"regexp"
 	"strings"
 	"testing"
 )
+
+// omegacd --help lists every command it dispatches.
+func TestUsageListsEveryCommand(t *testing.T) {
+	var out bytes.Buffer
+	(&CLI{Stderr: &out}).usage()
+	for name, c := range commands {
+		if !strings.Contains(out.String(), c.usage) {
+			t.Errorf("omegacd --help leaves out %s", name)
+		}
+	}
+}
 
 // Q542: README → CLI → All commands names every command and each of its flags, so the table can't drift from the code.
 func TestReadmeCommands(t *testing.T) {
