@@ -140,6 +140,12 @@ targets=${*:-$all}
 for t in $targets; do
   case " $all " in *" $t "*) ;; *) echo "unknown target $t; targets: $all" >&2; exit 2 ;; esac
 done
+# the servers test the UI built here: one older than its sources tests code that isn't in the checkout
+stale=$(find "$repo/web/src" "$repo/web/static" "$repo/web/package.json" "$repo/web/pnpm-lock.yaml" \
+  "$repo/web/vite.config.ts" "$repo/web/tsconfig.json" \
+  -newer "$repo/web/build/index.html" -type f 2>/dev/null | head -1)
+[ -f "$repo/web/build/index.html" ] && [ -z "$stale" ] ||
+  { echo "web/build is missing or older than its sources${stale:+ (${stale#"$repo/"})}: make web first" >&2; exit 2; }
 logs=${TMPDIR:-/tmp}
 # A monitor, not a wait: every few seconds it reads each running target's log; a target's first failure (a test, a
 # package, an e2e script, make) stops that target at once, inside its machine too, and the others go on.
