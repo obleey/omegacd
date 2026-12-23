@@ -57,7 +57,7 @@
 {/snippet}
 
 <section class="policy" aria-labelledby="sp-title">
-	<h3 id="sp-title">Sync Policy</h3>
+	<h2 id="sp-title">Sync Policy</h2>
 	<div class="opts">
 		{@render sw('autoSync', 'Auto-Sync', app.rolledBack && !app.autoSync ? 'Auto-Sync was turned off by a Rollback' : 'Sync when the Repository moves to a new Revision')}
 		{@render sw('selfHeal', 'Self-Heal', app.autoSync ? 'Sync when the Live State drifts' : 'requires Auto-Sync', !app.autoSync)}
@@ -94,7 +94,7 @@
 
 <style>
 	.policy { display: grid; gap: 0.6rem; padding-top: 1rem; border-top: 1px dashed var(--border); }
-	h3 { font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.07em; color: var(--subtext0); font-weight: 650; }
+	h2 { font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.07em; color: var(--subtext0); font-weight: 650; }
 	.opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.7rem 1.4rem; }
 	.opt { display: flex; gap: 0.7rem; align-items: flex-start; }
 	label { cursor: pointer; }

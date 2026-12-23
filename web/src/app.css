@@ -197,7 +197,8 @@ input::placeholder, textarea::placeholder { color: var(--subtext0); }
 textarea { font-family: var(--mono); font-size: 0.85rem; }
 input[type='checkbox'], input[type='radio'] { width: auto; accent-color: var(--accent); }
 input:hover:not(:disabled), textarea:hover, select:hover { border-color: var(--surface2); }
-input:focus, textarea:focus, select:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+/* a ring a keyboard user sees in both themes, not a faint glow (Q521) */
+input:focus, textarea:focus, select:focus { border-color: var(--accent); outline: 2px solid var(--accent); outline-offset: 1px; }
 input:disabled, select:disabled { opacity: 0.65; }
 
 label { display: block; font-weight: 550; }

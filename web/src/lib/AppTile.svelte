@@ -31,7 +31,7 @@
 <article class="tile {appTone(a)}" class:running>
 	<header>
 		<Icon name={a.kind === 'apps' ? 'apps' : 'app'} size={18} />
-		<h3><a class="stretch" href="/apps/{enc(a.name)}">{a.name}</a></h3>
+		<h2><a class="stretch" href="/apps/{enc(a.name)}">{a.name}</a></h2>
 		{#if a.kind === 'apps'}<span class="tag">App of Apps</span>{/if}
 		{#if a.notInGit}<span class="tag warn">not in Git</span>{/if}
 		{#if a.parent}<a class="parent small" href="/apps/{enc(a.parent)}" title="Its App of Apps">↳ {a.parent}</a>{/if}
@@ -114,8 +114,8 @@
 	}
 	.running::before { border-radius: var(--radius-lg) 0 0 var(--radius-lg); }
 	header { display: flex; align-items: center; gap: 0.5rem; color: var(--subtext0); min-width: 0; }
-	h3 { font-size: 1.02rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	h3 a { color: var(--text); }
+	h2 { font-size: 1.02rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	h2 a { color: var(--text); }
 	/* the name link covers the tile; buttons sit above it */
 	.stretch::after { content: ''; position: absolute; inset: 0; z-index: 1; }
 	.parent { position: relative; z-index: 2; margin-left: auto; color: var(--subtext0); white-space: nowrap; }

@@ -17,7 +17,7 @@ async function accessible(page: Page, where: string) {
 	// target-size (WCAG 2.2: 24 px) is off by default (Q521)
 	const { violations } = await new AxeBuilder({ page }).options({ rules: { 'target-size': { enabled: true } } }).analyze();
 	const bad = violations
-		.filter((v) => v.impact === 'serious' || v.impact === 'critical')
+		.filter((v) => v.impact === 'serious' || v.impact === 'critical' || v.id === 'heading-order') // heading order is moderate, kept too (Q521)
 		.map((v) => `${v.id}: ${v.nodes.slice(0, 3).map((n) => n.target.join(' ')).join(', ')}${v.nodes.length > 3 ? ` (+${v.nodes.length - 3})` : ''}`);
 	expect.soft(bad, `accessibility of ${where}`).toEqual([]);
 }
@@ -103,6 +103,11 @@ test('every screen in every state', async ({ page, request }) => {
 	await page.goto('/login');
 	await expect(page.getByRole('heading', { name: 'OmegaCD' })).toBeVisible();
 	await shot(page, 'login');
+	// a focused field shows a ring a keyboard user can see: an outline, not a faint glow (Q521)
+	await page.getByLabel('Username').focus();
+	const ring = await page.getByLabel('Username').evaluate((e) => getComputedStyle(e));
+	expect(ring.outlineStyle).toBe('solid');
+	expect(parseFloat(ring.outlineWidth)).toBeGreaterThanOrEqual(2);
 	await page.getByLabel('Username').fill('admin');
 	await page.getByLabel('Password').fill('not-the-password');
 	await page.getByRole('button', { name: 'Log in' }).click();
