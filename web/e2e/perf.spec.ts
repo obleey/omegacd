@@ -58,3 +58,22 @@ test('the UI under load', async ({ browser }) => {
 	expect(median(js), 'the first load\'s JavaScript, compressed').toBeLessThan(80 * 1024);
 	expect(median(latency), 'an update reaching its tile, ms').toBeLessThan(1000);
 });
+
+// Q529: a stream that fell behind gets one "resync" instead of what it missed, and the UI reloads its lists on it
+test('a resync reloads the lists', async ({ browser }) => {
+	const ctx = await fresh(browser);
+	const page = await ctx.newPage();
+	let send = () => {};
+	const sent = new Promise<void>((r) => (send = r));
+	// held until the page is drawn; no reconnect for 10 minutes, which would reload too
+	await page.route('**/api/events', async (route) => {
+		await sent;
+		await route.fulfill({ contentType: 'text/event-stream', body: 'retry: 600000\n\nevent: resync\ndata: {"type":"resync"}\n\n' });
+	});
+	await page.goto('/');
+	await expect(page.locator('article.tile')).toHaveCount(hosts);
+	const reload = page.waitForRequest((r) => r.url().endsWith('/api/apps'), { timeout: 5000 });
+	send();
+	await reload;
+	await ctx.close();
+});

@@ -106,6 +106,8 @@ export function connectEvents() {
 				});
 		}
 	};
+	// the Control Plane dropped events this stream fell behind on (Q529)
+	es.addEventListener('resync', resync);
 	es.addEventListener('app', (e) => {
 		const a = unwrap(e.data).data as AppView;
 		live.apps[a.name] = a;

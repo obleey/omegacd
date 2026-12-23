@@ -704,6 +704,31 @@ func TestRollbackRejectsFailedOrForeignOp(t *testing.T) {
 	}
 }
 
+// Q529: a subscriber that falls behind (a UI's event stream) loses its backlog for one "resync", on which it reloads
+// its lists, and the newer events after it; the Control Plane says so. Events were dropped without a word before.
+func TestSubscriberBehindResyncs(t *testing.T) {
+	r := newRig(t)
+	var logs bytes.Buffer
+	r.c.cfg.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	events, cancel := r.c.Subscribe()
+	defer cancel()
+	for i := range subscriberCh + 3 {
+		r.c.emit(domain.Event{Type: "app", App: fmt.Sprint(i)})
+	}
+	var got []string
+	for len(events) > 0 {
+		e := <-events
+		got = append(got, e.Type+e.App)
+	}
+	want := []string{"resync", fmt.Sprintf("app%d", subscriberCh+1), fmt.Sprintf("app%d", subscriberCh+2)}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	if strings.Count(logs.String(), "level=WARN msg=\"an event stream fell behind") != 1 {
+		t.Fatalf("logs: %s", logs.String())
+	}
+}
+
 func TestDeleteCascade(t *testing.T) {
 	r := newRig(t)
 	r.c.CreateApp(t.Context(), app("web"))
