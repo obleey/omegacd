@@ -47,7 +47,7 @@ The maintainer's walk on his own phone against the demo from the branch on the M
 
 | Date | Phone, browser | Found | Result |
 | --- | --- | --- | --- |
-| 2026-12-23 | iPhone, Safari | the page zoomed in on login (fields under 16 px); longer descriptions larger than short ones (iOS text autosizing); Hosts' and Settings' descriptions paragraphs where Applications' is a line | fixed in the same PR, then every screen fine |
+| 2026-12-23 | iPhone 16 Pro, Vivaldi (WebKit, as every iOS browser) | the page zoomed in on login (fields under 16 px); longer descriptions larger than short ones (iOS text autosizing); Hosts' and Settings' descriptions paragraphs where Applications' is a line | fixed in the same PR, then every screen fine |
 
 ## Real-world run (v0.2, M7-04)
 
