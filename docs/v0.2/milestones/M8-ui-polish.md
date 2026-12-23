@@ -14,7 +14,7 @@ the glossary; no dead ends (every error says what to do). The states and screens
 in the PR (Q518).
 
 ### M8-02 · Accessibility and phones
-**Status:** in progress (feat/m8-02-a11y-phones)
+**Status:** done (2026-12-23, PR #213)
 **Depends on:** M8-01
 
 Keyboard navigation, focus, contrast in both themes, screen-reader labels; every screen usable on a phone.
