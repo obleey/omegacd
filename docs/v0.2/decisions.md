@@ -1900,7 +1900,7 @@ trust boundaries, and named seven CLI commands and flags nowhere. SECURITY.md ha
 
 - **Q547** A log stream opened its response with the first line, so that a quick failure (an unknown container, an
   offline Host) still got its status code; a container that printed nothing, followed, never opened it, and the UI
-  showed "Connecting…" for good. It now opens after 2 s without a line or an error as well (logged at debug), and a
+  showed "Connecting…" for good. It now opens after 2 s without a line or an error as well, when followed (logged at debug), and a
   later error goes as an `error` event, as one after a line did. Rejected: a "started" message from the Agent (exact,
   but a protocol change on both sides for a status word) and a UI-only "no output yet" (the stream still never
   opened).

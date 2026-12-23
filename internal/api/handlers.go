@@ -221,30 +221,33 @@ func (s *server) logs(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	s.sessionWatch(ctx, r, cancel)
 	pr, pw := io.Pipe()
-	defer pr.Close()
 	go func() {
 		pw.CloseWithError(s.Controller.Logs(ctx, r.PathValue("name"), r.PathValue("container"), follow, tail, pw))
 	}()
-	lines, scanErr := make(chan string), make(chan error, 1)
+	lines := make(chan string)
+	var scanErr error // set before lines closes
 	go func() {
 		defer close(lines)
 		sc := bufio.NewScanner(pr)
 		sc.Buffer(make([]byte, 64<<10), 1<<20)
 		for sc.Scan() {
-			select {
-			case lines <- strings.TrimRight(sc.Text(), "\r"):
-			case <-ctx.Done():
-				scanErr <- ctx.Err()
-				return
-			}
+			lines <- strings.TrimRight(sc.Text(), "\r")
 		}
-		scanErr <- sc.Err()
+		scanErr = sc.Err()
+	}()
+	defer func() { // the closed pipe ends the scanner; what it still sends is dropped
+		pr.Close()
+		for range lines {
+		}
 	}()
 
-	// The stream opens with its first line, so that a quick failure still gets its status code; a container that
-	// prints nothing gets it opened after a while anyway, or the browser shows it as connecting for good (Q547).
+	// The stream opens with its first line, so that a quick failure still gets its status code; a followed container
+	// that prints nothing gets it opened after a while anyway, or the browser shows it as connecting for good (Q547).
 	var rc *http.ResponseController
-	open := time.After(logsOpenAfter)
+	var open <-chan time.Time
+	if follow {
+		open = time.After(logsOpenAfter)
+	}
 stream:
 	for {
 		select {
@@ -269,7 +272,7 @@ stream:
 			}
 		}
 	}
-	err = <-scanErr
+	err = scanErr
 	if rc == nil {
 		if err != nil && ctx.Err() == nil {
 			writeError(w, err) // nothing streamed yet, so a proper status code is still possible
