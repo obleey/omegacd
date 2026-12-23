@@ -1,6 +1,6 @@
 # Roadmap
 
-OmegaCD is early. This is the plan, most important first — it changes as real users report what they need. Want something? [Open an issue](https://github.com/obleey/omegacd/issues) or upvote an existing one.
+This is the plan, most important first — it changes as real users report what they need. Want something? [Open an issue](https://github.com/obleey/omegacd/issues) or upvote an existing one.
 
 ## v0.1 — first public release
 
@@ -22,16 +22,12 @@ OmegaCD is early. This is the plan, most important first — it changes as real 
 - [x] `omegacd import`: move stacks started by hand into Git from your laptop over SSH — config into Git, data stays, secrets encrypted for the Host Key, `adopt: true` definitions
 - [x] Release candidates `v0.1.0-rc.1` … `rc.4`: binaries and multi-arch image published by CI
 
-v0.1 is deprecated (Q97): `v0.1.0-rc.10` is its last release, there is no v0.1.0; what was still to test moves to
-v0.2's real-world run (M7-04):
+v0.1 is deprecated (Q97): `v0.1.0-rc.10` is its last release, there is no v0.1.0. What was still to test ran in
+v0.2's real-world run instead ([TESTING.md](TESTING.md)): a fresh install from the README (row 1), `omegacd import` of
+the Compose projects running on a VPS (row 10), a private Git repository over SSH and a private registry (row 5). A
+remote Host over SSH is gone with v0.2: every Host runs an Agent.
 
-- [ ] Fresh install on a clean VPS with the install script, following the README only
-- [ ] That VPS as a remote Host (SSH): deploy, files, health, logs, its own Host Key
-- [ ] `omegacd import` of the stacks already running on that VPS, and their takeover
-- [ ] A private Git repository over SSH (token and webhooks are tested)
-- [ ] Images from a private registry
-
-## v0.2 — pull-based Agents (in development on `main`)
+## v0.2 — pull-based Agents
 
 A breaking redesign, and the MVP: what a small team needs to run its Compose Hosts with it, on Debian/Ubuntu; more
 platforms (the RHEL family) and features come after it. v0.2.0 is OmegaCD's first stable release; v0.1 stays on the
@@ -50,6 +46,7 @@ The plan: [docs/v0.2](docs/v0.2/README.md) (architecture, decisions, 8 milestone
 - **Hosts**: Debian 13 and Ubuntu 24.04 on amd64 and arm64, every push tested on all four with the same tests (`make test-linux`, real servers); macOS for development only
 - **Packages**: `.deb` for amd64 and arm64 on every release, with the systemd units; `install.sh` installs it (`.rpm` comes with the RHEL family, after v0.2)
 - **Logging everywhere**: error, warn, info and debug for every decision the code makes, one Sync followable across Control Plane, Source Server and Agent, json or text; never a secret in a log
+- **One settings file**, `omegacd.yaml`, for the Control Plane, the Source Server and the Agent, besides the environment variables (which win); kept in Git for a Control Plane that manages itself
 - **Secrets helpers**: a list of the people's keys (each for all Hosts or chosen ones) besides each Host Key, `omegacd secrets init` writing `.sops.yaml` rules for a Host's Applications, `omegacd secrets rekey` after the keys change, a warning for files encrypted for an outdated set, and a clear "this Host can't decrypt it"; built per secret source, ready for KeePass, 1Password, Ansible Vault, OpenBao and others later
 
 ## Right after v0.2 — in this order (each grilled when picked up)
@@ -81,7 +78,7 @@ The plan: [docs/v0.2](docs/v0.2/README.md) (architecture, decisions, 8 milestone
 - **ApplicationSet** — one template + generators (list, Git directories, Hosts) generate Applications
 - **Image updater** — watch registries for new tags and commit the bump to Git
 - **Follow the latest Git tag** — `targetRevision: "v1.*"` or a semver range (`>=1.4 <2.0`): deploy the newest matching tag automatically, instead of editing the Application for each release
-- **Podman support** beyond v0.2's tested rootless setup — run against Podman's Docker-compatible API socket (rootful and rootless): enable/check `podman-restart.service` so containers come back after a reboot, an SSH transport that doesn't need the Docker CLI on the server, rootless notes (ports < 1024, UID mapping on bind mounts), and the integration test suite running against Podman in CI; the engine (Docker or Podman, with version) detected per Host and shown as a badge on the Host and on every Application deployed there, so mixed fleets are obvious. Quick test against Podman 5.8 (Docker-compatible API): deploy, SOPS, bind-mounted files, diff, logs, events/drift and delete-with-volumes work; healthchecks need systemd on the Podman host (document it)
+- **Podman** beyond v0.2's tested rootless setup: rootful Podman, and the integration test suite against Podman in CI
 - Nested App of Apps
 - Name prefix per App of Apps, so two of them can declare an Application with the same name (e.g. `edge-caddy`, `blog-caddy`)
 
@@ -91,7 +88,6 @@ The plan: [docs/v0.2](docs/v0.2/README.md) (architecture, decisions, 8 milestone
 - Audit log
 - **External secret managers** as Secret Sources next to SOPS, resolved on the Agent (paid): HashiCorp Vault / OpenBao, 1Password, Bitwarden, Infisical, AWS Secrets Manager, Google Secret Manager, Azure Key Vault — referenced from compose, resolved at Sync time, never stored in Git. M6-08's helper interface (`omegacd secrets init`, `rekey`) fits sources that encrypt files in Git for a set of keys (SOPS, Ansible Vault); these keep the secret outside Git, referenced from compose and fetched by the Agent with its own credentials, so they have no rules, recipients or rekey: the interface will likely split into the two kinds with the first of them, and the people's key list and the outdated-keys warning stay SOPS's
 - Postgres as an alternative to SQLite
-- **YAML config file** for the Control Plane, the Source Server and the Agent, besides the environment variables: to be designed (grilled) when it is picked up, after the release; open then: settings only or declarative state too, one file per process, which wins over the environment, where it is found, key names, secrets in it, mistakes and reloads
 
 ## Later
 
@@ -103,6 +99,9 @@ The plan: [docs/v0.2](docs/v0.2/README.md) (architecture, decisions, 8 milestone
 - **SOPS web GUI** (separate project, planned) — encrypt secrets in the browser and commit them, without the `sops` CLI; like kubeseal-webgui for Sealed Secrets. OmegaCD could embed it as an "Encrypt secret" page.
 
 ## Housekeeping
+
+- **The project moves to Forgejo** (M7-07): the source, issues and CI on the maintainer's Forgejo with its own runners;
+  releases stay public: images on Docker Hub (`obleey/omegacd`), binaries and `install.sh` from a public place
 
 - [x] Renovate for Go, npm, GitHub Actions and container images
 - [x] Gzip for the web UI
