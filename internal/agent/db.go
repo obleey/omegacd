@@ -70,7 +70,10 @@ END;
 
 // DB is the Agent's own small database in its state dir (Q48).
 type DB struct {
-	db   *sql.DB
+	db *sql.DB // reads, side by side (WAL)
+	// writes, one at a time: they queue here in order, not in SQLite's busy handler, where a burst starved some for
+	// busy_timeout and failed them (Q534)
+	w    *sql.DB
 	path string
 }
 
@@ -101,9 +104,14 @@ func OpenDB(path string) (*DB, error) {
 	if err != nil { // coverage: unreachable, sql.Open only checks the driver name, which is registered
 		return nil, err
 	}
-	d := &DB{db: db, path: path}
+	w, err := sql.Open("sqlite", dsn)
+	if err != nil { // coverage: unreachable, as above
+		return nil, err
+	}
+	w.SetMaxOpenConns(1)
+	d := &DB{db: db, w: w, path: path}
 	if err := d.migrate(); err != nil {
-		db.Close()
+		d.Close()
 		return nil, err
 	}
 	return d, nil
@@ -118,7 +126,7 @@ func (d *DB) migrate() error {
 		return fmt.Errorf("agent database is version %d, newer than this Agent knows (%d): upgrade the Agent", v, len(migrations))
 	}
 	for i := v; i < len(migrations); i++ {
-		tx, err := d.db.Begin()
+		tx, err := d.w.Begin()
 		if err != nil { // coverage: unreachable, beginning a transaction on a healthy SQLite that just answered user_version
 			return err
 		}
@@ -137,7 +145,7 @@ func (d *DB) migrate() error {
 	return nil
 }
 
-func (d *DB) Close() error { return d.db.Close() }
+func (d *DB) Close() error { return errors.Join(d.w.Close(), d.db.Close()) }
 
 // ControlPlane is the ID of the Control Plane that approved this Agent (Q340), "" before one did.
 func (d *DB) ControlPlane(ctx context.Context) (string, error) {
@@ -151,14 +159,14 @@ func (d *DB) ControlPlane(ctx context.Context) (string, error) {
 
 // BindControlPlane records the Control Plane that approved this Agent; once one is recorded it stays (Q340).
 func (d *DB) BindControlPlane(ctx context.Context, id string) error {
-	_, err := d.db.ExecContext(ctx, `INSERT INTO control_plane (one, id) VALUES (1, ?) ON CONFLICT DO NOTHING`, id)
+	_, err := d.w.ExecContext(ctx, `INSERT INTO control_plane (one, id) VALUES (1, ?) ON CONFLICT DO NOTHING`, id)
 	return err
 }
 
 // ---- Applications ----
 
 func (d *DB) SaveApp(ctx context.Context, a App) error {
-	_, err := d.db.ExecContext(ctx, `INSERT INTO apps (name, parent, revision, dir, work_dir, self_heal, prune, prune_volumes, updated_at)
+	_, err := d.w.ExecContext(ctx, `INSERT INTO apps (name, parent, revision, dir, work_dir, self_heal, prune, prune_volumes, updated_at)
 		VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET parent=excluded.parent, revision=excluded.revision,
 		dir=excluded.dir, work_dir=excluded.work_dir, self_heal=excluded.self_heal, prune=excluded.prune,
 		prune_volumes=excluded.prune_volumes, updated_at=excluded.updated_at`,
@@ -195,7 +203,7 @@ func (d *DB) ListApps(ctx context.Context) ([]App, error) {
 
 // DeleteApp forgets an Application and its cached Revisions.
 func (d *DB) DeleteApp(ctx context.Context, name string) error {
-	tx, err := d.db.BeginTx(ctx, nil)
+	tx, err := d.w.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -219,7 +227,7 @@ func (d *DB) AddRevision(ctx context.Context, r Revision) error {
 	}
 	cf, _ := json.Marshal(r.ComposeFiles)
 	pr, _ := json.Marshal(r.Profiles)
-	_, err = d.db.ExecContext(ctx, `INSERT INTO revisions (app, revision, checksum, files, compose_files, profiles, added_at, used)
+	_, err = d.w.ExecContext(ctx, `INSERT INTO revisions (app, revision, checksum, files, compose_files, profiles, added_at, used)
 		VALUES (?,?,?,?,?,?,?, (SELECT COALESCE(MAX(used), 0) + 1 FROM revisions))
 		ON CONFLICT(app, revision) DO UPDATE SET checksum=excluded.checksum, files=excluded.files,
 		compose_files=excluded.compose_files, profiles=excluded.profiles, added_at=excluded.added_at, used=excluded.used`,
@@ -278,7 +286,7 @@ func (d *DB) files(ctx context.Context) (map[string]bool, error) {
 }
 
 func (d *DB) DeleteRevision(ctx context.Context, app, revision string) error {
-	_, err := d.db.ExecContext(ctx, `DELETE FROM revisions WHERE app = ? AND revision = ?`, app, revision)
+	_, err := d.w.ExecContext(ctx, `DELETE FROM revisions WHERE app = ? AND revision = ?`, app, revision)
 	return err
 }
 
@@ -293,7 +301,7 @@ func (d *DB) Record(ctx context.Context, e *agentv1.OutboxEntry) (uint64, error)
 	if err != nil { // coverage: unreachable, marshalling a message built here
 		return 0, err
 	}
-	res, err := d.db.ExecContext(ctx, `INSERT INTO outbox (recorded_at, entry) VALUES (?, ?)`, now.UnixMilli(), b)
+	res, err := d.w.ExecContext(ctx, `INSERT INTO outbox (recorded_at, entry) VALUES (?, ?)`, now.UnixMilli(), b)
 	if err != nil {
 		return 0, err
 	}
@@ -327,7 +335,7 @@ func (d *DB) Outbox(ctx context.Context) ([]*agentv1.OutboxEntry, error) {
 
 // ClearOutbox deletes every entry, returning how many there were (Q117).
 func (d *DB) ClearOutbox(ctx context.Context) (int64, error) {
-	res, err := d.db.ExecContext(ctx, `DELETE FROM outbox`)
+	res, err := d.w.ExecContext(ctx, `DELETE FROM outbox`)
 	if err != nil {
 		return 0, err
 	}
@@ -336,6 +344,6 @@ func (d *DB) ClearOutbox(ctx context.Context) (int64, error) {
 
 // Ack deletes the entries up to and including seq: the Control Plane has them.
 func (d *DB) Ack(ctx context.Context, seq uint64) error {
-	_, err := d.db.ExecContext(ctx, `DELETE FROM outbox WHERE seq <= ?`, seq)
+	_, err := d.w.ExecContext(ctx, `DELETE FROM outbox WHERE seq <= ?`, seq)
 	return err
 }
