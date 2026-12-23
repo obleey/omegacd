@@ -113,6 +113,13 @@ test('every screen in every state', async ({ page, request }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
 	expect(parseFloat(await page.getByLabel('Username').evaluate((e) => getComputedStyle(e).fontSize))).toBeGreaterThanOrEqual(16);
 	await page.setViewportSize(atDesk);
+	// a larger default font in the browser makes the UI's text larger: the root follows it, it isn't fixed in px (WCAG 1.4.4)
+	const cdp = await page.context().newCDPSession(page);
+	await cdp.send('Page.setFontSizes', { fontSizes: { standard: 20 } });
+	const rootPx = () => page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
+	expect(await rootPx()).toBe(17.5); // 87.5% of 20
+	await cdp.send('Page.setFontSizes', { fontSizes: { standard: 16 } });
+	expect(await rootPx()).toBe(14);
 	await page.getByLabel('Username').fill('admin');
 	await page.getByLabel('Password').fill('not-the-password');
 	await page.getByRole('button', { name: 'Log in' }).click();
