@@ -2,6 +2,7 @@
 import { get, type AppView, type HostView, type ProgressEvent, type SyncOperation } from './api.ts';
 import { toast } from './toast.svelte.ts';
 import { ownSync } from './ownsyncs.ts';
+import { merge } from './merge.ts';
 
 export const live = $state({
 	me: null as { username: string; mustChangePassword: boolean } | null,
@@ -31,15 +32,27 @@ export function note(app: string, text: string, tone: 'green' | 'yellow' | 'blue
 	}, ms);
 }
 
+// the names events changed while a list was in flight, one set per list being fetched (Q535)
+const inFlight = { apps: new Set<Set<string>>(), hosts: new Set<Set<string>>() };
+const changed = (kind: keyof typeof inFlight, name: string) => inFlight[kind].forEach((names) => names.add(name));
+
+async function fetchList<T extends { name: string }>(kind: keyof typeof inFlight, path: string, current: () => Record<string, T>) {
+	const names = new Set<string>();
+	inFlight[kind].add(names);
+	try {
+		return merge((await get<T[]>(path)) ?? [], current(), names);
+	} finally {
+		inFlight[kind].delete(names);
+	}
+}
+
 export async function loadApps() {
-	const list = await get<AppView[]>('/apps');
-	live.apps = Object.fromEntries((list ?? []).map((a) => [a.name, a]));
+	live.apps = await fetchList('apps', '/apps', () => live.apps);
 	live.loaded = true;
 }
 
 export async function loadHosts() {
-	const list = await get<HostView[]>('/settings/hosts');
-	live.hosts = Object.fromEntries((list ?? []).map((h) => [h.name, h]));
+	live.hosts = await fetchList('hosts', '/settings/hosts', () => live.hosts);
 	live.hostsLoaded = true;
 }
 
@@ -96,17 +109,23 @@ export function connectEvents() {
 	es.addEventListener('app', (e) => {
 		const a = unwrap(e.data).data as AppView;
 		live.apps[a.name] = a;
+		changed('apps', a.name);
 	});
 	es.addEventListener('app-deleted', (e) => {
 		const { app, data } = unwrap(e.data);
-		delete live.apps[typeof data === 'string' ? data : app];
+		const name = typeof data === 'string' ? data : app;
+		delete live.apps[name];
+		changed('apps', name);
 	});
 	es.addEventListener('host', (e) => {
 		const h = unwrap(e.data).data as HostView;
 		live.hosts[h.name] = h;
+		changed('hosts', h.name);
 	});
 	es.addEventListener('host-deleted', (e) => {
-		delete live.hosts[unwrap(e.data).data as string];
+		const name = unwrap(e.data).data as string;
+		delete live.hosts[name];
+		changed('hosts', name);
 	});
 	es.addEventListener('op', (e) => {
 		const op = unwrap(e.data).data as SyncOperation;
