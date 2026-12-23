@@ -120,6 +120,9 @@ test('every screen in every state', async ({ page, request }) => {
 	expect(await rootPx()).toBe(17.5); // 87.5% of 20
 	await cdp.send('Page.setFontSizes', { fontSizes: { standard: 16 } });
 	expect(await rootPx()).toBe(14);
+	// the phone's browser never inflates a paragraph's text on its own (iOS text autosizing made long descriptions
+	// larger than short ones): sizes are the UI's, the reader's font setting still applies
+	expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('text-size-adjust'))).toBe('100%');
 	await page.getByLabel('Username').fill('admin');
 	await page.getByLabel('Password').fill('not-the-password');
 	await page.getByRole('button', { name: 'Log in' }).click();

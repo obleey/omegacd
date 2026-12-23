@@ -126,6 +126,8 @@
 
 * { box-sizing: border-box; }
 html, body { margin: 0; min-height: 100%; }
+/* a phone's browser doesn't inflate long paragraphs on its own (iOS made long descriptions larger than short ones) */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body { background: var(--bg); color: var(--text); }
 ::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); }
 
