@@ -1157,7 +1157,7 @@ The CLI has no part in `omegacd.yaml`: `OMEGACD_SERVER`, `OMEGACD_TOKEN` and its
 - **Login throttling** with exponential backoff per client IP. Behind a reverse proxy, set `OMEGACD_TRUSTED_PROXIES` so the real client IP is used. A failed login is logged at warn with the client's address and the name tried, never the password.
 - **An Agent's state dir is as sensitive as the secrets themselves.** It holds the Host's keys, `signing.key` and `host.key`, and the cache of the Revisions it deployed, their secrets still encrypted; with `host.key` they can be decrypted, so a copy of the whole state dir can deploy the Host's Applications elsewhere, secrets included, offline. Protect it and back it up like the secrets. A copy that connects while the Host's own Agent does locks the Host (the Hosts page shows both connections' machines, to tell them apart); the lock only keeps it from the Control Plane.
 - **Host keys** are always verified for Git over SSH; there is no "accept unknown host" mode.
-- An Agent has full control of its Host's container engine, and OmegaCD can deploy anything to every Host — treat access to it like root access to those hosts.
+- **OmegaCD decides what runs on every Host**, so treat admin access to it, and write access to the Repositories it deploys from, like access to those Hosts: on rootful Docker that is root. What each part holds and what a compromise of it gives: [SECURITY.md](SECURITY.md#the-security-model).
 
 Please report vulnerabilities privately, see [SECURITY.md](SECURITY.md).
 

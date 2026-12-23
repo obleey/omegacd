@@ -1867,11 +1867,11 @@ trust boundaries, and named seven CLI commands and flags nowhere. SECURITY.md ha
 - **Q539** The security model lives in SECURITY.md: what a compromised Control Plane, Source Server or Agent can do; a
   rootful Docker socket is root on its Host, so a compromised Agent or Control Plane controls its rootful Hosts;
   rootless Docker or Podman keep it to the Agent's user; the state dirs' sensitivity. Supported versions: v0.2.x, not
-  v0.1. The README's Security section is a short version linking to it.
+  v0.1. The README's Security section keeps its list of what OmegaCD does, and links to the model.
 - **Q540** ADRs are final through a Status line each and a dated amendment at the end, their decision text unchanged:
   0001 (no `ssh://` or TLS remote Hosts, Agents instead), 0003 (`release-0.1` frozen, Q97), 0004 (Compose and the
-  `.deb` run the Source Server standalone by default), 0005 (no secret readable by a compromised Control Plane holds
-  for rootless Hosts only: through a rootful socket it can start a container that reads them).
+  `.deb` run the Source Server standalone by default), 0005 (refined by Q546: a compromised Control Plane holds no key
+  that decrypts a secret, but it can deploy a container that reads a Host's Host Key, on any engine).
 - **Q541** The README uses GLOSSARY.md's terms: "stack", "the server" for a Host or the Control Plane, "repo", "taken
   over" and "secret file" replaced, each hit read (Docker's own words stay). Concepts gains a line each for Agent,
   Control Plane, Source Server, Enrollment, Host Key and Master Key.
@@ -1885,3 +1885,10 @@ trust boundaries, and named seven CLI commands and flags nowhere. SECURITY.md ha
 - **Q545** Done when, "a new user installs from the README alone", is real-world row 1 again on the next rc (the README
   describes main, ahead of rc.10): this PR leaves M7-05 in progress for that row, run on a fresh Debian gate server
   after asking and recorded in TESTING.md. The v0.1 checklist's test 6 is marked superseded by it.
+- **Q546** Found while writing SECURITY.md: the Agent deploys whatever Desired State the Control Plane hands it, and
+  nothing signs it, so a compromised Control Plane can deploy a container that bind-mounts the Agent's state dir and
+  reads `host.key`, and with it the Host's secrets, on every engine (rootless: container root is the Agent's own user,
+  which owns the key). Write access to a Repository an Application deploys from carries the same power for its Host.
+  M7-05 documents it as it is (SECURITY.md, ADR 0005's amendment, refining Q539 and Q540); the mitigation (the Agent
+  refusing such mounts, `privileged`, host namespaces and the socket unless a Host allows them, or payloads the Source
+  Server signs) is weighed in M7-08 and built under issue #217.

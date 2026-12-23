@@ -10,4 +10,55 @@ Include what you found, how to reproduce it, and the affected version (`omegacd 
 
 ## Supported versions
 
-OmegaCD is in early development: fixes go into the latest release only.
+| Version | Supported |
+| --- | --- |
+| v0.2.x | ✅ fixes go into the latest v0.2 release |
+| v0.1 | ⛔ frozen on `release-0.1`, no fixes: reinstall with v0.2 ([README → Install](README.md#install)) |
+
+## The security model
+
+OmegaCD is three parts ([architecture](docs/v0.2/architecture.md)): the **Control Plane** (UI, API, the database), the
+**Source Server** (Git), and on every Host an **Agent** (Compose). Each holds only what its job needs:
+
+| Part | Holds | Talks to |
+| --- | --- | --- |
+| Control Plane | Applications, their history, users (bcrypt), API tokens (SHA-256 hashes), registry credentials sealed with the Master Key, each Agent's public keys | browsers and the CLI; the Source Server over mutual TLS; Agents, which dial in |
+| Source Server | repository credentials, sealed with its own key; a cache of the Repositories. No database, no Docker, no Host's key | Git hosts; only the Control Plane may call it |
+| Agent | its Host's keys (`signing.key`, and `host.key`, which decrypts the Host's secrets), the cache of what it deployed, the container engine | its Control Plane, over https, by its own signature |
+
+Secrets in Git are encrypted (SOPS with age) for each Host's Host Key and decrypted only on that Host, by its Agent.
+The Control Plane and the Source Server handle them encrypted.
+
+### What a compromise gives
+
+- **The Control Plane** holds no key that decrypts a secret, but it decides what runs on every Host. Compromised, it
+  can deploy any container to any Host, including one that reads the Agent's `host.key` and so that Host's secrets,
+  on any engine ([#217](https://github.com/obleey/omegacd/issues/217) will narrow this). It doesn't get the
+  repository credentials while the Source Server runs standalone.
+- **The Source Server** renders what is deployed, so compromised it can change what runs on the Hosts its
+  Repositories deploy to; it holds the repository credentials. Run it standalone to keep it apart from the Control
+  Plane (the Compose files and the `.deb` do); built in, the two are one.
+- **An Agent** exposes its own Host: its secrets, its containers, the registry credentials its pulls are sent. It
+  can't decrypt another Host's secrets, and its signing key lets it speak only as its own Host. Its state dir is as
+  sensitive as the secrets themselves: a copy of it can deploy the Host's Applications elsewhere, secrets included.
+- **Write access to a Repository** an Application deploys from is the power to run anything on its Host: that is
+  GitOps. Protect the branch as you would the Host.
+
+### The container engine is the boundary
+
+An Agent controls its Host's container engine, and what that is worth depends on the engine:
+
+- **Rootful Docker**: access to its socket is root on that Host (`docker run -v /:/host`), for any deploy tool that
+  uses it. The Agent runs as its own user (`omegacd-agent`, or `omegacd` in a container), never root, but in the
+  `docker` group. So a compromised Agent, or a compromised Control Plane through it, controls that Host entirely.
+- **Rootless Docker or Podman**: the engine runs as an ordinary user, the Agent as that same user, and container root
+  is that user. A compromise reaches that user's files and containers, not the machine.
+
+Choosing an engine: [Engines, users and files](README.md#engines-users-and-files).
+
+### What OmegaCD does about it
+
+The details are in the [README's Security section](README.md#security): secrets write-only in the API and UI,
+credentials sealed at rest, hashed tokens, sessions that expire, CSRF protection, login throttling, no plain http on a
+public address, Agents enrolled by single-use invites and approved by their key's fingerprint, Git's host keys always
+verified.

@@ -204,6 +204,8 @@ pass with a fresh context), against SECURITY.md's trust boundaries:
   secret in logs, API or UI; repository and registry credentials sealed at rest.
 - **Engine access:** the Docker socket (M7-05's note), bind mounts and paths from Git (`../`, symlinks, absolute paths),
   `omegacd import` reading the Host.
+  Found in M7-05 (Q546, issue #217): a compromised Control Plane can deploy a container that bind-mounts the Agent's
+  state dir and reads its Host Key, on every engine; the review chooses the mitigation and #217 builds it.
 - **Supply chain:** dependencies (`govulncheck`, `pnpm audit`), the image and its base, the release's checksums,
   `install.sh`.
 
