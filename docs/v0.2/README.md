@@ -11,7 +11,6 @@ itself, and a separate **Source Server** owns Git and rendering. v0.1 (push over
 | [milestones/](milestones/) | the work, as tickets with dependencies and "done when" |
 | [../adr/](../adr/) | the hard-to-reverse decisions (0003–0006) |
 | [../../GLOSSARY.md](../../GLOSSARY.md) | the vocabulary: Host, Agent, Control Plane, Source Server, Enrollment, … |
-| [user-ids.md](user-ids.md) | draft: user ids, file ownership and engines (rootful vs rootless), for the README |
 | [original-spec.md](original-spec.md) | the input to the design review (superseded where it differs) |
 
 ## Milestones

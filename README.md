@@ -671,6 +671,81 @@ docker -H "unix://$XDG_RUNTIME_DIR/docker.sock" info --format '{{.SecurityOption
 Then `install.sh` agent mode as yourself; it finds rootless Docker (a rootful one only while its service runs) and
 installs the [user unit](#the-agent-with-systemd), or [the container](#the-agent-in-a-container).
 
+## Engines, users and files
+
+### Where an Agent runs
+
+| | Supported in v0.2 |
+| --- | --- |
+| Debian 13, Ubuntu 24.04 · amd64, arm64 | ✅ tested before every change on real servers: rootful Docker, rootless Docker and rootless Podman |
+| Other Debian- or Ubuntu-based systems | not tested |
+| The RHEL family (Rocky, Alma, Fedora) | after v0.2 ([ROADMAP](ROADMAP.md)) |
+| macOS (Docker Desktop, OrbStack) | for development only: file sharing ignores owners and modes, so containers can read decrypted secrets; the Agent warns at start |
+
+The CLI runs anywhere, Linux and macOS.
+
+### Rootful or rootless
+
+**Rootful Docker**: `dockerd` runs as root and the Agent as an ordinary user in the `docker` group. A uid in a
+container *is* that uid on the Host: container root is real root, container uid 1000 is Host uid 1000.
+
+**Rootless Docker or Podman**: the engine runs as an ordinary user, and the Agent as that same user. Ids are shifted:
+container root *is* that user; any other container uid is one of the user's spare ids (`/etc/subuid`, container 999 →
+Host 100998), which belongs to nobody real.
+
+| | Rootful | Rootless |
+| --- | --- | --- |
+| Container root is | real root on the Host | the Agent's user |
+| Container uid 1000 is | Host uid 1000 | a spare id (≈ 100999) |
+| The Agent's power | the `docker` group is root on the Host (`docker run -v /:/host`) | its own user's |
+| Images | all of them, privileged ports too | most; ports below 1024 need a sysctl |
+
+**Choosing:** rootless is the safer: the Agent is one ordinary user and owns everything it writes, so a compromised
+Agent or Control Plane gets that user, not the machine ([SECURITY.md](SECURITY.md)). Rootful with a `docker`-group
+Agent is the most compatible; the `docker` group is the trust you hand it.
+
+### What OmegaCD writes, and who reads it
+
+| Files | Owner, mode | Read by |
+| --- | --- | --- |
+| The work dir: files from Git (`<work dir>/<name>/`) | the Agent's user, `0644`, folders `0755` | any container uid; mount them `:ro` |
+| Decrypted secrets (`.env`, `tls/key.pem`, …) | the Agent's user, `0600` | Compose (the Agent) for a `.env`; a bind-mounted one: containers running as root (rootful), or as root, that is the Agent's user (rootless) |
+| The same, with `secretGroup:` set (`OMEGACD_AGENT_SECRET_GROUP`) | `0640`, that group | also non-root containers that join it: `group_add: ["<gid>"]` rootful, `group_add: ["0"]` rootless |
+| Cache, database, keys (the state dir) | the Agent's user, owner-only | the Agent alone |
+
+**The work dir in RAM or on disk.** By default it is in RAM (`/run/omegacd`, or `$XDG_RUNTIME_DIR/omegacd` for a
+rootless Agent), so decrypted secrets never reach the disk ([What reaches the disk](#what-reaches-the-disk) has the
+exception). After a reboot it is empty and the Agent writes it again from its cache. With rootful Docker, containers
+with a restart policy start before the Agent, and Docker makes their missing bind-mount sources as root-owned empty
+folders: the system unit writes the files back before Docker starts (`omegacd agent restore --files`), and an Agent in
+a container clears those placeholders through Docker. A work dir on disk (`workDir:`) keeps its files, decrypted
+secrets included, across reboots; the Agent warns at start.
+
+### Your data folders
+
+An absolute path is made by the engine if it is missing: as **root** with rootful Docker, where a non-root image then
+can't write. Make it once, owned by the uid the image runs as:
+
+```sh
+docker run --rm --entrypoint id postgres:17            # uid=999(postgres) …  (or the image's docs)
+sudo install -d -o 999 -g 999 -m 700 /srv/pgdata       # rootful
+podman unshare chown 999:999 /srv/pgdata               # rootless Podman
+rootlesskit chown 999:999 /srv/pgdata                  # rootless Docker (as its user)
+```
+
+`ls -l` then shows bare numbers (999, or shifted ones like 100998 when rootless): Linux only compares numbers. A
+**named volume** needs none of this: the engine gives it the image's ownership, rootful or rootless alike.
+
+### The "user 1000" convention
+
+For images that run as uid 1000, on a Host where you are 1000:
+
+| Setup | Works? |
+| --- | --- |
+| Rootful, the Agent runs as you (1000) | yes: work dir, secrets and data are all yours |
+| Rootful, the Agent as a service user (`omegacd-agent`) | files from Git yes; bind-mounted secrets need `secretGroup:` and `group_add` (or the Agent as you) |
+| Rootless | no: container 1000 isn't you. Let the image run as root (that root *is* you), or Podman's `userns_mode: keep-id` |
+
 ## Secrets
 
 Commit secrets encrypted with [SOPS](https://github.com/getsops/sops) for the **Host Key** of the Host the Application deploys to, and for the **people's keys** allowed to open and edit them. Each Host's Agent makes its own age key when it enrolls and keeps it in its state dir; only its public half reaches OmegaCD, so OmegaCD can decrypt nothing, and a key leaked from one server exposes only that server's secrets. Back up each Agent's state dir: it holds the Host Key.

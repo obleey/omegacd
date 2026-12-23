@@ -136,7 +136,7 @@ README rewritten for v0.2 (concepts, install modes, Agents, Source Server, proxi
 reinstall from v0.1), TESTING.md, ROADMAP.md, SECURITY.md (trust boundaries), ADRs final, screenshots. The Agent's
 support table (Q61: Agents on Debian/Ubuntu, amd64 and arm64; the RHEL family after v0.2; macOS for development only), the
 work dir in RAM vs on disk (where decrypted secrets live, what a reboot does, Q19/Q59) and the file modes of decrypted
-secrets per engine (Q58) get their own section, from the draft [user-ids.md](../user-ids.md): rootful vs rootless,
+secrets per engine (Q58) get their own section, from the draft user-ids.md (now the README's [Engines, users and files](../../../README.md#engines-users-and-files)): rootful vs rootless,
 who owns which files, data folders and `chown`, the "user 1000" convention, choosing an engine.
 
 Found on 2026-11-23: the security model says plainly that access to a rootful Docker socket is root on that Host. The
