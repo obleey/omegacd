@@ -867,11 +867,11 @@ omegacd secrets rekey                      # in your checkout: rules and secret 
 | --- | --- |
 | `login URL`, `logout`, `version` | the token asked for on the terminal without echo, or read from stdin (`omegacd login URL < token-file`): never in your shell's history; `--token` too; a private CA's fingerprint shown to check before it is trusted, or given with `--ca-fingerprint` |
 | `app list`, `app get NAME` | `-o json` for the raw API object |
-| `app create NAME --repo URL --host H [--path P] [--revision R] [--file F]... [--profile P]... [--kind apps] [--auto-sync] [--self-heal] [--prune [--prune-volumes]] [--adopt]` | or `app create -f app.yaml`; an App of Apps (`--kind apps`) has no Host |
+| `app create NAME --repo URL --host H [--path P] [--revision R] [--file F]... [--profile P]... [--kind apps] [--auto-sync] [--self-heal] [--prune [--prune-volumes]] [--adopt] [--work-dir PATH]` | or `app create -f app.yaml`; an App of Apps (`--kind apps`) has no Host; `--work-dir`: [its own work dir](#where-your-data-lives) on the Host |
 | `app sync NAME [--prune] [--wait] [--no-health] [--timeout 10m]` | |
 | `app refresh NAME` | re-read Git and the Live State now; an App of Apps refreshes its children too |
 | `app diff NAME` | exit 0: no differences, 1: differences, 2: error |
-| `app history NAME`, `app rollback NAME OP_ID [--wait]` | |
+| `app history NAME`, `app rollback NAME OP_ID [--wait] [--no-health] [--timeout 10m]` | a Rollback deploys the Revision of the Sync Operation `OP_ID` again, its Auto-Sync off |
 | `app wait NAME [--sync] [--health] [--timeout 10m]` | |
 | `app logs NAME [CONTAINER_OR_SERVICE] [-f] [--tail N]` | |
 | `app export NAME` | Application definition YAML |
@@ -886,10 +886,21 @@ omegacd secrets rekey                      # in your checkout: rules and secret 
 | `host rotate NAME`, `host unlock NAME`, `host delete NAME` | a new signing key for the connected Agent; let a Host locked by two connections with its key connect again; delete a Host, revoking its Agent's key |
 | `host key show HOST` | the public half of its Host Key; the private half never leaves the Host |
 | `backup FILE` | the Control Plane's backup: the database, and the encrypted Git credentials with the built-in Source Server (it says where a standalone one keeps them), no key; owner-only, never overwrites a file |
+| `source-certs [--out DIR] [--host NAME]...` | the mTLS certificates of a [standalone Source Server](#standalone-source-server) and its Control Plane; `--host`: every name the Control Plane dials it by |
 | `keygen [--out FILE]` | a new age key, like `age-keygen`, by default where `sops` reads keys (a key there already is kept); `--out -` prints it; works offline, never overwrites a file |
 | `secrets key add NAME age1… [--host H]...`, `secrets key list`, `secrets key remove NAME` | the people's public keys Hosts' secrets are encrypted for, each for all Hosts or the ones named |
-| `secrets init --host NAME [--path DIR]... [--repo-url URL] [--host-only]` | in your checkout: a `.sops.yaml` rule per Application of the Host, for its Host Key and the people's keys covering it |
-| `secrets rekey [--host-only]` | in your checkout: the rules OmegaCD wrote refreshed from the current keys, every secret file re-encrypted with your key; exit 1 lists the ones it couldn't open |
+| `secrets init --host NAME [--path DIR]... [--repo-url URL] [--host-only] [--source sops]` | in your checkout: a `.sops.yaml` rule per Application of the Host, for its Host Key and the people's keys covering it |
+| `secrets rekey [--host-only] [--source sops]` | in your checkout: the rules OmegaCD wrote refreshed from the current keys, every secret file re-encrypted with your key; exit 1 lists the ones it couldn't open |
+
+On the machine that runs it, the same binary also is the server, the Agent and their tools:
+
+| Command | |
+| --- | --- |
+| `omegacd`, `omegacd server` | the Control Plane, with the built-in Source Server unless it is told of a standalone one |
+| `omegacd source-server` | a [standalone Source Server](#standalone-source-server) |
+| `omegacd agent`, `agent restore --files`, `agent rollback [APP [REVISION]]` | the Agent; its deployed Applications' files written back from its cache before Docker starts; a cached Revision deployed again without the Control Plane (no argument: the Revisions it has). `omegacd agent --help` lists its settings |
+| `omegacd config show [--section NAME]`, `config example` | the settings in effect where it runs, each with where it comes from; a whole `omegacd.yaml`, commented — see [Configuration](#configuration) |
+| `omegacd reset-admin-password` | a new password for `admin`, written to `initial-admin-password` in the data dir, from the Control Plane's machine; every session ends, API tokens still work |
 
 Every command talking to a server takes `--server`, `--token` and `-o table|json`; `OMEGACD_SERVER` and `OMEGACD_TOKEN` override the saved login. `omegacd version` prints the server it talks to and that one's version, and a table ends with that server on stderr (JSON output stays as it is); a v0.1 OmegaCD is named as one instead of answering "not found". Colors are used only on a terminal and honour `NO_COLOR`.
 
