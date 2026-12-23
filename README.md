@@ -13,11 +13,11 @@
   <a href="https://github.com/obleey/omegacd/pkgs/container/omegacd"><img src="https://img.shields.io/badge/ghcr.io-obleey%2Fomegacd-blue?logo=docker" alt="Container image on GHCR"></a>
 </p>
 
-OmegaCD watches Git repositories and keeps Docker Compose projects on your Docker hosts in line with what is committed. Point an **Application** at a path in a repo; OmegaCD shows whether it is in sync and healthy, shows the diff, and syncs it — manually, or automatically on every push.
+OmegaCD watches Git repositories and keeps Docker Compose projects on your Docker hosts in line with what is committed. Point an **Application** at a path in a Git repository; OmegaCD shows whether it is in sync and healthy, shows the diff, and syncs it — manually, or automatically on every push.
 
 ![Applications overview](assets/screenshots/applications-dark.png)
 
-> **Status: early.** OmegaCD works and is tested against real Docker engines, but it is young and the API may still change. Feedback, bug reports and ideas are very welcome — please [open an issue](https://github.com/obleey/omegacd/issues).
+> **v0.2 is OmegaCD's first stable release.** From v0.2.0 on, a breaking change comes only in a minor version, announced in the release notes. Feedback, bug reports and ideas are very welcome — please [open an issue](https://github.com/obleey/omegacd/issues).
 
 ## Why
 
@@ -36,7 +36,7 @@ It stays small: one binary — OmegaCD, and on each Host the same binary as its 
 
 ## Features
 
-- **Applications** — a Compose project (one or more compose files, optional profiles) at a path in a Git repo, tracking a branch, tag or commit, deployed to one Host
+- **Applications** — a Compose project (one or more compose files, optional profiles) at a path in a Git repository, tracking a branch, tag or commit, deployed to one Host
 - **Sync Status and Health Status** — Synced / OutOfSync / Unknown; Healthy / Progressing / Degraded / Missing / Unknown — live over Server-Sent Events, resynced after reconnects
 - **Sync Policy** — manual Sync, or Auto-Sync on new commits, Self-Heal on drift, and Prune
 - **Diff** — Live (the compose files on the Host) and Desired (the compose files in Git) side by side and as a Compose diff, plus the per-service changes and the Git diff between the deployed and the target Revision
@@ -73,7 +73,7 @@ curl -fsSL https://github.com/obleey/omegacd/releases/latest/download/install.sh
 
 ### Option 1: Docker Compose (recommended)
 
-Download [`deploy/compose.yaml`](deploy/compose.yaml): OmegaCD and its [Source Server](#standalone-source-server) as two services, both as the image's `omegacd` user (uid 10001), never root, and no Docker socket: OmegaCD deploys through Agents. Their mTLS certificates are made at the first start and kept; the Master Key too, in the `omegacd-keys` volume. OmegaCD's [settings](#configuration) are in `omegacd.yaml` next to it, mounted read-only into both, readable by their group (0640; they join yours, `OMEGACD_CONFIG_GID`); Compose's own variables go in a `.env` next to it: `OMEGACD_IMAGE` (pin a release), `OMEGACD_PORT`, `OMEGACD_DATA` (instead of the volume, an absolute path to a folder owned by uid 10001: a relative one is refused once OmegaCD manages its own stack, as data not in Git). After changing either, run `docker compose up -d --force-recreate`.
+Download [`deploy/compose.yaml`](deploy/compose.yaml): OmegaCD and its [Source Server](#standalone-source-server) as two services, both as the image's `omegacd` user (uid 10001), never root, and no Docker socket: OmegaCD deploys through Agents. Their mTLS certificates are made at the first start and kept; the Master Key too, in the `omegacd-keys` volume. OmegaCD's [settings](#configuration) are in `omegacd.yaml` next to it, mounted read-only into both, readable by their group (0640; they join yours, `OMEGACD_CONFIG_GID`); Compose's own variables go in a `.env` next to it: `OMEGACD_IMAGE` (pin a release), `OMEGACD_PORT`, `OMEGACD_DATA` (instead of the volume, an absolute path to a folder owned by uid 10001: a relative one is refused once OmegaCD manages its own Compose project, as data not in Git). After changing either, run `docker compose up -d --force-recreate`.
 
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/obleey/omegacd/main/deploy/compose.yaml
@@ -95,7 +95,7 @@ Then [add a Host](#hosts) — this machine too, if Applications should run on it
 
 **Upgrade:** bump the image tag (or `docker compose pull` for `latest`) and run `docker compose up -d`. Data lives in the `omegacd-data` and `source-data` volumes.
 
-**From v0.1:** there is no migration. v0.2 refuses a v0.1 database with a message and leaves it untouched: export each Application's definition with v0.1's `omegacd app export`, start v0.2 with a new data directory, enroll an Agent on each Host and create the Applications again (naming their `host:`); running stacks are taken over by name.
+**From v0.1:** there is no migration. v0.2 refuses a v0.1 database with a message and leaves it untouched: export each Application's definition with v0.1's `omegacd app export`, start v0.2 with a new data directory, enroll an Agent on each Host and create the Applications again (naming their `host:`); running Compose projects are Adopted by name.
 
 ### Option 2: Binary + systemd
 
@@ -136,7 +136,7 @@ by it.
 
 ### Option 3: CLI only
 
-For laptops and CI, download the `darwin_*` or `linux_*` archive from [Releases](https://github.com/obleey/omegacd/releases) and put `omegacd` on your `PATH`. It is the same binary as the server — see [CLI](#cli).
+For laptops and CI, download the `darwin_*` or `linux_*` archive from [Releases](https://github.com/obleey/omegacd/releases) and put `omegacd` on your `PATH`. It is the same binary as the Control Plane — see [CLI](#cli).
 
 ### Reverse proxy
 
@@ -175,7 +175,7 @@ With `proxy/caddy.yaml`, `OMEGACD_TLS` in `.env` says how Caddy gets the certifi
 
 Caddy doesn't watch your files: after a renewal, `docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile --force` in OmegaCD's folder (certbot: as its `--deploy-hook`). `install.sh` checks each mode on this machine's Caddy, against `ca.pem` for a private CA, and names what is likely wrong: the ports and DNS for `public`, the token or its zone for `cloudflare-dns`, the certificate and key for `files`. Cloudflare's proxy checks the certificate against public CAs, so it goes with `public` and `cloudflare-dns` only.
 
-**A private CA** (`internal`, or `files` with `ca.pem`): `install.sh` prints its SHA-256 fingerprint and writes it in `omegacd.yaml` (`caFingerprint`). Add Host then has each Host's Agent trust it: copy `ca.pem` to the Host (to `/etc/omegacd/ca.pem`, or next to `compose.agent.yaml` for the [container](#the-agent-in-a-container), which then takes [`compose.agent-ca.yaml`](deploy/compose.agent-ca.yaml) too), compare its fingerprint (`openssl x509 -noout -fingerprint -sha256 -in ca.pem`) with the one Add Host shows, and run the command, which names it (`OMEGACD_AGENT_CA_FILE`); `install.sh agent` puts it where its Agent reads it. Give browsers the same file (import it as a trusted root). `omegacd login` needs no file: OmegaCD serves `ca.pem` (`proxy/ca.yaml`, `caFile`), and the CLI shows its fingerprint to compare with the one `install.sh` printed and asks, or takes `--ca-fingerprint` without a terminal; it keeps the CA beside the server in its `config.json`. Nothing is trusted on first contact unchecked.
+**A private CA** (`internal`, or `files` with `ca.pem`): `install.sh` prints its SHA-256 fingerprint and writes it in `omegacd.yaml` (`caFingerprint`). Add Host then has each Host's Agent trust it: copy `ca.pem` to the Host (to `/etc/omegacd/ca.pem`, or next to `compose.agent.yaml` for the [container](#the-agent-in-a-container), which then takes [`compose.agent-ca.yaml`](deploy/compose.agent-ca.yaml) too), compare its fingerprint (`openssl x509 -noout -fingerprint -sha256 -in ca.pem`) with the one Add Host shows, and run the command, which names it (`OMEGACD_AGENT_CA_FILE`); `install.sh agent` puts it where its Agent reads it. Give browsers the same file (import it as a trusted root). `omegacd login` needs no file: OmegaCD serves `ca.pem` (`proxy/ca.yaml`, `caFile`), and the CLI shows its fingerprint to compare with the one `install.sh` printed and asks, or takes `--ca-fingerprint` without a terminal; it keeps the CA beside the Control Plane's address in its `config.json`. Nothing is trusted on first contact unchecked.
 
 #### A proxy of yours
 
@@ -252,7 +252,7 @@ Not in v0.2: OmegaCD is for Docker hosts, and its Control Plane runs on one with
 
 ### Versions
 
-The version is always the Git release tag: pushing tag `v0.1.0` builds and stamps the binaries (`omegacd version` → `omegacd v0.1.0`) and the image (`ghcr.io/obleey/omegacd:0.1.0`, `:0.1` and `:latest`). The server reports it at `GET /api/version`, and the UI shows it in the sidebar and on the login page.
+The version is always the Git release tag: pushing tag `v0.2.0` builds and stamps the binaries (`omegacd version` → `omegacd v0.2.0`) and the image (`ghcr.io/obleey/omegacd:0.2.0`, `:0.2` and `:latest`). The Control Plane reports it at `GET /api/version`, and the UI shows it in the sidebar and on the login page.
 
 ## Your first Application
 
@@ -276,7 +276,7 @@ services:
     restart: unless-stopped
 ```
 
-**In the UI:** **New Application** → name `hello`, repository `https://github.com/obleey/omegacd`, path `examples/hello`, Host `local`, turn on **Auto-Sync**, **Create**. OmegaCD deploys it within seconds; open http://localhost:8081 (or the server's address). The Application page shows its containers, the Diff, History and Logs.
+**In the UI:** **New Application** → name `hello`, repository `https://github.com/obleey/omegacd`, path `examples/hello`, Host `local`, turn on **Auto-Sync**, **Create**. OmegaCD deploys it within seconds; open http://localhost:8081 (or that machine's address). The Application page shows its containers, the Diff, History and Logs.
 
 **With the CLI** (`omegacd login` first, see [CLI](#cli)):
 
@@ -315,8 +315,14 @@ autoSync: false
 | --- | --- |
 | **Application** | A Compose project whose desired state lives at a path in a Git repository and is deployed to one Host. |
 | **App of Apps** | An Application whose path holds Application definitions instead of compose files. Syncing it creates and updates its Child Applications, and with Prune deletes those no longer declared. It deploys nothing itself and has no Host: each Child Application names its own, so one App of Apps can span several Hosts. |
-| **Child Application** | An Application declared in an App of Apps. Its settings are owned by Git, not the UI. It is rolled back as any Application; while rolled back, its App of Apps' Syncs leave it alone (Auto-Sync off) until a Sync of it, after which its App of Apps applies Git's settings again. One adopting a running stack waits for its first manual Sync, after its Diff. A manual Sync of the parent also syncs children that are OutOfSync or whose last Sync failed; a Refresh of the parent refreshes all children. |
+| **Child Application** | An Application declared in an App of Apps. Its settings are owned by Git, not the UI. It is rolled back as any Application; while rolled back, its App of Apps' Syncs leave it alone (Auto-Sync off) until a Sync of it, after which its App of Apps applies Git's settings again. One adopting a running Compose project waits for its first manual Sync, after its Diff. A manual Sync of the parent also syncs children that are OutOfSync or whose last Sync failed; a Refresh of the parent refreshes all children. |
 | **Host** | A machine Applications are deployed to, through its Agent: `omegacd agent`, enrolled with `omegacd host add`. The machine OmegaCD runs on is a Host like any other. |
+| **Control Plane** | The central OmegaCD server: it holds the Applications, their history and settings, serves the UI, API and CLI, and tells Agents what to deploy. "OmegaCD" in this README means it. |
+| **Agent** | The `omegacd agent` process on a Host. It dials out to the Control Plane, pulls its Applications' Desired State, runs Compose there, decrypts their secrets and reports what runs. |
+| **Source Server** | The part that fetches Git, validates and renders Desired States with secrets still encrypted; the only part holding Git credentials. Built into the Control Plane, or [standalone](#standalone-source-server). |
+| **Enrollment** | Connecting an Agent: an admin names the Host and gets a single-use invite, the Agent registers its keys with it, and the admin approves the key's fingerprint. |
+| **Host Key** | The age key pair a Host's Agent makes and keeps there; it decrypts the secrets of the Applications on that Host. Its public key is what you encrypt to. |
+| **Master Key** | The age key the Control Plane starts with; it seals the credentials OmegaCD stores. It decrypts no Application's secret. |
 | **Sync** | Making the running containers match the compose files at the target Revision (commit). Each attempt is a Sync Operation, recorded as Running, Succeeded or Failed. |
 | **Sync Status** | **Synced**, **OutOfSync** (Live State differs, or a new Revision is waiting), or **Unknown** (the desired state cannot be determined, e.g. Git is unreachable). |
 | **Health Status** | **Healthy**, **Progressing**, **Degraded**, **Missing**, or **Unknown** (its Host's Agent hasn't reported it), from container state and healthchecks, as the Agent reports them. A container that exited 0 counts as Healthy (one-shot jobs) — unless its service has a restart policy, then it is long-running and stopped means Degraded. |
@@ -360,7 +366,7 @@ selfHeal: false
 prune: false
 ```
 
-`omegacd app export NAME` (or **Export YAML** in the UI) writes this format for an existing Application, and `omegacd app create -f FILE` reads it. Every Application names its `host:`: there is no default, and a definition without one fails the App of Apps' Sync, so nothing is deployed to a Host Git didn't name. Nested App of Apps are not supported. `adopt: true` lets an Application take over an existing Compose project of the same name: one started by hand, or one
+`omegacd app export NAME` (or **Export YAML** in the UI) writes this format for an existing Application, and `omegacd app create -f FILE` reads it. Every Application names its `host:`: there is no default, and a definition without one fails the App of Apps' Sync, so nothing is deployed to a Host Git didn't name. Nested App of Apps are not supported. `adopt: true` lets an Application Adopt an existing Compose project of the same name: one started by hand, or one
 [another OmegaCD](#one-omegacd-per-agent-and-two-omegacds-on-one-host) runs (its containers are then recreated as
 this OmegaCD's).
 
@@ -494,7 +500,7 @@ Every Host runs an Agent: the same binary, as `omegacd agent`. It dials out to O
 
 ```sh
 omegacd host add web-1                       # prints the command that starts its Agent, with a single-use invite (an hour)
-# on the server, as a user of its container engine (docker group, or rootless Docker or Podman):
+# on the Host, as a user of its container engine (docker group, or rootless Docker or Podman):
 OMEGACD_AGENT_CONTROL_PLANE=https://omegacd.example.com OMEGACD_AGENT_INVITE=omegacd-invite-… omegacd agent
 omegacd host approve web-1 SHA256:…          # after comparing the fingerprint the Agent printed with host list's
 ```
@@ -502,7 +508,7 @@ omegacd host approve web-1 SHA256:…          # after comparing the fingerprint
 In the UI it is **Hosts → Add Host**: name the Host (its address field starts with `publicURL` from
 [`omegacd.yaml`](#configuration), else the browser's, and warns of one the Host can't reach, such as `localhost:8090`
 from an SSH tunnel), copy the commands that run its Agent (`install.sh`'s one-liner,
-in a container with [`deploy/agent.yaml`](#the-agent-in-a-container), or the command line with `omegacd` installed), and
+in a container with [`deploy/compose.agent.yaml`](#the-agent-in-a-container), or the command line with `omegacd` installed), and
 watch it connect; compare the fingerprint it shows with the one
 the Agent printed, and **Approve**. **Cancel** removes the Host with its invite (and the key of an Agent that enrolled
 meanwhile); **Close** leaves it waiting for its Agent. Agents connect over https only: open OmegaCD at the address they reach it at.
@@ -533,7 +539,7 @@ Applications with `host: web-1` then deploy through it; a Sync to it while it's 
 
 **A machine is one Host, with one Agent.** Two Agents of one OmegaCD on one machine would be two Hosts sharing an
 engine, a work dir and the same containers, each believing the machine its own. So each Agent sends the sha256 of the
-machine's ID (`/etc/machine-id`; in a container [`deploy/agent.yaml`](deploy/agent.yaml) mounts the Host's, read-only),
+machine's ID (`/etc/machine-id`; in a container [`deploy/compose.agent.yaml`](deploy/compose.agent.yaml) mounts the Host's, read-only),
 and OmegaCD refuses an Agent on a machine another Host's Agent already runs on: "this machine already runs the Agent of
 Host web: one Agent per machine". The Agent logs it and the refused Host shows it (Hosts page, `host list`). The same
 Host's Agent reinstalled, or with a rotated key, is fine; deleting a Host frees its machine. Where there is no machine
@@ -552,7 +558,7 @@ OmegaCDs can share a Host's engine — staging beside production, a trial instal
 projects: a Sync of an Application whose Compose project of the same name belongs to another OmegaCD fails, naming it
 ("belongs to another OmegaCD (…): rename the Application, or set adopt: true to take it over"), and no delete or Prune
 removes another OmegaCD's containers or volumes. Containers from before these labels count as an Agent's own if it
-deployed them, and get the label when Compose next recreates them; `adopt: true` takes over a project on purpose,
+deployed them, and get the label when Compose next recreates them; `adopt: true` Adopts a project on purpose,
 recreating its containers as the new OmegaCD's.
 
 ### The Agent in a container
@@ -694,7 +700,7 @@ creation_rules:
 
 The **Hosts** page shows each Host's public key and copies a ready rule for it (**Copy .sops.yaml for all Hosts** gives one per Host), with the people's keys too: for the folders of its Applications, or every `.sops.` file while it has none (narrow it once several Hosts share the repository); `omegacd host key show HOST` prints the key. `sops edit` of a new file starts from sops' example content (`hello`, `example_key`, `example_multiline`): delete it.
 
-When the key list changes, or a Host's key does, run `omegacd secrets rekey` in the checkout and commit: it refreshes the rules OmegaCD wrote and re-encrypts every secret file for them with your key, the values unchanged. It lists the files it can't open (encrypted only for keys you don't hold, such as a Host's alone): write those values again. Until then, an Application whose files are encrypted for an outdated set of keys warns in its Diff.
+When the key list changes, or a Host's key does, run `omegacd secrets rekey` in the checkout and commit: it refreshes the rules OmegaCD wrote and re-encrypts every Encrypted Secret for them with your key, the values unchanged. It lists the files it can't open (encrypted only for keys you don't hold, such as a Host's alone): write those values again. Until then, an Application whose files are encrypted for an outdated set of keys warns in its Diff.
 
 - **Keep one key offline** (made with `omegacd keygen --out recovery.key`, stored safely) on the list for recovery. With the list empty, only the Hosts can decrypt: nobody can edit the secrets, and a lost Host loses them; `secrets init` and `import` refuse that unless you pass `--host-only`.
 - **The list decides who can read the secrets, not who can change them**: anyone who can push to the repository can encrypt a new value with a Host's public key. Who may change production is decided in Git (branch protection, reviews).
@@ -760,13 +766,13 @@ curl -fsS -H "Authorization: Bearer $OMEGACD_WEBHOOK_SECRET" -d '{"repoURL":"htt
   https://omegacd.example.com/api/webhooks/generic
 ```
 
-Set the same value in `omegacd.yaml`'s `webhookSecret:` (see [Configuration](#configuration)): with Docker Compose next to `compose.yaml`, where `install.sh` puts one it made (`grep webhookSecret omegacd.yaml`), then `docker compose up -d --force-recreate`; with the `.deb` in `/etc/omegacd/omegacd.yaml`, then `sudo systemctl restart omegacd`. A webhook only triggers a refresh of the Applications using that repository; without a secret anyone who can reach the URL can trigger refreshes, so set one (the server warns at start when it is unset). The log shows each webhook: a refused one at warn with its sender's address, an accepted one with the Applications it refreshes.
+Set the same value in `omegacd.yaml`'s `webhookSecret:` (see [Configuration](#configuration)): with Docker Compose next to `compose.yaml`, where `install.sh` puts one it made (`grep webhookSecret omegacd.yaml`), then `docker compose up -d --force-recreate`; with the `.deb` in `/etc/omegacd/omegacd.yaml`, then `sudo systemctl restart omegacd`. A webhook only triggers a refresh of the Applications using that repository; without a secret anyone who can reach the URL can trigger refreshes, so set one (the Control Plane warns at start when it is unset). The log shows each webhook: a refused one at warn with its sender's address, an accepted one with the Applications it refreshes.
 
 **Polling with webhooks.** Webhooks are always on; polling is the safety net for a push OmegaCD missed (it was down, or the Git host could not reach it). With webhooks set up, a long interval like `pollInterval: 1h` is a good fit; `0` turns polling off entirely — changes then arrive only through webhooks, **Refresh**, or a restart of OmegaCD, which checks everything once.
 
 ## CLI
 
-The same binary is also the client: `omegacd` (or `omegacd server`) runs the server, any other command talks to one. On a laptop or in CI, get it from [Releases](https://github.com/obleey/omegacd/releases) (see [Option 3](#option-3-cli-only)). Create an API token under **Settings → API tokens**, then log in once:
+The same binary is also the client: `omegacd` (or `omegacd server`) runs the Control Plane, any other command talks to one. On a laptop or in CI, get it from [Releases](https://github.com/obleey/omegacd/releases) (see [Option 3](#option-3-cli-only)). Create an API token under **Settings → API tokens**, then log in once:
 
 ```sh
 omegacd login https://omegacd.example.com   # asks for the token (Settings → API tokens), not echoed; saved to ~/.config/omegacd/config.json (0600)
@@ -796,10 +802,10 @@ omegacd app delete web
 
 ### In CI
 
-Pass the server and token as environment variables, and let `--wait` fail the job when a deployment fails:
+Pass the Control Plane's address and token as environment variables, and let `--wait` fail the job when a deployment fails:
 
 ```yaml
-# GitHub Actions, after pushing a new image tag to the deploy repo
+# GitHub Actions, after pushing a new image tag to the deploy repository
 - run: omegacd app sync myapp --wait --timeout 5m
   env:
     OMEGACD_SERVER: https://omegacd.example.com
@@ -810,11 +816,11 @@ Pass the server and token as environment variables, and let `--wait` fail the jo
 
 ### Moving an existing server to OmegaCD
 
-Stacks you started by hand with `docker compose up` can move into Git without downtime planning. Install the server's Agent first (`install.sh agent`, then approve it: [Hosts and keys](#hosts-and-keys)). Then `omegacd import`, run **in a checkout of your repository** on any machine logged in to your OmegaCD, has that Agent read the stacks running there and send back the files, secrets already encrypted on the server — nothing on the server changes:
+Compose projects you started by hand with `docker compose up` can move into Git without downtime planning. Install the machine's Agent first (`install.sh agent`, then approve it: [Hosts and keys](#hosts-and-keys)). Then `omegacd import`, run **in a checkout of your repository** on any machine logged in to your OmegaCD, has that Agent read the Compose projects running there and send back the files, secrets already encrypted on that machine — nothing on it changes:
 
 ```sh
-cd ~/server-apps                           # your (possibly brand-new) Git repo
-omegacd import --host vps --dry-run        # see what would happen; vps: the server's name in OmegaCD
+cd ~/server-apps                           # your (possibly brand-new) Git repository
+omegacd import --host vps --dry-run        # see what would happen; vps: the machine's Host name in OmegaCD
 omegacd import --host vps                  # write it
 ```
 
@@ -830,17 +836,17 @@ omegacd import --host vps                  # write it
     takeover recreates its containers once, to give them this OmegaCD's label; volumes and data stay
 ```
 
-For each stack it:
+For each Compose project it:
 
 - copies the compose files and the **config** they mount (files up to 1 MB, read-only folders up to 1 MB) into `apps/<name>/`; what in them isn't a regular file (a symlink) is left out with a warning, to copy by hand;
-- leaves **data** where it is: writable or big folders become absolute paths on the server (`./wp-content` → `/opt/stacks/blog/wp-content`), named volumes stay as they are; a stack whose data would be inside another tool's storage (a Docker or Podman volume, e.g. another deploy tool's checkout) is refused, naming it: move the data out first;
-- treats what a stack reads from **beside its folder** (`env_file: ../shared/app.env`, `../traefik/site.conf:/etc/site.conf:ro`) the same way, the copy going into `apps/<name>/` without the `../` (`shared/app.env`) and the compose file pointing at it;
-- **encrypts secrets** with the server's Host Key: env files with password-like keys, and any it can't read as an env file (with a warning), become `*.sops.env`, Compose secret files and bind-mounted files that hold a key or credential (by name, or by content: private keys, age keys, `password:`/`token=` settings) `*.sops.*` — never as is; one without a file extension is left out with a warning — and passwords written in `environment:` move into an encrypted `.sops.env` (the compose file then says `${WORDPRESS_DB_PASSWORD}`). The keys are the Host Key and the people's keys covering it (see [Secrets](#secrets)), looked up on your OmegaCD by `--host`, or given with `--recipient age1…`; with no person's key covering the Host a stack with secrets is refused unless you pass `--host-only`;
+- leaves **data** where it is: writable or big folders become absolute paths on the Host (`./wp-content` → `/opt/stacks/blog/wp-content`), named volumes stay as they are; a project whose data would be inside another tool's storage (a Docker or Podman volume, e.g. another deploy tool's checkout) is refused, naming it: move the data out first;
+- treats what a project reads from **beside its folder** (`env_file: ../shared/app.env`, `../traefik/site.conf:/etc/site.conf:ro`) the same way, the copy going into `apps/<name>/` without the `../` (`shared/app.env`) and the compose file pointing at it;
+- **encrypts secrets** with the Host's Host Key: env files with password-like keys, and any it can't read as an env file (with a warning), become `*.sops.env`, Compose secret files and bind-mounted files that hold a key or credential (by name, or by content: private keys, age keys, `password:`/`token=` settings) `*.sops.*` — never as is; one without a file extension is left out with a warning — and passwords written in `environment:` move into an encrypted `.sops.env` (the compose file then says `${WORDPRESS_DB_PASSWORD}`). The keys are the Host Key and the people's keys covering it (see [Secrets](#secrets)), looked up on your OmegaCD by `--host`, or given with `--recipient age1…`; with no person's key covering the Host a stack with secrets is refused unless you pass `--host-only`;
 - adds a definition to `platform/apps.yaml` with `host: vps` and `adopt: true`, Auto-Sync **off**;
-- names the files on the server that still hold in plain text what it encrypted (the originals, and a compose file it moved a password out of), to remove after the takeover; the rest of the stack's folder can stay as a backup (Q496);
+- names the files on the Host that still hold in plain text what it encrypted (the originals, and a compose file it moved a password out of), to remove once it is Adopted; the rest of the project's folder can stay as a backup (Q496);
 - says what the takeover will do: it recreates every container once, so each carries this OmegaCD's label (`dev.omegacd.owner`, which a running container can't be given) and a later delete or Prune finds it; named volumes and data paths stay as they are.
 
-Then review with `git diff`, commit and push, and create an App of Apps with path `platform`. Check each Application's Diff and Sync it to take its stack over. Name stacks (`omegacd import blog uptime`) to import only those. Stacks already managed by OmegaCD or already defined are skipped, and an existing `apps/<name>` is only overwritten with `--force`. One stack's files go to the Agent's connection in one piece, at most 6 MB; `--timeout` (default 5m) bounds the wait for the Agent's answer.
+Then review with `git diff`, commit and push, and create an App of Apps with path `platform`. Check each Application's Diff and Sync it to Adopt its project. Name projects (`omegacd import blog uptime`) to import only those. Projects already Managed by OmegaCD or already defined are skipped, and an existing `apps/<name>` is only overwritten with `--force`. One project's files go to the Agent's connection in one piece, at most 6 MB; `--timeout` (default 5m) bounds the wait for the Agent's answer.
 
 ### Hosts and keys
 
@@ -858,7 +864,7 @@ omegacd host key show web                  # its Host Key's public half, for .so
 omegacd keygen                             # your age key, where sops reads it (--out FILE elsewhere, --out - to stdout)
 omegacd secrets key add ana age1… [--host web]   # a person's public key on the key list; secrets key list, secrets key remove NAME
 omegacd secrets init --host web            # in your checkout: a .sops.yaml rule per Application of web
-omegacd secrets rekey                      # in your checkout: rules and secret files for the current keys
+omegacd secrets rekey                      # in your checkout: rules and Encrypted Secrets for the current keys
 ```
 
 ### All commands
@@ -877,7 +883,7 @@ omegacd secrets rekey                      # in your checkout: rules and secret 
 | `app export NAME` | Application definition YAML |
 | `app set NAME [--auto-sync[=false]] [--self-heal[=false]] [--prune[=false]] [--prune-volumes[=false]]` | an Application made by hand: its Sync Policy, only the flags given; Self-Heal needs Auto-Sync and Prune volumes needs Prune, so turning one of those off turns its sub-option off too, as in the UI; a Child Application's policy is in Git, so it is refused, naming its App of Apps |
 | `app delete NAME [--cascade=false \| --volumes \| --forget] [--yes]` | asks first on a terminal; `--cascade=false` keeps the containers; `--volumes` also deletes the volumes and their data; its Host's Agent deletes, and to an offline Host the delete waits for it; `--forget` removes it from OmegaCD only, for an Application whose Host is gone for good; a Child Application still declared in Git is refused, `--forget` too: remove it from Git |
-| `import --host NAME [STACK]... [--recipient age1…] [--host-only] [--apps-dir apps] [--definitions platform/apps.yaml] [--repo-url URL] [--dry-run] [--force] [--timeout 5m]` | run in your repository's checkout; Host NAME's Agent reads the stacks — see [Moving an existing server](#moving-an-existing-server-to-omegacd) |
+| `import --host NAME [STACK]... [--recipient age1…] [--host-only] [--apps-dir apps] [--definitions platform/apps.yaml] [--repo-url URL] [--dry-run] [--force] [--timeout 5m]` | run in your repository's checkout; Host NAME's Agent reads the Compose projects — see [Moving an existing server](#moving-an-existing-server-to-omegacd) |
 | `host list` | |
 | `host add NAME`, `host approve NAME FINGERPRINT` | enrolls a Host's Agent with a single-use invite (valid an hour), approved by its key's fingerprint; Applications on it then deploy through the Agent, which decrypts their secrets and reports their Health, containers, resources and logs (a Sync to it while it's offline waits for it; offline, the app shows its last known state and since when the Host is gone). The Agent connects over https only, except to its own machine; `OMEGACD_AGENT_CA_FILE` trusts a private CA |
 | `host allow NAME [CIDR]...` | the addresses the Host's Agent may connect from (behind a reverse proxy: set `OMEGACD_TRUSTED_PROXIES`); none: anywhere |
@@ -890,9 +896,9 @@ omegacd secrets rekey                      # in your checkout: rules and secret 
 | `keygen [--out FILE]` | a new age key, like `age-keygen`, by default where `sops` reads keys (a key there already is kept); `--out -` prints it; works offline, never overwrites a file |
 | `secrets key add NAME age1… [--host H]...`, `secrets key list`, `secrets key remove NAME` | the people's public keys Hosts' secrets are encrypted for, each for all Hosts or the ones named |
 | `secrets init --host NAME [--path DIR]... [--repo-url URL] [--host-only] [--source sops]` | in your checkout: a `.sops.yaml` rule per Application of the Host, for its Host Key and the people's keys covering it |
-| `secrets rekey [--host-only] [--source sops]` | in your checkout: the rules OmegaCD wrote refreshed from the current keys, every secret file re-encrypted with your key; exit 1 lists the ones it couldn't open |
+| `secrets rekey [--host-only] [--source sops]` | in your checkout: the rules OmegaCD wrote refreshed from the current keys, every Encrypted Secret re-encrypted with your key; exit 1 lists the ones it couldn't open |
 
-On the machine that runs it, the same binary also is the server, the Agent and their tools:
+On the machine that runs it, the same binary is also the Control Plane, the Agent and their tools:
 
 | Command | |
 | --- | --- |
@@ -902,7 +908,7 @@ On the machine that runs it, the same binary also is the server, the Agent and t
 | `omegacd config show [--section NAME]`, `config example` | the settings in effect where it runs, each with where it comes from; a whole `omegacd.yaml`, commented — see [Configuration](#configuration) |
 | `omegacd reset-admin-password` | a new password for `admin`, written to `initial-admin-password` in the data dir, from the Control Plane's machine; every session ends, API tokens still work |
 
-Every command talking to a server takes `--server`, `--token` and `-o table|json`; `OMEGACD_SERVER` and `OMEGACD_TOKEN` override the saved login. `omegacd version` prints the server it talks to and that one's version, and a table ends with that server on stderr (JSON output stays as it is); a v0.1 OmegaCD is named as one instead of answering "not found". Colors are used only on a terminal and honour `NO_COLOR`.
+Every command talking to a Control Plane takes `--server`, `--token` and `-o table|json`; `OMEGACD_SERVER` and `OMEGACD_TOKEN` override the saved login. `omegacd version` prints the Control Plane it talks to and that one's version, and a table ends with that Control Plane on stderr (JSON output stays as it is); a v0.1 OmegaCD is named as one instead of answering "not found". Colors are used only on a terminal and honour `NO_COLOR`.
 
 ![History and Rollback](assets/screenshots/history.png)
 
@@ -950,13 +956,13 @@ agent:
   the running containers the old one), `sudo systemctl restart omegacd`, `systemctl --user restart omegacd-agent`.
 - **A self-managed Control Plane** (OmegaCD deploying its own Compose project through its Host's Agent) keeps the file
   in Git as `omegacd.sops.yaml`, with only the secret keys (`webhookSecret`, `invite`) encrypted (SOPS's
-  `encrypted_regex`), the rest readable in diffs; `omegacd import` of the running stack converts it so. Edit it with
+  `encrypted_regex`), the rest readable in diffs; `omegacd import` of the running project converts it so. Edit it with
   `sops edit omegacd.sops.yaml` (a plain edit of a readable value breaks SOPS's checksum); the Agent decrypts it into
   its work dir, as `omegacd.yaml`, and the Control Plane never decrypts. The containers read it through the Agent's
-  secret group (`secretGroup:` in its `agent:` section, `OMEGACD_CONFIG_GID` in the stack's `.env`). A change that
+  secret group (`secretGroup:` in its `agent:` section, `OMEGACD_CONFIG_GID` in its Compose project's `.env`). A change that
   keeps the Control Plane from starting is undone on the Host, without it: `omegacd agent rollback omegacd REVISION`
   (`omegacd agent rollback omegacd` lists the Revisions it has). Its upgrade is the image tag in its `.env`, pushed
-  and synced; the stack's other files change only when a release's notes say so, with the steps (Q498).
+  and synced; the project's other files change only when a release's notes say so, with the steps (Q498).
 
 The keys, from the code's own table (`go test ./internal/config` checks this one against it):
 
@@ -1023,7 +1029,7 @@ and `host`. With Docker Compose, `compose.yaml` sets the paths and the Source Se
 
 ### Standalone Source Server
 
-The Source Server is the only part that reads Git. Without `sourceServer:` it runs inside the server; Docker Compose and
+The Source Server is the only part that reads Git. Without `sourceServer:` it runs inside the Control Plane; Docker Compose and
 the `.deb` run it on its own (`omegacd source-server`), so that a breach of one doesn't hand over the other; do that
 too elsewhere in production. They talk gRPC with
 mutual TLS: the Source Server accepts nothing without the Control Plane's client certificate.
@@ -1042,7 +1048,7 @@ balancer between the two must pass TLS through untouched (TCP mode: Traefik `Hos
 `tls.passthrough`, nginx `stream` with `ssl_preread`, HAProxy `mode tcp`): terminating TLS there would drop the
 client certificate and the Source Server refuses the connection. Repository credentials live in the Source
 Server's data dir (see [Git access](#git-access)). Its log shows each request that fails for a reason of its own (Git
-unreachable, its disk) at Warn. A damaged repo cache (a read of it fails) repairs itself: the Source Server deletes
+unreachable, its disk) at Warn. A damaged Repository cache (a read of it fails) repairs itself: the Source Server deletes
 its folder under `repos/`, clones the Repository again and retries, logging a warning. One that still fails says "may
 be damaged" and names that folder.
 
@@ -1119,7 +1125,7 @@ Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). What is te
 
 ## Roadmap
 
-See [ROADMAP.md](ROADMAP.md). **v0.2 is in development on `main`**: a redesign to pull-based Agents (every Host runs an Agent that dials out, secrets are decrypted only on the Host, Git lives in a separate Source Server). Its plan is in [docs/v0.2](docs/v0.2/README.md). This README describes `main`; v0.1 (push over SSH/TLS) is frozen on the `release-0.1` branch.
+See [ROADMAP.md](ROADMAP.md). v0.2 redesigned OmegaCD around pull-based Agents (every Host runs an Agent that dials out, secrets are decrypted only on the Host, Git lives in a separate Source Server); every decision behind it is in [docs/v0.2](docs/v0.2/README.md). v0.1 (push over SSH/TLS) is frozen on the `release-0.1` branch, unsupported.
 
 ## License
 
