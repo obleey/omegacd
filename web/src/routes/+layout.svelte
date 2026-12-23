@@ -53,7 +53,7 @@
 		}
 		connectEvents();
 		// Every page (tiles, App of Apps children, the top progress bar) reads the shared store.
-		if (!live.loaded) loadApps().catch(() => {});
+		if (!live.loaded) loadApps().catch(() => {}); // each page that lists them loads them too and shows what failed
 		if (!live.hostsLoaded) loadHosts().catch(() => {}); // their badges on every Application (M5-03)
 	});
 

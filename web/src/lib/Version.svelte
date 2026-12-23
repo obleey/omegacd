@@ -5,7 +5,7 @@
 	let version = $state('');
 	get<{ version: string }>('/version')
 		.then((r) => (version = r.version))
-		.catch(() => {});
+		.catch(() => {}); // no version shown: nothing else depends on it
 </script>
 
 {#if version}
