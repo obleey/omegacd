@@ -49,7 +49,7 @@ export const parseAllowlist = (text: string) => text.split(/[\s,]+/).filter(Bool
 
 /** Why a Host's actions are refused, shown beside them (Q522): it is renamed (Git names it in its Applications, Q53)
  * or revoked only while no Application uses it, its key rotated only while its Agent is connected. */
-export function hostBlocks(h: HostView): { inUse?: string; offline?: string } {
+export function hostRefusals(h: HostView): { inUse?: string; offline?: string } {
 	return {
 		inUse: h.apps.length ? `Used by ${h.apps.join(', ')}: Rename… and Revoke wait until they are deleted or moved to another Host.` : undefined,
 		offline: h.approved && !h.status.connected ? 'Rotate key: its Agent must be connected.' : undefined

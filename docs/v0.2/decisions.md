@@ -1779,7 +1779,8 @@ Before it, axe-core on the demo's screens found four serious rules: `color-contr
 
 - **Q519** Latte gets a darker text variant of each accent (`color-mix` with black) wherever an accent is text; the
   original stays for icons, dots, stripes and tints. Mocha keeps its accents; its overlay greys as text become
-  `--subtext0`. Text on a solid primary or danger button is white. Catppuccin's look stays, WCAG AA holds.
+  `--subtext0`; Latte's `--subtext0` itself darkens 15% (it is only ever text). In Latte, text on a solid primary or
+  danger button is white (Mocha's dark text passes). Catppuccin's look stays, WCAG AA holds.
 - **Q520** `@axe-core/playwright` (a dev dependency) runs in `screens.spec.ts` at every state `shot()` marks, in Latte,
   Mocha and at a phone's width, screenshots or not; serious or critical violations fail it, so the gate checks them.
 - **Q521** Beyond what axe finds: a skip link, Home/End on the tabs, a clear input focus ring, heading order, text for
@@ -1792,3 +1793,7 @@ Before it, axe-core on the demo's screens found four serious rules: `color-contr
   the homelab VM behind https if login refuses it), by a checklist: log in, Applications, an Application's tabs, Sync,
   Logs, Hosts, Settings, both themes.
 - **Q524** The phone is the user's own with its default browser, recorded in TESTING.md by model, OS and browser.
+- **Q525** (from the phone walk) Fields are `max(1rem, 16px)` at a phone's width, so iOS Safari doesn't zoom in on
+  them; the root font is 87.5%, not 14 px, so the UI grows with the reader's own font size (WCAG 1.4.4);
+  `text-size-adjust: 100%`, so iOS doesn't enlarge long paragraphs on its own; every page's description is one plain
+  line, as Applications' (Hosts' encryption help stays on each Host card and in the README).

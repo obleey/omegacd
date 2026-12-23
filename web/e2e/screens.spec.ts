@@ -103,9 +103,25 @@ test('every screen in every state', async ({ page, request }) => {
 	await page.goto('/login');
 	await expect(page.getByRole('heading', { name: 'OmegaCD' })).toBeVisible();
 	await shot(page, 'login');
+	// a light-preferring browser without a theme set gets the very same Latte as data-theme="latte" (two copies in app.css)
+	const tokens = () => page.evaluate(() => {
+		const c = getComputedStyle(document.documentElement);
+		return ['--red', '--yellow', '--green', '--blue', '--mauve', '--text', '--subtext0', '--overlay1', '--bg', '--card', '--text-darken', '--on-accent', '--green-text']
+			.map((k) => `${k}=${c.getPropertyValue(k).trim()}`);
+	});
+	await page.emulateMedia({ colorScheme: 'light' });
+	await page.evaluate(() => document.documentElement.removeAttribute('data-theme'));
+	const preferred = await tokens();
+	await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'latte'));
+	expect(preferred).toEqual(await tokens());
+	await page.evaluate(() => document.documentElement.removeAttribute('data-theme'));
+	await page.emulateMedia({ colorScheme: null });
 	// a focused field shows a ring a keyboard user can see: an outline, not a faint glow (Q521)
 	await page.getByLabel('Username').focus();
-	const ring = await page.getByLabel('Username').evaluate((e) => getComputedStyle(e));
+	const ring = await page.getByLabel('Username').evaluate((e) => {
+		const c = getComputedStyle(e);
+		return { outlineStyle: c.outlineStyle, outlineWidth: c.outlineWidth };
+	});
 	expect(ring.outlineStyle).toBe('solid');
 	expect(parseFloat(ring.outlineWidth)).toBeGreaterThanOrEqual(2);
 	// on a phone a field's text is 16 px or more: iOS Safari zooms the page in on a smaller one and stays zoomed
@@ -118,10 +134,10 @@ test('every screen in every state', async ({ page, request }) => {
 	await cdp.send('Page.setFontSizes', { fontSizes: { standard: 20 } });
 	const rootPx = () => page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
 	expect(await rootPx()).toBe(17.5); // 87.5% of 20
-	await cdp.send('Page.setFontSizes', { fontSizes: { standard: 16 } });
+	await cdp.send('Page.setFontSizes', { fontSizes: { standard: 16 } }); // Chromium's default
 	expect(await rootPx()).toBe(14);
 	// the phone's browser never inflates a paragraph's text on its own (iOS text autosizing made long descriptions
-	// larger than short ones): sizes are the UI's, the reader's font setting still applies
+	// larger than short ones); only Safari on a phone autosizes, so this checks the rule is there, the phone walk the rest
 	expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('text-size-adjust'))).toBe('100%');
 	await page.getByLabel('Username').fill('admin');
 	await page.getByLabel('Password').fill('not-the-password');
@@ -130,7 +146,7 @@ test('every screen in every state', async ({ page, request }) => {
 	await shot(page, 'login-error');
 	await page.waitForTimeout(2500); // the Control Plane's backoff after a failed login (1 s, then doubling)
 	await page.getByLabel('Password').fill(env('ADMIN_PW'));
-	await page.getByRole('button', { name: 'Log in' }).click();
+	await page.getByLabel('Password').press('Enter'); // by keyboard (Q521)
 
 	// --- empty: no Hosts, no Applications
 	await expect(page.getByText('No Applications yet')).toBeVisible();
@@ -311,6 +327,15 @@ test('every screen in every state', async ({ page, request }) => {
 	await expect(editBtn).toHaveAttribute('aria-disabled', 'true');
 	await expect(editBtn).toHaveAccessibleDescription(/owned by Git/);
 	await expect(page.getByText(/owned by Git/)).toBeVisible();
+	await editBtn.focus();
+	await page.keyboard.press('Enter'); // Playwright won't click an aria-disabled button; a keyboard still can
+	expect(await editBtn.getAttribute('aria-expanded')).toBe('false'); // refused, not opened
+	const delBtn = page.getByRole('button', { name: 'Delete' });
+	await expect(delBtn).toHaveAttribute('aria-disabled', 'true');
+	await expect(delBtn).toHaveAccessibleDescription(/owned by Git/);
+	await delBtn.focus();
+	await page.keyboard.press('Enter');
+	expect(await page.getByRole('dialog').count()).toBe(0);
 	await page.unroute(/\/api\/apps(\/good)?$/);
 
 	// --- locked: a copy of the Agent's home connects with its key at the same time
@@ -330,6 +355,8 @@ test('every screen in every state', async ({ page, request }) => {
 	await expect(card.getByText(/Used by .*good/)).toBeVisible();
 	await revoke.focus();
 	await expect(revoke).toBeFocused();
+	await page.keyboard.press('Enter'); // focused above
+	expect(await page.getByRole('dialog').count()).toBe(0); // refused, nothing asked
 	await page.goto('/');
 	await expect(page.getByRole('link', { name: 'good', exact: true })).toBeVisible();
 	await expect(page.getByText('Host locked').first()).toBeVisible(); // why its Host is away, not just offline
@@ -459,19 +486,27 @@ test('every screen in every state', async ({ page, request }) => {
 	await expect(skip).toBeFocused();
 	await page.keyboard.press('Enter');
 	await expect(page.locator('main')).toBeFocused();
-	await page.goto('/apps/good');
+	// Tab until the element has focus, as a keyboard user does
+	const tabTo = async (target: import('@playwright/test').Locator, key = 'Tab') => {
+		for (let i = 0; i < 80 && !(await target.evaluate((e) => e === document.activeElement)); i++) await page.keyboard.press(key);
+		await expect(target).toBeFocused();
+	};
+	await tabTo(page.getByRole('link', { name: 'good', exact: true }));
+	await page.keyboard.press('Enter');
+	await expect(page).toHaveURL(/\/apps\/good$/);
 	const tab = (name: string) => page.getByRole('tab', { name });
-	await tab('Resources').focus();
+	await tabTo(tab('Resources'));
 	await page.keyboard.press('ArrowRight');
 	await expect(tab('Diff')).toBeFocused();
 	await expect(tab('Diff')).toHaveAttribute('aria-selected', 'true');
 	await page.keyboard.press('End');
 	await expect(tab('Logs')).toBeFocused();
+	await expect(tab('Logs')).toHaveAttribute('aria-selected', 'true');
 	await page.keyboard.press('Home');
 	await expect(tab('Resources')).toBeFocused();
 	await expect(tab('Resources')).toHaveAttribute('aria-selected', 'true');
 	const sync = page.getByRole('button', { name: 'Sync', exact: true });
-	await sync.focus();
+	await tabTo(sync, 'Shift+Tab'); // back: the header's actions come before the tabs
 	await page.keyboard.press('Enter');
 	await expect(page.getByRole('dialog')).toBeVisible();
 	await page.keyboard.press('Escape');

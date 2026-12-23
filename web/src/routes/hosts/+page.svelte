@@ -11,7 +11,7 @@
 	import { when } from '#lib/display.svelte.ts';
 	import Empty from '#lib/Empty.svelte';
 	import { peopleFor, shortKey, sopsYaml } from '#lib/hostkeys.ts';
-	import { groupByParent, hostState, hostTone, inviteRefusal, lastSeen, lockFacts, parseAllowlist, hostBlocks, workDirLabel } from '#lib/hosts.ts';
+	import { groupByParent, hostState, hostTone, inviteRefusal, lastSeen, lockFacts, parseAllowlist, hostRefusals, workDirLabel } from '#lib/hosts.ts';
 	import { hostBadges } from '#lib/badges.ts';
 	import HostBadges from '#lib/HostBadges.svelte';
 	import Icon from '#lib/Icon.svelte';
@@ -155,7 +155,7 @@
 		{#each hosts as h (h.name)}
 			{@const state = hostState(h)}
 			{@const seen = lastSeen(h)}
-			{@const blocks = hostBlocks(h)}
+			{@const why = hostRefusals(h)}
 			<article class="card host {hostTone(h)}" aria-labelledby="host-{h.name}">
 				<header>
 					<div class="title">
@@ -176,7 +176,7 @@
 						<ul>{#each h.locked as c (c.address + c.since)}<li><code>{c.address}</code> since {when(c.since)}{#if lockFacts(c)}<div class="muted small">{lockFacts(c)}</div>{/if}</li>{/each}</ul>
 						<div class="row">
 							<button onclick={() => unlock(h)}>Unlock</button>
-							<button class="danger" onclick={() => !blocks.inUse && revoke(h)} aria-disabled={!!blocks.inUse || undefined} aria-describedby={blocks.inUse ? `why-use-${h.name}` : undefined}>Revoke</button>
+							<button class="danger" onclick={() => !why.inUse && revoke(h)} aria-disabled={!!why.inUse || undefined} aria-describedby={why.inUse ? `why-use-${h.name}` : undefined}>Revoke</button>
 						</div>
 					</div>
 				{:else if h.agent?.refused}
@@ -239,16 +239,16 @@
 				<footer class="row">
 					{#if state === 'To approve'}<button class="primary" onclick={() => approve(h)}><Icon name="check" size={15} />Approve…</button>{/if}
 					{#if h.approved}
-						<button onclick={() => !blocks.offline && rotate(h)} aria-disabled={!!blocks.offline || undefined} aria-describedby={blocks.offline ? `why-off-${h.name}` : undefined}><Icon name="key" size={15} />Rotate key</button>
+						<button onclick={() => !why.offline && rotate(h)} aria-disabled={!!why.offline || undefined} aria-describedby={why.offline ? `why-off-${h.name}` : undefined}><Icon name="key" size={15} />Rotate key</button>
 					{/if}
 					<button onclick={() => edit(h, 'allow')}>Allowlist…</button>
-					<button onclick={() => !blocks.inUse && edit(h, 'rename')} aria-disabled={!!blocks.inUse || undefined} aria-describedby={blocks.inUse ? `why-use-${h.name}` : undefined}>Rename…</button>
-					<button class="danger" onclick={() => !blocks.inUse && revoke(h)} aria-disabled={!!blocks.inUse || undefined} aria-describedby={blocks.inUse ? `why-use-${h.name}` : undefined}><Icon name="trash" size={15} />Revoke</button>
+					<button onclick={() => !why.inUse && edit(h, 'rename')} aria-disabled={!!why.inUse || undefined} aria-describedby={why.inUse ? `why-use-${h.name}` : undefined}>Rename…</button>
+					<button class="danger" onclick={() => !why.inUse && revoke(h)} aria-disabled={!!why.inUse || undefined} aria-describedby={why.inUse ? `why-use-${h.name}` : undefined}><Icon name="trash" size={15} />Revoke</button>
 				</footer>
-				{#if blocks.inUse || blocks.offline}
+				{#if why.inUse || why.offline}
 					<p class="muted small why">
-						{#if blocks.inUse}<span id="why-use-{h.name}">{blocks.inUse}</span>{/if}
-						{#if blocks.offline}<span id="why-off-{h.name}">{blocks.offline}</span>{/if}
+						{#if why.inUse}<span id="why-use-{h.name}">{why.inUse}</span>{/if}
+						{#if why.offline}{' '}<span id="why-off-{h.name}">{why.offline}</span>{/if}
 					</p>
 				{/if}
 			</article>

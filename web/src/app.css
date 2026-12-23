@@ -31,7 +31,7 @@
 	--border: #34354a;
 	--shadow-c: 0 0 0;
 	--shadow-a: 0.32;
-	--dk: 0; /* how much an accent darkens as text: none, Mocha's pass WCAG AA (Q519) */
+	--text-darken: 0; /* how much an accent darkens as text: none, Mocha's pass WCAG AA (Q519) */
 	--on-accent: var(--crust);
 }
 @media (prefers-color-scheme: light) {
@@ -62,8 +62,8 @@
 		--border: #d6d9e1;
 		--shadow-c: 76 79 105;
 		--shadow-a: 0.12;
-	--dk: 1; /* Latte's accents as text darken (Q519) */
-	--on-accent: #fff;
+		--text-darken: 1; /* Latte's accents as text darken (Q519) */
+		--on-accent: #fff;
 	}
 }
 :root[data-theme='latte'] {
@@ -93,7 +93,7 @@
 	--border: #d6d9e1;
 	--shadow-c: 76 79 105;
 	--shadow-a: 0.12;
-	--dk: 1; /* Latte's accents as text darken (Q519) */
+	--text-darken: 1; /* Latte's accents as text darken (Q519) */
 	--on-accent: #fff;
 }
 
@@ -101,13 +101,13 @@
 	--accent: var(--mauve);
 	/* an accent as text: Latte's darkened by as much as each needs for 4.5:1 on a card, the page and its 12% tint
 	   (Q519); icons, dots, stripes and tints keep the accent itself */
-	--red-text: color-mix(in srgb, var(--red), black calc(var(--dk) * 10%));
-	--peach-text: color-mix(in srgb, var(--peach), black calc(var(--dk) * 35%));
-	--yellow-text: color-mix(in srgb, var(--yellow), black calc(var(--dk) * 40%));
-	--green-text: color-mix(in srgb, var(--green), black calc(var(--dk) * 30%));
-	--blue-text: color-mix(in srgb, var(--blue), black calc(var(--dk) * 15%));
-	--lavender-text: color-mix(in srgb, var(--lavender), black calc(var(--dk) * 30%));
-	--mauve-text: color-mix(in srgb, var(--mauve), black calc(var(--dk) * 10%));
+	--red-text: color-mix(in srgb, var(--red), black calc(var(--text-darken) * 10%));
+	--peach-text: color-mix(in srgb, var(--peach), black calc(var(--text-darken) * 35%));
+	--yellow-text: color-mix(in srgb, var(--yellow), black calc(var(--text-darken) * 40%));
+	--green-text: color-mix(in srgb, var(--green), black calc(var(--text-darken) * 30%));
+	--blue-text: color-mix(in srgb, var(--blue), black calc(var(--text-darken) * 15%));
+	--lavender-text: color-mix(in srgb, var(--lavender), black calc(var(--text-darken) * 30%));
+	--mauve-text: color-mix(in srgb, var(--mauve), black calc(var(--text-darken) * 10%));
 	--accent-text: var(--mauve-text);
 	--radius: 7px;
 	--radius-lg: 12px;
@@ -134,7 +134,7 @@ body { background: var(--bg); color: var(--text); }
 a { color: var(--accent-text); text-decoration: none; }
 a:hover { text-decoration: underline; text-underline-offset: 2px; }
 /* a link inside a sentence is underlined: told apart without its colour (WCAG 1.4.1) */
-:where(p, li, .sub, .hint, .muted) a:not(.btn) { text-decoration: underline; text-underline-offset: 2px; }
+:where(p, .hint) a:not(.btn) { text-decoration: underline; text-underline-offset: 2px; }
 h1, h2, h3 { margin: 0; font-weight: 650; letter-spacing: -0.012em; }
 h1 { font-size: 1.55rem; letter-spacing: -0.022em; }
 h2 { font-size: 1.1rem; }
@@ -142,7 +142,6 @@ h3 { font-size: 0.95rem; }
 code, pre, .mono { font-family: var(--mono); font-size: 0.85em; }
 .muted { color: var(--subtext0); }
 .why { margin: 0.5rem 0 0; } /* why an action beside it is refused (Q522) */
-.why span + span::before { content: ' '; }
 .small { font-size: 0.85rem; }
 .num { font-variant-numeric: tabular-nums; }
 

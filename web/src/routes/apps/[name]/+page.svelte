@@ -247,10 +247,10 @@
 				<RefreshNote app={name} />
 				<button onclick={() => !app.parent && (editing = !editing)} aria-expanded={editing} aria-disabled={!!app.parent || undefined} aria-describedby={app.parent ? 'why-edit' : undefined}><Icon name="edit" size={15} />Edit</button>
 				<a class="btn" href="/api/apps/{enc(app.name)}/export" download="{app.name}.yaml"><Icon name="download" size={15} />Export YAML</a>
-				<button class="danger" onclick={() => ((delVolumes = false), (delConfirm = ''), (delOpen = true))} disabled={!!busy || !canDelete}><Icon name="trash" size={15} />Delete</button>
+				<button class="danger" onclick={() => canDelete && ((delVolumes = false), (delConfirm = ''), (delOpen = true))} disabled={!!busy} aria-disabled={!canDelete || undefined} aria-describedby={canDelete ? undefined : 'why-edit'}><Icon name="trash" size={15} />Delete</button>
 			</div>
 		</div>
-		{#if app.parent}<p class="muted small why" id="why-edit">Settings of a Child Application are owned by Git: change them where its App of Apps declares it.</p>{/if}
+		{#if app.parent}<p class="muted small why" id="why-edit">A Child Application is owned by Git: change or delete it where its App of Apps declares it.</p>{/if}
 
 		<div class="panels">
 			<section class="panel" aria-label="Health Status">
