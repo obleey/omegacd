@@ -174,7 +174,10 @@ ALTER TABLE sessions ADD COLUMN ends_at INTEGER NOT NULL DEFAULT 0;
 `}
 
 type Store struct {
-	db     *sql.DB
+	db *sql.DB // reads, side by side (WAL)
+	// writes, one at a time: they queue here in order, not in SQLite's busy handler, where a burst (a fleet of
+	// Agents reporting at once) starved some for busy_timeout and dropped them (Q534)
+	w      *sql.DB
 	sealer *crypto.Sealer
 }
 
@@ -190,9 +193,14 @@ func Open(path string, sealer *crypto.Sealer) (*Store, error) {
 	if err != nil { // coverage: unreachable, sql.Open only checks the driver name, which is registered
 		return nil, err
 	}
-	s := &Store{db: db, sealer: sealer}
+	w, err := sql.Open("sqlite", dsn)
+	if err != nil { // coverage: unreachable, as above
+		return nil, err
+	}
+	w.SetMaxOpenConns(1)
+	s := &Store{db: db, w: w, sealer: sealer}
 	if err := s.migrate(); err != nil {
-		db.Close()
+		s.Close()
 		return nil, err
 	}
 	return s, nil
@@ -233,7 +241,7 @@ func (s *Store) migrate() error {
 		return fmt.Errorf("the database is version %d, newer than this OmegaCD knows (%d): upgrade OmegaCD", v, schemaBase+len(migrations))
 	}
 	for i := v - schemaBase; i < len(migrations); i++ {
-		tx, err := s.db.Begin()
+		tx, err := s.w.Begin()
 		if err != nil { // coverage: unreachable, beginning a transaction on a healthy SQLite that just answered user_version
 			return err
 		}
@@ -252,7 +260,7 @@ func (s *Store) migrate() error {
 	return nil
 }
 
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Close() error { return errors.Join(s.w.Close(), s.db.Close()) }
 
 func mapErr(err error) error {
 	if errors.Is(err, sql.ErrNoRows) {
@@ -351,7 +359,7 @@ func (s *Store) CreateApp(ctx context.Context, a domain.Application) error {
 	if a.CreatedAt.IsZero() {
 		a.CreatedAt = time.Now()
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO apps (`+appCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	_, err := s.w.ExecContext(ctx, `INSERT INTO apps (`+appCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		append(appArgs(a), toUnix(a.CreatedAt))...)
 	return mapErr(err)
 }
@@ -359,13 +367,13 @@ func (s *Store) CreateApp(ctx context.Context, a domain.Application) error {
 // UpdateApp keeps CreatedAt; the app is identified by Name.
 func (s *Store) UpdateApp(ctx context.Context, a domain.Application) error {
 	args := appArgs(a)
-	return affected(s.db.ExecContext(ctx, `UPDATE apps SET repo_url=?, path=?, target_revision=?, compose_files=?,
+	return affected(s.w.ExecContext(ctx, `UPDATE apps SET repo_url=?, path=?, target_revision=?, compose_files=?,
 		profiles=?, host=?, auto_sync=?, self_heal=?, prune=?, adopt=?, rolled_back=?, kind=?, parent=?, not_in_git=?, prune_volumes=?,
 		work_dir=? WHERE name=?`, append(args[1:], a.Name)...))
 }
 
 func (s *Store) DeleteApp(ctx context.Context, name string) error {
-	return affected(s.db.ExecContext(ctx, `DELETE FROM apps WHERE name = ?`, name))
+	return affected(s.w.ExecContext(ctx, `DELETE FROM apps WHERE name = ?`, name))
 }
 
 // ---- ops ----
@@ -386,7 +394,7 @@ func (s *Store) CreateOp(ctx context.Context, op domain.SyncOperation) (int64, e
 	if op.StartedAt.IsZero() {
 		op.StartedAt = time.Now()
 	}
-	res, err := s.db.ExecContext(ctx, `INSERT INTO ops (app, revision, tree_hash, phase, message, trigger, started_at, finished_at)
+	res, err := s.w.ExecContext(ctx, `INSERT INTO ops (app, revision, tree_hash, phase, message, trigger, started_at, finished_at)
 		VALUES (?,?,?,?,?,?,?,0)`, op.App, op.Revision, op.TreeHash, domain.OpRunning, op.Message, op.Trigger, toUnix(op.StartedAt))
 	if err != nil {
 		var se *sqlite.Error
@@ -400,27 +408,27 @@ func (s *Store) CreateOp(ctx context.Context, op domain.SyncOperation) (int64, e
 
 // Backup writes a consistent copy of the database to path, a file that must not exist, while the server runs (Q114).
 func (s *Store) Backup(ctx context.Context, path string) error {
-	_, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, path)
+	_, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, path) // a read: it waits for no writer
 	return err
 }
 
 // FinishOp records how a Sync Operation ended. History is kept until retention prunes it (PruneOps, Q112).
 func (s *Store) FinishOp(ctx context.Context, id int64, phase domain.OpPhase, message string) error {
-	return affected(s.db.ExecContext(ctx, `UPDATE ops SET phase=?, message=?, finished_at=? WHERE id=?`,
+	return affected(s.w.ExecContext(ctx, `UPDATE ops SET phase=?, message=?, finished_at=? WHERE id=?`,
 		phase, message, time.Now().UnixNano(), id))
 }
 
 func (s *Store) SetOpPhase(ctx context.Context, id int64, phase domain.OpPhase, message string) error {
-	return affected(s.db.ExecContext(ctx, `UPDATE ops SET phase=?, message=? WHERE id=? AND finished_at=0`, phase, message, id))
+	return affected(s.w.ExecContext(ctx, `UPDATE ops SET phase=?, message=? WHERE id=? AND finished_at=0`, phase, message, id))
 }
 
 func (s *Store) CancelWaitingOp(ctx context.Context, app string, id int64, message string) error {
-	return affected(s.db.ExecContext(ctx, `UPDATE ops SET phase=?, message=?, finished_at=? WHERE id=? AND app=? AND phase=?`,
+	return affected(s.w.ExecContext(ctx, `UPDATE ops SET phase=?, message=?, finished_at=? WHERE id=? AND app=? AND phase=?`,
 		domain.OpSuperseded, message, toUnix(time.Now()), id, app, domain.OpWaiting))
 }
 
 func (s *Store) SupersedeWaitingOps(ctx context.Context, app string, by int64) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE ops SET phase=?, message=?, finished_at=? WHERE app=? AND phase=? AND id<>?`,
+	_, err := s.w.ExecContext(ctx, `UPDATE ops SET phase=?, message=?, finished_at=? WHERE app=? AND phase=? AND id<>?`,
 		domain.OpSuperseded, fmt.Sprintf("superseded by Sync Operation %d before the Host came back", by),
 		time.Now().UnixNano(), app, domain.OpWaiting, by)
 	return err
@@ -434,7 +442,7 @@ func (s *Store) GetOp(ctx context.Context, id int64) (domain.SyncOperation, erro
 // before olderThan (zero: no limit), except each Application's newest succeeded one, the deployed Revision's (Q112). It
 // returns how many went.
 func (s *Store) PruneOps(ctx context.Context, keep int, olderThan time.Time) (int64, error) {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM ops WHERE id IN (
+	res, err := s.w.ExecContext(ctx, `DELETE FROM ops WHERE id IN (
 		SELECT id FROM (SELECT id, finished_at, ROW_NUMBER() OVER (PARTITION BY app ORDER BY id DESC) AS n FROM ops)
 		WHERE finished_at > 0 AND ((? > 0 AND n > ?) OR finished_at < ?))
 		AND id NOT IN (SELECT MAX(id) FROM ops WHERE phase = ? GROUP BY app)`,
@@ -451,7 +459,7 @@ func (s *Store) SaveRender(ctx context.Context, tree string, files []domain.File
 	if err != nil { // coverage: unreachable, a slice of plain structs always marshals
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT OR IGNORE INTO renders (tree, files) VALUES (?, ?)`, tree, b)
+	_, err = s.w.ExecContext(ctx, `INSERT OR IGNORE INTO renders (tree, files) VALUES (?, ?)`, tree, b)
 	return err
 }
 
@@ -468,7 +476,7 @@ func (s *Store) Render(ctx context.Context, tree string) ([]domain.File, error) 
 // PruneRenders deletes the renders no Sync Operation names (Q125) and returns how many went, with the blobs the
 // renders left still use.
 func (s *Store) PruneRenders(ctx context.Context) (int64, map[string]bool, error) {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM renders WHERE tree NOT IN (SELECT tree_hash FROM ops)`)
+	res, err := s.w.ExecContext(ctx, `DELETE FROM renders WHERE tree NOT IN (SELECT tree_hash FROM ops)`)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -547,19 +555,19 @@ func (s *Store) SaveRegistryCredential(ctx context.Context, c domain.RegistryCre
 		return 0, err
 	}
 	if c.ID == 0 {
-		res, err := s.db.ExecContext(ctx, `INSERT INTO registry_credentials (registry, username, password) VALUES (?,?,?)`,
+		res, err := s.w.ExecContext(ctx, `INSERT INTO registry_credentials (registry, username, password) VALUES (?,?,?)`,
 			c.Registry, c.Username, pw)
 		if err != nil {
 			return 0, mapErr(err)
 		}
 		return res.LastInsertId()
 	}
-	return c.ID, affected(s.db.ExecContext(ctx, `UPDATE registry_credentials SET registry=?, username=?,
+	return c.ID, affected(s.w.ExecContext(ctx, `UPDATE registry_credentials SET registry=?, username=?,
 		password=COALESCE(NULLIF(?, ''), password) WHERE id=?`, c.Registry, c.Username, pw, c.ID))
 }
 
 func (s *Store) DeleteRegistryCredential(ctx context.Context, id int64) error {
-	return affected(s.db.ExecContext(ctx, `DELETE FROM registry_credentials WHERE id = ?`, id))
+	return affected(s.w.ExecContext(ctx, `DELETE FROM registry_credentials WHERE id = ?`, id))
 }
 
 // ---- encryption keys ----
@@ -600,7 +608,7 @@ func (s *Store) SaveEncryptionKey(ctx context.Context, k domain.EncryptionKey) e
 	case !errors.Is(err, sql.ErrNoRows):
 		return err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.w.BeginTx(ctx, nil)
 	if err != nil { // coverage: unreachable, the query above just read this database
 		return err
 	}
@@ -625,7 +633,7 @@ func (s *Store) SaveEncryptionKey(ctx context.Context, k domain.EncryptionKey) e
 }
 
 func (s *Store) DeleteEncryptionKey(ctx context.Context, name string) error {
-	return affected(s.db.ExecContext(ctx, `DELETE FROM encryption_keys WHERE name = ?`, name))
+	return affected(s.w.ExecContext(ctx, `DELETE FROM encryption_keys WHERE name = ?`, name))
 }
 
 // ---- hosts ----
@@ -708,7 +716,7 @@ func (s *Store) RotateSigningKey(ctx context.Context, host string, old, next []b
 	if len(next) == 0 {
 		return fmt.Errorf("%w: no new key", domain.ErrInvalid)
 	}
-	err := affected(s.db.ExecContext(ctx, `UPDATE hosts SET previous_signing_key = signing_key, signing_key = ?
+	err := affected(s.w.ExecContext(ctx, `UPDATE hosts SET previous_signing_key = signing_key, signing_key = ?
 		WHERE name = ? AND signing_key = ?`, next, host, old))
 	if errors.Is(err, domain.ErrNotFound) {
 		return fmt.Errorf("%w: Host %s's key changed meanwhile", domain.ErrInvalid, host)
@@ -717,7 +725,7 @@ func (s *Store) RotateSigningKey(ctx context.Context, host string, old, next []b
 }
 
 func (s *Store) ConfirmSigningKey(ctx context.Context, host string, key []byte) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE hosts SET
+	_, err := s.w.ExecContext(ctx, `UPDATE hosts SET
 		signing_key = CASE WHEN previous_signing_key = ?1 THEN previous_signing_key ELSE signing_key END,
 		previous_signing_key = NULL
 		WHERE name = ?2 AND ?1 IN (signing_key, previous_signing_key)`, key, host)
@@ -729,7 +737,7 @@ func (s *Store) LockHost(ctx context.Context, host string, conns []domain.AgentC
 	if err != nil { // coverage: unreachable, marshalling plain structs
 		return err
 	}
-	return affected(s.db.ExecContext(ctx, `UPDATE hosts SET locked = ? WHERE name = ?`, string(b), host))
+	return affected(s.w.ExecContext(ctx, `UPDATE hosts SET locked = ? WHERE name = ?`, string(b), host))
 }
 
 func (s *Store) SetAllowIPs(ctx context.Context, host string, cidrs []string) error {
@@ -740,11 +748,11 @@ func (s *Store) SetAllowIPs(ctx context.Context, host string, cidrs []string) er
 	if len(cidrs) == 0 {
 		b = []byte("[]")
 	}
-	return affected(s.db.ExecContext(ctx, `UPDATE hosts SET allow_ips = ? WHERE name = ?`, string(b), host))
+	return affected(s.w.ExecContext(ctx, `UPDATE hosts SET allow_ips = ? WHERE name = ?`, string(b), host))
 }
 
 func (s *Store) ApplyAgentReport(ctx context.Context, host string, seq uint64, r domain.AgentReport) (bool, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.w.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
@@ -796,11 +804,11 @@ func (s *Store) ApplyAgentReport(ctx context.Context, host string, seq uint64, r
 }
 
 func (s *Store) SetAppDeleting(ctx context.Context, name, how string) error {
-	return affected(s.db.ExecContext(ctx, `UPDATE apps SET deleting = ? WHERE name = ?`, how, name))
+	return affected(s.w.ExecContext(ctx, `UPDATE apps SET deleting = ? WHERE name = ?`, how, name))
 }
 
 func (s *Store) ApplyAgentRemoval(ctx context.Context, host string, seq uint64, app string) (bool, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.w.BeginTx(ctx, nil)
 	if err != nil { // coverage: unreachable, starting a transaction on a healthy SQLite
 		return false, err
 	}
@@ -826,7 +834,7 @@ func (s *Store) SaveAgentStatus(ctx context.Context, host, app string, st domain
 	if err != nil { // coverage: unreachable, a struct of strings, maps and slices always encodes
 		return err
 	}
-	return affected(s.db.ExecContext(ctx, `INSERT INTO agent_status (app, status) SELECT name, ? FROM apps WHERE name = ? AND host = ?
+	return affected(s.w.ExecContext(ctx, `INSERT INTO agent_status (app, status) SELECT name, ? FROM apps WHERE name = ? AND host = ?
 		ON CONFLICT (app) DO UPDATE SET status = excluded.status`, string(b), app, host))
 }
 
@@ -844,7 +852,7 @@ func (s *Store) SaveAgentDiff(ctx context.Context, app string, d domain.AgentDif
 	if err != nil { // coverage: unreachable, a struct of strings and slices always encodes
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO agent_diff (app, diff) VALUES (?, ?)
+	_, err = s.w.ExecContext(ctx, `INSERT INTO agent_diff (app, diff) VALUES (?, ?)
 		ON CONFLICT (app) DO UPDATE SET diff = excluded.diff`, app, string(b))
 	if err != nil {
 		var se *sqlite.Error
@@ -865,7 +873,7 @@ func (s *Store) AgentDiff(ctx context.Context, app string) (domain.AgentDiff, er
 }
 
 func (s *Store) AgentLeft(ctx context.Context, host string, at time.Time) error {
-	return affected(s.db.ExecContext(ctx, `UPDATE hosts SET agent = json_set(agent, '$.leftAt', ?) WHERE name = ? AND agent <> ''`,
+	return affected(s.w.ExecContext(ctx, `UPDATE hosts SET agent = json_set(agent, '$.leftAt', ?) WHERE name = ? AND agent <> ''`,
 		at.UTC().Format(time.RFC3339Nano), host))
 }
 
@@ -874,11 +882,11 @@ func (s *Store) RecordAgent(ctx context.Context, host string, info domain.AgentI
 	if err != nil { // coverage: unreachable, marshalling a plain struct
 		return err
 	}
-	return affected(s.db.ExecContext(ctx, `UPDATE hosts SET agent = ? WHERE name = ?`, string(b), host))
+	return affected(s.w.ExecContext(ctx, `UPDATE hosts SET agent = ? WHERE name = ?`, string(b), host))
 }
 
 func (s *Store) UnlockHost(ctx context.Context, host string) error {
-	return affected(s.db.ExecContext(ctx, `UPDATE hosts SET locked = '' WHERE name = ?`, host))
+	return affected(s.w.ExecContext(ctx, `UPDATE hosts SET locked = '' WHERE name = ?`, host))
 }
 
 // ---- enrollment ----
@@ -887,7 +895,7 @@ func (s *Store) CreateInvite(ctx context.Context, host string, expires time.Time
 	b := make([]byte, 32)
 	rand.Read(b)
 	invite := "omegacd-invite-" + hex.EncodeToString(b)
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.w.BeginTx(ctx, nil)
 	if err != nil {
 		return "", err
 	}
@@ -919,7 +927,7 @@ func (s *Store) Enroll(ctx context.Context, invite string, signingKey []byte, ag
 	if len(signingKey) == 0 || ageRecipient == "" {
 		return domain.Host{}, fmt.Errorf("%w: enrolling needs the Agent's signing key and age recipient", domain.ErrInvalid)
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.w.BeginTx(ctx, nil)
 	if err != nil {
 		return domain.Host{}, err
 	}
@@ -966,12 +974,12 @@ func (s *Store) HostByMachine(ctx context.Context, machine string) (string, erro
 }
 
 func (s *Store) SetHostMachine(ctx context.Context, host, machine string) error {
-	return affected(s.db.ExecContext(ctx, `UPDATE hosts SET machine = ? WHERE name = ?`, machine, host))
+	return affected(s.w.ExecContext(ctx, `UPDATE hosts SET machine = ? WHERE name = ?`, machine, host))
 }
 
 func (s *Store) RefuseInvite(ctx context.Context, invite, why string) (string, error) {
 	var host string
-	err := s.db.QueryRowContext(ctx, `UPDATE hosts SET refused = ? WHERE name = (SELECT host FROM invites WHERE hash = ?) RETURNING name`,
+	err := s.w.QueryRowContext(ctx, `UPDATE hosts SET refused = ? WHERE name = (SELECT host FROM invites WHERE hash = ?) RETURNING name`,
 		why, hashToken(invite)).Scan(&host)
 	return host, mapErr(err)
 }
@@ -981,7 +989,7 @@ func (s *Store) RefuseInvite(ctx context.Context, invite, why string) (string, e
 func (s *Store) SetAgentApps(ctx context.Context, host string, apps map[string]string, unmanaged []string) error {
 	a, _ := json.Marshal(apps)
 	u, _ := json.Marshal(append([]string{}, unmanaged...)) // [] for none, never null
-	return affected(s.db.ExecContext(ctx, `UPDATE hosts SET agent_apps = ?, unmanaged = ? WHERE name = ?`, string(a), string(u), host))
+	return affected(s.w.ExecContext(ctx, `UPDATE hosts SET agent_apps = ?, unmanaged = ? WHERE name = ?`, string(a), string(u), host))
 }
 
 func (s *Store) ApproveHost(ctx context.Context, host, fingerprint string) error {
@@ -997,15 +1005,15 @@ func (s *Store) ApproveHost(ctx context.Context, host, fingerprint string) error
 			domain.ErrInvalid, host, h.Fingerprint, fingerprint)
 	}
 	// the key too: approved is for the key just compared, not one that replaced it meanwhile
-	return affected(s.db.ExecContext(ctx, `UPDATE hosts SET approved = 1 WHERE name = ? AND signing_key = ?`, host, h.SigningKey))
+	return affected(s.w.ExecContext(ctx, `UPDATE hosts SET approved = 1 WHERE name = ? AND signing_key = ?`, host, h.SigningKey))
 }
 
 func (s *Store) DeleteHost(ctx context.Context, name string) error {
-	return affected(s.db.ExecContext(ctx, `DELETE FROM hosts WHERE name = ?`, name))
+	return affected(s.w.ExecContext(ctx, `DELETE FROM hosts WHERE name = ?`, name))
 }
 
 func (s *Store) RenameHost(ctx context.Context, old, name string) error {
-	return affected(s.db.ExecContext(ctx, `UPDATE hosts SET name = ? WHERE name = ?`, name, old))
+	return affected(s.w.ExecContext(ctx, `UPDATE hosts SET name = ? WHERE name = ?`, name, old))
 }
 
 // ---- tokens ----
@@ -1042,7 +1050,7 @@ func (s *Store) CreateToken(ctx context.Context, name string) (domain.APIToken, 
 	rand.Read(raw)
 	plaintext := "ocd_" + base64.RawURLEncoding.EncodeToString(raw)
 	t := domain.APIToken{Name: name, Hash: hashToken(plaintext), CreatedAt: time.Now().UTC()}
-	res, err := s.db.ExecContext(ctx, `INSERT INTO tokens (name, hash, created_at, last_used) VALUES (?,?,?,0)`,
+	res, err := s.w.ExecContext(ctx, `INSERT INTO tokens (name, hash, created_at, last_used) VALUES (?,?,?,0)`,
 		t.Name, t.Hash, toUnix(t.CreatedAt))
 	if err != nil {
 		return domain.APIToken{}, "", mapErr(err)
@@ -1054,14 +1062,14 @@ func (s *Store) CreateToken(ctx context.Context, name string) (domain.APIToken, 
 }
 
 func (s *Store) DeleteToken(ctx context.Context, id int64) error {
-	return affected(s.db.ExecContext(ctx, `DELETE FROM tokens WHERE id = ?`, id))
+	return affected(s.w.ExecContext(ctx, `DELETE FROM tokens WHERE id = ?`, id))
 }
 
 func (s *Store) VerifyToken(ctx context.Context, plaintext string) (domain.APIToken, error) {
 	var t domain.APIToken
 	var created, used int64
 	now := time.Now().UTC()
-	err := s.db.QueryRowContext(ctx, `UPDATE tokens SET last_used = ? WHERE hash = ? RETURNING id, name, hash, created_at, last_used`,
+	err := s.w.QueryRowContext(ctx, `UPDATE tokens SET last_used = ? WHERE hash = ? RETURNING id, name, hash, created_at, last_used`,
 		toUnix(now), hashToken(plaintext)).Scan(&t.ID, &t.Name, &t.Hash, &created, &used)
 	if err != nil {
 		return t, mapErr(err)
@@ -1080,7 +1088,7 @@ func (s *Store) AdminPasswordHash(ctx context.Context) (string, bool, error) {
 }
 
 func (s *Store) SetAdminPassword(ctx context.Context, hash string, mustChange bool) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO admin (id, password_hash, must_change) VALUES (1, ?, ?)
+	_, err := s.w.ExecContext(ctx, `INSERT INTO admin (id, password_hash, must_change) VALUES (1, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET password_hash = excluded.password_hash, must_change = excluded.must_change`, hash, mustChange)
 	return err
 }
@@ -1089,13 +1097,13 @@ func (s *Store) SetAdminPassword(ctx context.Context, hash string, mustChange bo
 
 func (s *Store) CreateSession(ctx context.Context, tokenHash string, expires, ends time.Time) error {
 	now := time.Now().UnixNano()
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at <= ? OR (ends_at > 0 AND ends_at <= ?)`, now, now); err != nil {
+	if _, err := s.w.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at <= ? OR (ends_at > 0 AND ends_at <= ?)`, now, now); err != nil {
 		return err
 	}
 	if ends.Before(expires) {
 		expires = ends
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions (hash, expires_at, ends_at) VALUES (?, ?, ?)`,
+	_, err := s.w.ExecContext(ctx, `INSERT INTO sessions (hash, expires_at, ends_at) VALUES (?, ?, ?)`,
 		tokenHash, toUnix(expires), toUnix(ends))
 	return mapErr(err)
 }
@@ -1111,16 +1119,16 @@ func (s *Store) GetSession(ctx context.Context, tokenHash string) (time.Time, er
 
 // ExtendSession slides a session's expiry, never past its end (Q430).
 func (s *Store) ExtendSession(ctx context.Context, tokenHash string, expires time.Time) error {
-	return affected(s.db.ExecContext(ctx, `UPDATE sessions SET expires_at = CASE WHEN ends_at > 0 THEN MIN(?, ends_at) ELSE ? END WHERE hash = ?`,
+	return affected(s.w.ExecContext(ctx, `UPDATE sessions SET expires_at = CASE WHEN ends_at > 0 THEN MIN(?, ends_at) ELSE ? END WHERE hash = ?`,
 		toUnix(expires), toUnix(expires), tokenHash))
 }
 
 func (s *Store) DeleteSession(ctx context.Context, tokenHash string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE hash = ?`, tokenHash)
+	_, err := s.w.ExecContext(ctx, `DELETE FROM sessions WHERE hash = ?`, tokenHash)
 	return err
 }
 
 func (s *Store) DeleteSessionsExcept(ctx context.Context, keepHash string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE hash != ?`, keepHash)
+	_, err := s.w.ExecContext(ctx, `DELETE FROM sessions WHERE hash != ?`, keepHash)
 	return err
 }

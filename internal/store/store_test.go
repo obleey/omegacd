@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -685,6 +686,37 @@ func TestAgentStatus(t *testing.T) {
 	must(t, s.DeleteApp(ctx, "web"))
 	_, err = s.AgentStatus(ctx, "web")
 	wantErr(t, err, domain.ErrNotFound)
+}
+
+// Q534: a fleet's Agents all reporting at once, as after a restart, each wait their turn to write; none is dropped
+// with "database is locked" for having lost the race in SQLite's busy handler for 5 s.
+func TestWritesAtOnce(t *testing.T) {
+	s, _ := open(t)
+	const n = 200
+	for i := range n {
+		h := fmt.Sprintf("h%03d", i)
+		inv, _ := s.CreateInvite(ctx, h, time.Now().Add(time.Hour))
+		_, err := s.Enroll(ctx, inv, []byte("key-"+h), "age1"+h, time.Now())
+		must(t, err)
+		must(t, s.CreateApp(ctx, domain.Application{Name: h, Host: h}))
+	}
+	errs := make(chan error, n*20)
+	var wg sync.WaitGroup
+	for i := range n {
+		h := fmt.Sprintf("h%03d", i)
+		wg.Go(func() {
+			for range 10 {
+				errs <- s.SaveAgentStatus(ctx, h, h, domain.AgentStatus{Health: domain.Healthy, At: time.Now()})
+				_, err := s.AgentStatus(ctx, h)
+				errs <- err
+			}
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		must(t, err)
+	}
 }
 
 // M4-11: the last Diff an Application's Agent computed, gone with the app.

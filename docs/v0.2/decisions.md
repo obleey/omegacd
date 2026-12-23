@@ -1813,7 +1813,7 @@ of its Application.
   load's compressed bytes; time from navigation to all 200 tiles drawn, at the Mac's speed and at 4× CPU slowdown (a
   phone); update latency from the tool's local trigger flipping one Application's Health to its tile showing it, while
   the other updates go on. Before and after go into TESTING.md.
-- **Q528** The gate runs the load tool briefly as an e2e (50 Hosts), which covers its code (Q96), and holds two
+- **Q528** The gate runs the load tool briefly as an e2e (50 Hosts) and holds two
   ceilings that don't depend on the machine: the first load's JS under 80 KB gzip, update latency under 1 s. Time to
   interactive is recorded, not enforced.
 - **Q529** When a browser's event buffer overflows, its backlog is dropped, a warning logged, and one `resync` event
@@ -1831,3 +1831,15 @@ of its Application.
   schedule, the two together covering it; the overflow in a controller unit test (one `resync`, a warning logged); an
   unchanged update ignored in a node unit test; batching judged by the latency number; a store test for a limit only
   if the profile shows its cost.
+
+Found by the load tool (2026-12-23):
+
+- **Q534** The store writes through a second pool of one connection: writes queue in Go, in order, reads stay side by
+  side (WAL). With one unbounded pool, 200 Agents reporting at once (as after a restart) raced in SQLite's busy
+  handler; 13 of 200 status reports waited out busy_timeout (5 s) and were dropped, and each stuck Agent's later
+  reports waited behind it.
+- **Q535** The UI is fast enough as it is (200 Applications on the Mac: first load 129.8 KB, 71.0 KB of it JS; every
+  tile drawn in 104 ms, 405 ms at 4× slower CPU; an update in 46 ms), so none of Q530's fixes is made. A list that
+  comes back keeps any Application an event changed while it was in flight: replacing the whole list lost it.
+- **Q536** `test/load` is test tooling like `test/coverage`, outside Q96's coverage (cmd/ and internal/): unit tests
+  for its logic, `load.sh` driving it end to end.
