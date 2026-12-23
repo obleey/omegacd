@@ -14,7 +14,7 @@ check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fail=1; fi; 
 gitc() { git -C "$REPO" -c user.name=e2e -c user.email=e2e@local "$@"; }
 PIDS=()
 cleanup() {
-  for p in $APP e2e-ownwd; do
+  for p in $APP e2e-ownwd e2e-quiet; do
     docker rm -f $(docker ps -aq --filter label=com.docker.compose.project=$p) >/dev/null 2>&1
     docker network rm ${p}_default >/dev/null 2>&1
   done
@@ -58,6 +58,8 @@ echo "conf v1" > "$REPO/web/conf.txt"
 printf 'SECRET=only-the-agent-reads-this\n' > "$T/plain"
 SOPS_AGE_RECIPIENTS=$RCPT sops --encrypt --input-type dotenv --output-type dotenv "$T/plain" > "$REPO/web/.sops.env" 2> "$T/sops.err"
 rm "$T/plain"
+mkdir -p "$REPO/quiet"
+printf 'services:\n  quiet:\n    image: busybox:1.36\n    command: ["sleep", "3600"]\n' > "$REPO/quiet/compose.yaml"
 gitc init -q -b main && gitc add -A && gitc commit -qm v1
 
 ctr() { docker ps -q --filter label=com.docker.compose.project=$APP; }
@@ -82,6 +84,13 @@ assert len(c)==1 and c[0][\"state\"]==\"running\" and r[(\"env_file\",\".env\")]
 check "a file's content from the rendered Revision; the secret's stays on the Host" \
   'api "resource?kind=bind&name=conf.txt" | grep -q "conf v1" && ! api "resource?kind=env_file&name=.env" | grep -q only-the-agent-reads-this'
 check "app logs through the Agent" '"$BIN" app logs $APP --tail 20 2>&1 | grep -q "secret=only-the-agent-reads-this"'
+# Q547: a container that prints nothing gets its log stream opened all the same (the UI showed "Connecting…" for good)
+"$BIN" app create e2e-quiet --repo "$REPO" --path quiet --host edge >/dev/null 2>&1
+"$BIN" app sync e2e-quiet --wait --timeout 2m >/dev/null 2>&1
+QID=$(curl -sf -H "Authorization: Bearer $OMEGACD_TOKEN" "$API/apps/e2e-quiet/resources" | python3 -c 'import json,sys; print(json.load(sys.stdin)["containers"][0]["id"])')
+check "a container that prints nothing: its log stream opens (Q547)" \
+  'curl -s -o /dev/null -D - --max-time 6 -H "Authorization: Bearer $OMEGACD_TOKEN" "$API/apps/e2e-quiet/logs/$QID?follow=1" | grep -qi "^content-type: text/event-stream"'
+"$BIN" app delete e2e-quiet --yes >/dev/null 2>&1
 check "host list: the Host connected, its engine's version" '"$BIN" host list -o json | python3 -c "
 import json,sys; h=[h for h in json.load(sys.stdin) if h[\"name\"]==\"edge\"][0]; assert h[\"status\"][\"connected\"] and h[\"status\"][\"serverVersion\"], h[\"status\"]"'
 

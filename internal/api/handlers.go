@@ -207,6 +207,9 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// logsOpenAfter is how long a log stream waits for its first line or error before it opens anyway (Q547).
+const logsOpenAfter = 2 * time.Second
+
 func (s *server) logs(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	tail, err := strconv.Atoi(q.Get("tail"))
@@ -222,20 +225,51 @@ func (s *server) logs(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		pw.CloseWithError(s.Controller.Logs(ctx, r.PathValue("name"), r.PathValue("container"), follow, tail, pw))
 	}()
-
-	var rc *http.ResponseController
-	sc := bufio.NewScanner(pr)
-	sc.Buffer(make([]byte, 64<<10), 1<<20)
-	for sc.Scan() {
-		if rc == nil {
-			rc = sse(w)
+	lines, scanErr := make(chan string), make(chan error, 1)
+	go func() {
+		defer close(lines)
+		sc := bufio.NewScanner(pr)
+		sc.Buffer(make([]byte, 64<<10), 1<<20)
+		for sc.Scan() {
+			select {
+			case lines <- strings.TrimRight(sc.Text(), "\r"):
+			case <-ctx.Done():
+				scanErr <- ctx.Err()
+				return
+			}
 		}
-		fmt.Fprintf(w, "event: log\ndata: %s\n\n", strings.TrimRight(sc.Text(), "\r"))
-		if rc.Flush() != nil {
-			return
+		scanErr <- sc.Err()
+	}()
+
+	// The stream opens with its first line, so that a quick failure still gets its status code; a container that
+	// prints nothing gets it opened after a while anyway, or the browser shows it as connecting for good (Q547).
+	var rc *http.ResponseController
+	open := time.After(logsOpenAfter)
+stream:
+	for {
+		select {
+		case l, ok := <-lines:
+			if !ok {
+				break stream
+			}
+			if rc == nil {
+				rc = sse(w)
+			}
+			fmt.Fprintf(w, "event: log\ndata: %s\n\n", l)
+			if rc.Flush() != nil {
+				return
+			}
+		case <-open:
+			if rc == nil {
+				s.Log.DebugContext(ctx, "log stream opened before its first line", "app", r.PathValue("name"), "container", r.PathValue("container"))
+				rc = sse(w)
+				if rc.Flush() != nil {
+					return
+				}
+			}
 		}
 	}
-	err = sc.Err()
+	err = <-scanErr
 	if rc == nil {
 		if err != nil && ctx.Err() == nil {
 			writeError(w, err) // nothing streamed yet, so a proper status code is still possible

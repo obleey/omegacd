@@ -1,10 +1,12 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -27,13 +29,17 @@ func (s *fakeSource) DeleteCredential(_ context.Context, id int64) error {
 	return s.err
 }
 
-// Logs writes c.logLines, then fails with c.logErr.
-func (c *fakeController) Logs(_ context.Context, _, _ string, _ bool, _ int, w io.Writer) error {
+// Logs writes c.logLines, then, with c.logHold, waits for the viewer to go (a container that prints nothing more), then
+// fails with c.logErr.
+func (c *fakeController) Logs(ctx context.Context, _, _ string, _ bool, _ int, w io.Writer) error {
 	c.mu.Lock()
-	lines, err := c.logLines, c.logErr
+	lines, err, hold := c.logLines, c.logErr, c.logHold
 	c.mu.Unlock()
 	for _, l := range lines {
 		fmt.Fprintln(w, l)
+	}
+	if hold {
+		<-ctx.Done()
 	}
 	return err
 }
@@ -250,6 +256,52 @@ func TestStreamsStopWhenTheClientIsGone(t *testing.T) {
 type okFlush struct{ *httptest.ResponseRecorder }
 
 func (okFlush) FlushError() error { return nil }
+
+// Q547: a container that prints nothing still gets its stream opened, so the UI says it is following, not connecting.
+func TestLogsOpenWithoutOutput(t *testing.T) {
+	e := newEnv(t, false)
+	var logs bytes.Buffer
+	s := &server{Config: Config{Controller: e.ctrl, Log: slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))}}
+	e.ctrl.mu.Lock()
+	e.ctrl.logHold = true
+	e.ctrl.mu.Unlock()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/apps/{name}/logs/{container}", s.logs)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", srv.URL+"/api/apps/web/logs/c1?follow=1", nil)
+	res, err := http.DefaultClient.Do(req) // returns once the headers arrive
+	if err != nil {
+		t.Fatalf("no stream opened for a container that prints nothing: %v", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 || res.Header.Get("Content-Type") != "text/event-stream" {
+		t.Fatalf("got %d %q", res.StatusCode, res.Header.Get("Content-Type"))
+	}
+	if !strings.Contains(logs.String(), `msg="log stream opened before its first line" app=web container=c1`) {
+		t.Errorf("not logged: %s", logs.String())
+	}
+	cancel()
+
+	// the viewer gone by then: nothing more is written
+	w := failFlush{httptest.NewRecorder()}
+	s.logs(w, httptest.NewRequest("GET", "/api/apps/web/logs/c1?follow=1", nil))
+	if w.Body.Len() != 0 {
+		t.Errorf("wrote on after a failed flush: %q", w.Body.String())
+	}
+
+	// a quick failure still gets its status code
+	e.ctrl.mu.Lock()
+	e.ctrl.logHold, e.ctrl.logErr = false, fmt.Errorf("container c1: %w", domain.ErrNotFound)
+	e.ctrl.mu.Unlock()
+	rec := httptest.NewRecorder()
+	s.logs(rec, httptest.NewRequest("GET", "/api/apps/web/logs/c1", nil))
+	if rec.Code != 404 {
+		t.Errorf("a quick failure: %d %q", rec.Code, rec.Body.String())
+	}
+}
 
 // /metrics lists each Application's status; one it can't list fails the scrape with why.
 func TestMetricsApps(t *testing.T) {
