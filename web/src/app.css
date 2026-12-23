@@ -200,6 +200,8 @@ input:hover:not(:disabled), textarea:hover, select:hover { border-color: var(--s
 /* a ring a keyboard user sees in both themes, not a faint glow (Q521) */
 input:focus, textarea:focus, select:focus { border-color: var(--accent); outline: 2px solid var(--accent); outline-offset: 1px; }
 input:disabled, select:disabled { opacity: 0.65; }
+/* iOS Safari zooms the page in on a field under 16 px and leaves it zoomed */
+@media (max-width: 760px) { input, textarea, select { font-size: 16px; } }
 
 label { display: block; font-weight: 550; }
 .field { display: grid; gap: 0.3rem; margin-bottom: 0.95rem; align-content: start; }

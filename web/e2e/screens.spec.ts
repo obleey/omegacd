@@ -108,6 +108,11 @@ test('every screen in every state', async ({ page, request }) => {
 	const ring = await page.getByLabel('Username').evaluate((e) => getComputedStyle(e));
 	expect(ring.outlineStyle).toBe('solid');
 	expect(parseFloat(ring.outlineWidth)).toBeGreaterThanOrEqual(2);
+	// on a phone a field's text is 16 px or more: iOS Safari zooms the page in on a smaller one and stays zoomed
+	const atDesk = page.viewportSize()!;
+	await page.setViewportSize({ width: 390, height: 844 });
+	expect(parseFloat(await page.getByLabel('Username').evaluate((e) => getComputedStyle(e).fontSize))).toBeGreaterThanOrEqual(16);
+	await page.setViewportSize(atDesk);
 	await page.getByLabel('Username').fill('admin');
 	await page.getByLabel('Password').fill('not-the-password');
 	await page.getByRole('button', { name: 'Log in' }).click();
