@@ -1848,3 +1848,40 @@ Found by the load tool (2026-12-23):
   it), and one older than a list already applied is dropped.
 - **Q536** `test/load` is test tooling like `test/coverage`, outside Q96's coverage (cmd/ and internal/): unit tests
   for its logic, `load.sh` driving it end to end.
+
+## M7-05, documentation (2026-12-23)
+
+Before it: the README already covered v0.2's install modes, Agents, the Source Server, proxies and the reinstall from
+v0.1; it lacked the Agent's support table, a section on engines, users and file modes, and the security model's
+trust boundaries, and named seven CLI commands and flags nowhere. SECURITY.md had none of the model.
+
+- **Q537** A pass over the gaps, not a rewrite: what is missing is added, what is stale fixed (the "early, the API may
+  still change" banner, a `v0.1.0` example, "v0.2 in development", links to a `deploy/agent.yaml` that doesn't exist).
+  The banner says v0.2 is the first stable release; from v0.2.0 on, breaking changes come only in a minor version,
+  announced in the release notes.
+- **Q538** One README section, "Engines, users and files", from `docs/v0.2/user-ids.md`: the Agent's support table
+  (Q61), rootful vs rootless, who owns which files and the decrypted secrets' modes per engine (Q58), the work dir in
+  RAM or on disk and what a reboot does (Q19, Q59), data folders and `chown`, the "user 1000" convention, the Agent in
+  a container, choosing an engine. The draft's part on encrypting for a Host repeats Secrets and goes; the draft is
+  deleted and its links point at the section.
+- **Q539** The security model lives in SECURITY.md: what a compromised Control Plane, Source Server or Agent can do; a
+  rootful Docker socket is root on its Host, so a compromised Agent or Control Plane controls its rootful Hosts;
+  rootless Docker or Podman keep it to the Agent's user; the state dirs' sensitivity. Supported versions: v0.2.x, not
+  v0.1. The README's Security section is a short version linking to it.
+- **Q540** ADRs are final through a Status line each and a dated amendment at the end, their decision text unchanged:
+  0001 (no `ssh://` or TLS remote Hosts, Agents instead), 0003 (`release-0.1` frozen, Q97), 0004 (Compose and the
+  `.deb` run the Source Server standalone by default), 0005 (no secret readable by a compromised Control Plane holds
+  for rootless Hosts only: through a rootful socket it can start a container that reads them).
+- **Q541** The README uses GLOSSARY.md's terms: "stack", "the server" for a Host or the Control Plane, "repo", "taken
+  over" and "secret file" replaced, each hit read (Docker's own words stay). Concepts gains a line each for Agent,
+  Control Plane, Source Server, Enrollment, Host Key and Master Key.
+- **Q542** The CLI table gains what it lacked (`source-certs`, `config show|example`, `agent restore --files`, `agent
+  rollback`, `reset-admin-password`, `--source sops`, `app rollback --no-health/--timeout`), and a unit test fails when
+  a command the CLI dispatches is missing from it, as Q392's test holds the configuration tables.
+- **Q543** The README's 11 pictures are shot again from the demo on the finished UI (after M7-13 and M8); none added.
+- **Q544** ROADMAP.md: v0.2 done as of v0.2.0; v0.1's open leftovers made obsolete by v0.2 dropped, those the
+  real-world run covered marked; the YAML configuration file moved out of v0.4 (it is `omegacd.yaml`); the move to
+  Forgejo (M7-07) added with its public releases. RHEL, Ubuntu 26.04 and Kubernetes stay after v0.2.
+- **Q545** Done when, "a new user installs from the README alone", is real-world row 1 again on the next rc (the README
+  describes main, ahead of rc.10): this PR leaves M7-05 in progress for that row, run on a fresh Debian gate server
+  after asking and recorded in TESTING.md. The v0.1 checklist's test 6 is marked superseded by it.
