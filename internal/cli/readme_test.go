@@ -23,8 +23,8 @@ func TestReadmeCommands(t *testing.T) {
 	for name, c := range commands {
 		var cells string // the rows whose first cell names the command
 		for _, r := range strings.Split(section, "\n") {
-			if first, _, ok := strings.Cut(strings.TrimPrefix(r, "| "), " | "); ok && strings.HasPrefix(r, "| ") &&
-				regexp.MustCompile("`"+regexp.QuoteMeta(name)+"[ `]").MatchString(first) {
+			first, _, ok := strings.Cut(strings.TrimPrefix(r, "| "), " | ")
+			if ok && strings.HasPrefix(r, "| ") && (strings.Contains(first, "`"+name+" ") || strings.Contains(first, "`"+name+"`")) {
 				cells += r
 			}
 		}
