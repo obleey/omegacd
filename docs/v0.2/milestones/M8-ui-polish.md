@@ -23,7 +23,7 @@ Keyboard navigation, focus, contrast in both themes, screen-reader labels; every
 theme, in the gate, and a walk-through on a real phone is noted in TESTING.md (Q511).
 
 ### M8-03 · Performance
-**Status:** todo
+**Status:** in progress (feat/m8-03-performance)
 **Depends on:** M8-01
 
 Fast first load (bundle sizes, lazy loading), smooth live updates with many apps and Hosts (hundreds), no needless

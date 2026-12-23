@@ -1797,3 +1797,37 @@ Before it, axe-core on the demo's screens found four serious rules: `color-contr
   them; the root font is 87.5%, not 14 px, so the UI grows with the reader's own font size (WCAG 1.4.4);
   `text-size-adjust: 100%`, so iOS doesn't enlarge long paragraphs on its own; every page's description is one plain
   line, as Applications' (Hosts' encryption help stays on each Host card and in the README).
+
+## M8-03, performance (2026-12-23)
+
+Before it: Shiki already loads lazily (the first load's JS about 54 KB gzip); every `app` event replaces the
+Application in the live store and the Applications page recomputes its counts, groups and rows over all of them; a
+browser's event buffer (64) drops what overflows silently; each status report reconciles, listing every Sync Operation
+of its Application.
+
+- **Q526** The load tool is a Go program under `test/load`: it makes the Hosts through the API (invite, approve), one
+  local Git repository with a folder per Application, and one fake Agent per Host in one process, each doing the real
+  handshake on `wire` and then sending status reports. 200 Hosts with one Application each (the Hosts page gets 200
+  cards too); one Application changes every 100 ms across the fleet, as a real Agent reports on change; flags set both.
+- **Q527** A Playwright script on the Mac takes the numbers with the load tool running, the median of 5: the first
+  load's compressed bytes; time from navigation to all 200 tiles drawn, at the Mac's speed and at 4× CPU slowdown (a
+  phone); update latency from the tool's local trigger flipping one Application's Health to its tile showing it, while
+  the other updates go on. Before and after go into TESTING.md.
+- **Q528** The gate runs the load tool briefly as an e2e (50 Hosts), which covers its code (Q96), and holds two
+  ceilings that don't depend on the machine: the first load's JS under 80 KB gzip, update latency under 1 s. Time to
+  interactive is recorded, not enforced.
+- **Q529** When a browser's event buffer overflows, its backlog is dropped, a warning logged, and one `resync` event
+  sent, on which the UI reloads its lists; no bigger buffer.
+- **Q530** UI fixes in order, each kept only if the numbers show it: an update that changes nothing is ignored;
+  events are batched into one store update per animation frame; the Applications page computes its counts and groups
+  once per batch. No virtualization unless 200 tiles measure slow at 4× slowdown.
+- **Q531** Server fixes only where the tool shows a cost: a limit on the Sync Operations a reconcile lists, no Git
+  resolve on every report while an Application's files are missing; anything else the profile finds is asked first.
+- **Q532** One committed spec measures: `web/e2e/perf.spec.ts`, run by `test/e2e/load.sh` (a Control Plane and the
+  load tool). In the gate 50 Hosts and Q528's ceilings; with `OMEGACD_PERF=full` on the Mac 200 Hosts and the medians
+  printed for TESTING.md, so the numbers come from code anyone reruns.
+- **Q533** Tests: `load.sh` with `perf.spec.ts` end to end (the handshake, the ceilings, a dropped event reaching the
+  UI as a resync); Go unit tests in `test/load` for its fleet setup (against an `httptest` Control Plane) and its
+  schedule, the two together covering it; the overflow in a controller unit test (one `resync`, a warning logged); an
+  unchanged update ignored in a node unit test; batching judged by the latency number; a store test for a limit only
+  if the profile shows its cost.
