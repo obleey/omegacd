@@ -14,7 +14,8 @@ test.use({ reducedMotion: 'reduce', actionTimeout: 30_000 }); // shots without h
 
 /** axe on the page as it is: every serious or critical violation fails the walk, which goes on to list them all (Q520). */
 async function accessible(page: Page, where: string) {
-	const { violations } = await new AxeBuilder({ page }).analyze();
+	// target-size (WCAG 2.2: 24 px) is off by default (Q521)
+	const { violations } = await new AxeBuilder({ page }).options({ rules: { 'target-size': { enabled: true } } }).analyze();
 	const bad = violations
 		.filter((v) => v.impact === 'serious' || v.impact === 'critical')
 		.map((v) => `${v.id}: ${v.nodes.slice(0, 3).map((n) => n.target.join(' ')).join(', ')}${v.nodes.length > 3 ? ` (+${v.nodes.length - 3})` : ''}`);
@@ -403,4 +404,31 @@ test('every screen in every state', async ({ page, request }) => {
 	await expect(page.getByText("The Hosts didn't load: the database is busy")).toBeVisible();
 	expect(await page.getByText('No Hosts yet').count()).toBe(0);
 	await page.unroute('**/api/settings/hosts');
+
+	// --- by keyboard alone (Q521): the skip link, an Application's tabs by arrows, Home and End, a dialog and back
+	await page.goto('/');
+	await expect(page.getByRole('link', { name: 'good', exact: true })).toBeVisible();
+	await page.keyboard.press('Tab');
+	const skip = page.getByRole('link', { name: 'Skip to content' });
+	await expect(skip).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(page.locator('main')).toBeFocused();
+	await page.goto('/apps/good');
+	const tab = (name: string) => page.getByRole('tab', { name });
+	await tab('Resources').focus();
+	await page.keyboard.press('ArrowRight');
+	await expect(tab('Diff')).toBeFocused();
+	await expect(tab('Diff')).toHaveAttribute('aria-selected', 'true');
+	await page.keyboard.press('End');
+	await expect(tab('Logs')).toBeFocused();
+	await page.keyboard.press('Home');
+	await expect(tab('Resources')).toBeFocused();
+	await expect(tab('Resources')).toHaveAttribute('aria-selected', 'true');
+	const sync = page.getByRole('button', { name: 'Sync', exact: true });
+	await sync.focus();
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('dialog')).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	await expect(sync).toBeFocused();
 });

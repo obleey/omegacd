@@ -80,6 +80,7 @@
 {#if bare}
 	{@render children()}
 {:else if live.me}
+	<a class="skip" href="#main">Skip to content</a>
 	<div class="shell">
 		<aside>
 			<a class="brand" href="/" aria-label="OmegaCD"><Logo size={30} /><span>OmegaCD</span></a><!-- its name when a phone hides the text -->
@@ -106,7 +107,7 @@
 					<Icon name="sync" size={15} spin />Reconnecting to OmegaCD… <span class="muted small">your apps keep running; this page updates when it's back</span>
 				</div>
 			{/if}
-			<main>
+			<main id="main" tabindex="-1">
 				{@render children()}
 			</main>
 		</div>
@@ -118,6 +119,10 @@
 <Toasts />
 
 <style>
+	/* the first stop for a keyboard: out of sight until it has focus (Q521) */
+	.skip { position: absolute; left: 0.5rem; top: -3rem; z-index: 20; padding: 0.4rem 0.8rem; border-radius: var(--radius); background: var(--elevated); box-shadow: var(--shadow-md); }
+	.skip:focus { top: 0.5rem; }
+	main:focus { outline: none; } /* focused by the skip link, not a control */
 	.shell { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 100vh; background: linear-gradient(to right, var(--mantle) 219px, var(--border) 219px 220px, transparent 220px); }
 	aside { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 0.3rem; padding: 1.1rem 0.8rem 0.8rem; }
 	.brand { display: flex; align-items: center; gap: 0.6rem; font-weight: 700; color: var(--text); font-size: 1.12rem; letter-spacing: -0.02em; padding: 0 0.45rem 1.3rem; }

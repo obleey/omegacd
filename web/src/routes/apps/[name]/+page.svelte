@@ -202,9 +202,10 @@
 
 	function tabKey(e: KeyboardEvent) {
 		const i = tabs.findIndex(([t]) => t === tab);
-		const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
-		if (!d) return;
-		tab = tabs[(i + d + tabs.length) % tabs.length][0];
+		const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
+		if (to === undefined) return;
+		e.preventDefault(); // Home and End would scroll the page
+		tab = tabs[(to + tabs.length) % tabs.length][0];
 		(document.getElementById(`tab-${tab}`) as HTMLElement | null)?.focus();
 	}
 </script>
