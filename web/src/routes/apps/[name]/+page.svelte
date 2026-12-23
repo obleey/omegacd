@@ -245,11 +245,12 @@
 				<button class="primary" onclick={openSync} disabled={!!busy || running}><Icon name="sync" size={15} spin={running} />{running ? 'Syncing…' : 'Sync'}</button>
 				<button onclick={refresh} disabled={!!busy}><Icon name="refresh" size={15} spin={busy === 'refresh'} />Refresh</button>
 				<RefreshNote app={name} />
-				<button onclick={() => (editing = !editing)} aria-expanded={editing} disabled={!!app.parent} title={app.parent ? 'Settings of a Child Application are owned by Git' : undefined}><Icon name="edit" size={15} />Edit</button>
+				<button onclick={() => !app.parent && (editing = !editing)} aria-expanded={editing} aria-disabled={!!app.parent || undefined} aria-describedby={app.parent ? 'why-edit' : undefined}><Icon name="edit" size={15} />Edit</button>
 				<a class="btn" href="/api/apps/{enc(app.name)}/export" download="{app.name}.yaml"><Icon name="download" size={15} />Export YAML</a>
 				<button class="danger" onclick={() => ((delVolumes = false), (delConfirm = ''), (delOpen = true))} disabled={!!busy || !canDelete}><Icon name="trash" size={15} />Delete</button>
 			</div>
 		</div>
+		{#if app.parent}<p class="muted small why" id="why-edit">Settings of a Child Application are owned by Git: change them where its App of Apps declares it.</p>{/if}
 
 		<div class="panels">
 			<section class="panel" aria-label="Health Status">

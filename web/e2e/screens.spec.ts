@@ -277,6 +277,21 @@ test('every screen in every state', async ({ page, request }) => {
 	await page.goto('/apps/nope');
 	await expect(page.getByText('Application not found')).toBeVisible();
 	await shot(page, 'app-not-found');
+	// a Child Application's settings come from Git: Edit says so where everyone reads it (Q522); faked, the spec has
+	// no App of Apps
+	const asChild = async (r: import('@playwright/test').Route) => {
+		const res = await r.fetch();
+		const body = await res.json();
+		const mark = (a: { name: string; parent?: string }) => (a.name === 'good' ? { ...a, parent: 'platform' } : a);
+		await r.fulfill({ response: res, json: Array.isArray(body) ? body.map(mark) : mark(body) });
+	};
+	await page.route(/\/api\/apps(\/good)?$/, asChild);
+	await page.goto('/apps/good');
+	const editBtn = page.getByRole('button', { name: 'Edit' });
+	await expect(editBtn).toHaveAttribute('aria-disabled', 'true');
+	await expect(editBtn).toHaveAccessibleDescription(/owned by Git/);
+	await expect(page.getByText(/owned by Git/)).toBeVisible();
+	await page.unroute(/\/api\/apps(\/good)?$/);
 
 	// --- locked: a copy of the Agent's home connects with its key at the same time
 	cpSync(home, `${T}/clone`, { recursive: true });
@@ -285,8 +300,14 @@ test('every screen in every state', async ({ page, request }) => {
 	await page.goto('/hosts');
 	await expect(card.getByText('Locked: two connections used its key at once.')).toBeVisible();
 	await shot(page, 'hosts-locked');
-	// Revoke is refused while Applications use the Host: the alert's button says so as the footer's does
-	await expect(card.getByRole('alert').getByRole('button', { name: 'Revoke' })).toBeDisabled();
+	// Revoke is refused while Applications use the Host, saying why where a keyboard, a phone and a screen reader find
+	// it, not in a tooltip (Q522)
+	const revoke = card.getByRole('alert').getByRole('button', { name: 'Revoke' });
+	await expect(revoke).toHaveAttribute('aria-disabled', 'true');
+	await expect(revoke).toHaveAccessibleDescription(/Used by .*good/);
+	await expect(card.getByText(/Used by .*good/)).toBeVisible();
+	await revoke.focus();
+	await expect(revoke).toBeFocused();
 	await page.goto('/');
 	await expect(page.getByRole('link', { name: 'good', exact: true })).toBeVisible();
 	await expect(page.getByText('Host locked').first()).toBeVisible(); // why its Host is away, not just offline
@@ -301,6 +322,9 @@ test('every screen in every state', async ({ page, request }) => {
 	await page.goto('/hosts');
 	await expect(card.getByText('last seen')).toBeVisible();
 	await expect(card.getByText('Offline', { exact: true })).toBeVisible();
+	const rotate = card.getByRole('button', { name: 'Rotate key' });
+	await expect(rotate).toHaveAttribute('aria-disabled', 'true');
+	await expect(rotate).toHaveAccessibleDescription(/Agent must be connected/);
 	await shot(page, 'hosts-offline');
 	await page.goto('/');
 	await expect(page.getByRole('link', { name: 'good', exact: true })).toBeVisible();

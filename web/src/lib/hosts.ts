@@ -47,9 +47,13 @@ export const inviteRefusal = (refused: string) =>
 /** The allowlist editor's text as the API takes it: one address or CIDR per line (commas and spaces too). */
 export const parseAllowlist = (text: string) => text.split(/[\s,]+/).filter(Boolean);
 
-/** Why a Host can't be renamed (Q53): Git names it in its Applications. */
-export function renameBlocked(h: HostView): string | undefined {
-	if (h.apps.length) return `Used by ${h.apps.join(', ')}: rename it in their definitions after moving them`;
+/** Why a Host's actions are refused, shown beside them (Q522): it is renamed (Git names it in its Applications, Q53)
+ * or revoked only while no Application uses it, its key rotated only while its Agent is connected. */
+export function hostBlocks(h: HostView): { inUse?: string; offline?: string } {
+	return {
+		inUse: h.apps.length ? `Used by ${h.apps.join(', ')}: Rename… and Revoke wait until they are deleted or moved to another Host.` : undefined,
+		offline: h.approved && !h.status.connected ? 'Rotate key: its Agent must be connected.' : undefined
+	};
 }
 
 /** A Host's Applications grouped by the App of Apps that declares them, those groups first, then the standalone ones

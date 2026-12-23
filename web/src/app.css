@@ -139,6 +139,8 @@ h2 { font-size: 1.1rem; }
 h3 { font-size: 0.95rem; }
 code, pre, .mono { font-family: var(--mono); font-size: 0.85em; }
 .muted { color: var(--subtext0); }
+.why { margin: 0.5rem 0 0; } /* why an action beside it is refused (Q522) */
+.why span + span::before { content: ' '; }
 .small { font-size: 0.85rem; }
 .num { font-variant-numeric: tabular-nums; }
 
@@ -161,9 +163,10 @@ button, .btn {
 	box-shadow: var(--shadow);
 	transition: background-color 0.15s, border-color 0.15s, color 0.15s, transform 0.1s, box-shadow 0.15s, filter 0.15s;
 }
-button:hover:not(:disabled), .btn:hover { border-color: var(--surface2); background: color-mix(in srgb, var(--surface0) 70%, var(--card)); text-decoration: none; }
-button:active:not(:disabled), .btn:active { transform: translateY(1px) scale(0.985); }
-button:disabled { opacity: 0.5; cursor: not-allowed; box-shadow: none; }
+button:hover:not(:disabled, [aria-disabled='true']), .btn:hover { border-color: var(--surface2); background: color-mix(in srgb, var(--surface0) 70%, var(--card)); text-decoration: none; }
+button:active:not(:disabled, [aria-disabled='true']), .btn:active { transform: translateY(1px) scale(0.985); }
+/* aria-disabled: refused but focusable, its reason beside it (Q522) */
+button:disabled, button[aria-disabled='true'] { opacity: 0.5; cursor: not-allowed; box-shadow: none; }
 button.primary, .btn.primary {
 	background: var(--accent);
 	border-color: transparent;
@@ -171,12 +174,12 @@ button.primary, .btn.primary {
 	font-weight: 620;
 	box-shadow: 0 1px 0 rgb(255 255 255 / 0.15) inset, 0 4px 12px -4px color-mix(in srgb, var(--accent) 60%, transparent);
 }
-button.primary:hover:not(:disabled), .btn.primary:hover { filter: brightness(1.07); background: var(--accent); border-color: transparent; }
+button.primary:hover:not(:disabled, [aria-disabled='true']), .btn.primary:hover { filter: brightness(1.07); background: var(--accent); border-color: transparent; }
 button.danger { color: var(--red-text); }
-button.danger:hover:not(:disabled) { border-color: color-mix(in srgb, var(--red) 50%, transparent); background: color-mix(in srgb, var(--red) 10%, var(--card)); }
+button.danger:hover:not(:disabled, [aria-disabled='true']) { border-color: color-mix(in srgb, var(--red) 50%, transparent); background: color-mix(in srgb, var(--red) 10%, var(--card)); }
 button.danger.solid { background: var(--red); border-color: var(--red); color: var(--on-accent); font-weight: 620; }
 button.ghost { background: transparent; border-color: transparent; box-shadow: none; }
-button.ghost:hover:not(:disabled) { background: color-mix(in srgb, var(--surface0) 70%, transparent); border-color: transparent; }
+button.ghost:hover:not(:disabled, [aria-disabled='true']) { background: color-mix(in srgb, var(--surface0) 70%, transparent); border-color: transparent; }
 button.sm, .btn.sm { padding: 0.22rem 0.6rem; font-size: 0.82rem; }
 button.icon-btn { padding: 0.38rem; }
 
