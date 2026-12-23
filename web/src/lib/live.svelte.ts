@@ -2,6 +2,7 @@
 import { get, type AppView, type HostView, type ProgressEvent, type SyncOperation } from './api.ts';
 import { toast } from './toast.svelte.ts';
 import { ownSync } from './ownsyncs.ts';
+import { merge } from './merge.ts';
 
 export const live = $state({
 	me: null as { username: string; mustChangePassword: boolean } | null,
@@ -31,20 +32,49 @@ export function note(app: string, text: string, tone: 'green' | 'yellow' | 'blue
 	}, ms);
 }
 
+// the names changed while a list was in flight, one set per list being fetched (Q535)
+const inFlight = { apps: new Set<Set<string>>(), hosts: new Set<Set<string>>() };
+// lists started and applied: an older one that comes back after a newer one was applied is dropped
+const seq = { apps: { started: 0, applied: 0 }, hosts: { started: 0, applied: 0 } };
+
+async function fetchList<T extends { name: string }>(kind: keyof typeof inFlight, path: string, current: () => Record<string, T>) {
+	const names = new Set<string>();
+	const n = ++seq[kind].started;
+	inFlight[kind].add(names);
+	try {
+		const list = (await get<T[]>(path)) ?? [];
+		if (n < seq[kind].applied) return current();
+		seq[kind].applied = n;
+		return merge(list, current(), names);
+	} finally {
+		inFlight[kind].delete(names);
+	}
+}
+
 export async function loadApps() {
-	const list = await get<AppView[]>('/apps');
-	live.apps = Object.fromEntries((list ?? []).map((a) => [a.name, a]));
+	live.apps = await fetchList('apps', '/apps', () => live.apps);
 	live.loaded = true;
 }
 
 export async function loadHosts() {
-	const list = await get<HostView[]>('/settings/hosts');
-	live.hosts = Object.fromEntries((list ?? []).map((h) => [h.name, h]));
+	live.hosts = await fetchList('hosts', '/settings/hosts', () => live.hosts);
 	live.hostsLoaded = true;
 }
 
+// every change to an entry goes through these, so a list in flight keeps it
+function put<T>(kind: keyof typeof inFlight, name: string, v: T | undefined) {
+	const list = (kind === 'apps' ? live.apps : live.hosts) as Record<string, T>;
+	if (v === undefined) delete list[name];
+	else list[name] = v;
+	inFlight[kind].forEach((names) => names.add(name));
+}
+
 export function putApp(a: AppView) {
-	live.apps[a.name] = a;
+	put('apps', a.name, a);
+}
+
+export function dropApp(name: string) {
+	put('apps', name, undefined);
 }
 
 let es: EventSource | null = null;
@@ -93,21 +123,18 @@ export function connectEvents() {
 				});
 		}
 	};
-	es.addEventListener('app', (e) => {
-		const a = unwrap(e.data).data as AppView;
-		live.apps[a.name] = a;
-	});
+	// the Control Plane dropped events this stream fell behind on (Q529)
+	es.addEventListener('resync', resync);
+	es.addEventListener('app', (e) => putApp(unwrap(e.data).data as AppView));
 	es.addEventListener('app-deleted', (e) => {
 		const { app, data } = unwrap(e.data);
-		delete live.apps[typeof data === 'string' ? data : app];
+		put('apps', typeof data === 'string' ? data : app, undefined);
 	});
 	es.addEventListener('host', (e) => {
 		const h = unwrap(e.data).data as HostView;
-		live.hosts[h.name] = h;
+		put('hosts', h.name, h);
 	});
-	es.addEventListener('host-deleted', (e) => {
-		delete live.hosts[unwrap(e.data).data as string];
-	});
+	es.addEventListener('host-deleted', (e) => put('hosts', unwrap(e.data).data as string, undefined));
 	es.addEventListener('op', (e) => {
 		const op = unwrap(e.data).data as SyncOperation;
 		const prev = live.ops[op.app];

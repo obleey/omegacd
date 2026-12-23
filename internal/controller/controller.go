@@ -1099,16 +1099,29 @@ func (c *Controller) Subscribe() (<-chan domain.Event, func()) {
 	}
 }
 
-// emit fans out to subscribers; slow subscribers drop events rather than block reconciliation.
+// emit fans out to subscribers. One that is behind (a UI's event stream that isn't reading) doesn't block
+// reconciliation: its backlog is dropped for one "resync", on which it reloads its lists (Q529).
 func (c *Controller) emit(e domain.Event) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for ch := range c.subs {
 		select {
 		case ch <- e:
-		default: // a subscriber (a UI's event stream) that isn't reading: it reloads what it missed
-			c.cfg.Log.Debug("event dropped: a subscriber is behind", "type", e.Type, "app", e.App)
+			continue
+		default:
 		}
+		n := 0
+	drain: // not len(ch): the subscriber may take the last one meanwhile, and this would wait, holding c.mu
+		for {
+			select {
+			case <-ch:
+				n++
+			default:
+				break drain
+			}
+		}
+		c.cfg.Log.Warn("an event stream fell behind: its events dropped, the UI told to reload", "dropped", n+1)
+		ch <- domain.Event{Type: "resync"}
 	}
 }
 

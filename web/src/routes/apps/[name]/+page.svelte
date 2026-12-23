@@ -16,7 +16,7 @@
 		type LiveState,
 		type SyncOperation
 	} from '#lib/api.ts';
-	import { live, putApp } from '#lib/live.svelte.ts';
+	import { live, putApp, dropApp } from '#lib/live.svelte.ts';
 	import { fade, slide } from 'svelte/transition';
 	import Badge from '#lib/Badge.svelte';
 	import Dialog from '#lib/Dialog.svelte';
@@ -184,7 +184,7 @@
 				toast('yellow', `Deleting ${name}`, r.message); // its Host's Agent is offline: done when it's back (Q83)
 				return;
 			}
-			delete live.apps[name];
+			dropApp(name);
 			goto('/');
 		});
 	}
