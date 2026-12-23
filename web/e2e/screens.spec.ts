@@ -202,7 +202,7 @@ test('every screen in every state', async ({ page, request }) => {
 	const approvedTops = await card.locator('footer button').evaluateAll((bs) => bs.map((b) => Math.round(b.getBoundingClientRect().top)));
 	expect(new Set(approvedTops).size, JSON.stringify([await card.locator("footer button").evaluateAll((bs) => bs.map((b) => [b.textContent, Math.round(b.getBoundingClientRect().top), Math.round(b.getBoundingClientRect().width)])), await card.evaluate((c) => c.getBoundingClientRect().width)])).toBe(1);
 	await page.setViewportSize(before);
-	await expect(page.getByText('The machines your Applications run on.')).toBeVisible(); // Hosts, not servers
+	await expect(page.getByText('The machines your Applications run on, each with an Agent', { exact: false })).toBeVisible(); // Hosts, not servers; one line, as Applications' (M8-02)
 	await expect(page.locator('.conn')).toHaveText('Live');
 	// the version on one line, however long a development build's (the whole one in its tooltip)
 	const version = page.locator('a.version');

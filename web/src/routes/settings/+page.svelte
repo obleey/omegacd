@@ -130,7 +130,7 @@
 <svelte:head><title>Settings · OmegaCD</title></svelte:head>
 
 <h1>Settings</h1>
-<p class="muted small sub">How this browser shows OmegaCD, and the credentials and API tokens every Application uses. Hosts have their own page: <a href="/hosts">Hosts</a>.</p>
+<p class="muted small sub">How this browser shows OmegaCD, and the credentials, keys and API tokens every Application uses</p>
 {#if error}<LoadError message={error} retry={() => ((error = ''), load())} />{/if}
 
 <section class="card">

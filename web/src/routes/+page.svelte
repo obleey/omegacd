@@ -312,7 +312,7 @@
 <style>
 	.hbx { margin-top: 0.4rem; }
 	.hbx:empty { display: none; }
-	.head { display: flex; gap: 0.7rem; align-items: center; flex-wrap: wrap; margin-bottom: 1.1rem; }
+	.head { display: flex; gap: 0.7rem; align-items: center; flex-wrap: wrap; margin-bottom: 1.2rem; }
 	.sub { margin: 0.15rem 0 0; }
 	.search { position: relative; width: 280px; max-width: 100%; }
 	.search :global(.icon) { position: absolute; left: 0.65rem; top: 50%; transform: translateY(-50%); color: var(--subtext0); pointer-events: none; }

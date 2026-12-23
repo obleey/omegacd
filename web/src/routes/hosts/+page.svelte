@@ -132,9 +132,7 @@
 <div class="head">
 	<div>
 		<h1>Hosts</h1>
-		<p class="muted small sub">The machines your Applications run on. Each runs an Agent that connects out to OmegaCD.
-			Encrypt a Host's secrets for its Host Key and the people's keys covering it (<a href="/settings#encryption-keys">Settings → Encryption keys</a>):
-			copy its rule into <code>.sops.yaml</code>, or run <code>omegacd secrets init --host NAME</code> in your checkout.</p>
+		<p class="muted small sub">The machines your Applications run on, each with an Agent that connects out to OmegaCD</p>
 	</div>
 	<div class="row">
 		{#if hosts.length}<button onclick={() => copyText(allSops, '.sops.yaml')}><Icon name="file-text" size={15} />Copy .sops.yaml for all Hosts</button>{/if}
