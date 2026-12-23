@@ -293,7 +293,7 @@ prune: false</pre>
 		<span class="hint">
 			{#if editing}To move the Application to another Host, delete and recreate it.
 			{:else if !hostsLoaded}Loading Hosts…
-			{:else if hostsErr}<span style="color: var(--red)">The Hosts didn't load: {hostsErr}. Reload the page to try again.</span>
+			{:else if hostsErr}<span style="color: var(--red-text)">The Hosts didn't load: {hostsErr}. Reload the page to try again.</span>
 			{:else if !hosts.length}No Hosts yet: <a href="/hosts?add">Add a Host</a> first.
 			{:else}The Host whose Agent deploys it.{/if}
 		</span>
@@ -418,16 +418,16 @@ prune: false</pre>
 	.kcard.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--card)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 15%, transparent); }
 	.kcard:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 	.kicon { flex: none; width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; color: var(--subtext0); background: color-mix(in srgb, var(--surface0) 60%, transparent); transition: color 0.15s, background-color 0.15s; }
-	.on .kicon { color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+	.on .kicon { color: var(--accent-text); background: color-mix(in srgb, var(--accent) 16%, transparent); }
 	.ktxt { display: grid; gap: 0.2rem; }
 	.ktxt strong { font-size: 0.98rem; font-weight: 650; }
 	.ktxt span { font-size: 0.82rem; color: var(--subtext0); }
-	.kcheck { position: absolute; top: 0.6rem; right: 0.6rem; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--crust); opacity: 0; transform: scale(0.5); transition: opacity 0.15s, transform 0.2s var(--ease); }
+	.kcheck { position: absolute; top: 0.6rem; right: 0.6rem; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--on-accent); opacity: 0; transform: scale(0.5); transition: opacity 0.15s, transform 0.2s var(--ease); }
 	.on .kcheck { opacity: 1; transform: none; }
-	.req { display: inline; color: var(--accent); font-weight: 700; }
+	.req { display: inline; color: var(--accent-text); font-weight: 700; }
 	.path input { border-color: color-mix(in srgb, var(--accent) 35%, var(--border)); }
 	.ask input { border-color: var(--yellow); box-shadow: 0 0 0 3px color-mix(in srgb, var(--yellow) 20%, transparent); }
-	.askroot { display: flex; gap: 0.35rem; align-items: center; font-size: 0.8rem; color: var(--yellow); font-weight: 550; }
+	.askroot { display: flex; gap: 0.35rem; align-items: center; font-size: 0.8rem; color: var(--yellow-text); font-weight: 550; }
 	.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 1rem; }
 	fieldset { border: 1px solid var(--surface0); border-radius: 8px; padding: 0.8rem 1rem 0.2rem; margin: 0 0 1.2rem; }
 	legend { padding: 0 0.4rem; font-weight: 600; }
@@ -436,11 +436,11 @@ prune: false</pre>
 	.access { min-height: 1.2rem; font-size: 0.82rem; }
 	.st { display: flex; gap: 0.35rem; align-items: center; overflow-wrap: anywhere; }
 	.st :global(svg) { flex: none; }
-	.ok { color: var(--green); }
-	.bad { color: var(--red); }
+	.ok { color: var(--green-text); }
+	.bad { color: var(--red-text); }
 	.nested { margin-left: 1.6rem; }
-	label.danger { color: var(--red); }
-	.warn { color: var(--yellow); }
+	label.danger { color: var(--red-text); }
+	.warn { color: var(--yellow-text); }
 	.addcred { margin-top: 0.5rem; padding: 0.7rem 0.9rem 0.8rem; border: 1px dashed color-mix(in srgb, var(--accent) 45%, var(--border)); border-radius: var(--radius); background: color-mix(in srgb, var(--accent) 5%, var(--card)); }
 	.addcred p { margin: 0 0 0.5rem; }
 	.usebranch { justify-self: start; display: inline-flex; gap: 0.35rem; align-items: center; font-size: 0.8rem; padding: 0.2rem 0.55rem; }

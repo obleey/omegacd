@@ -123,7 +123,7 @@
 </script>
 
 {#if !live}
-	<div class="loading" aria-busy="true" aria-label="Loading resources">
+	<div class="loading" role="status" aria-busy="true" aria-label="Loading resources">
 		{#each [0, 1, 2] as i (i)}<span class="skel" style:width="{70 - i * 15}%" style:height="44px" style:margin-left="{i * 12}%"></span>{/each}
 	</div>
 {:else if services.length === 0 && !live.resources?.length}
@@ -253,15 +253,15 @@
 	.tree li { margin: 0.35rem 0; }
 	.node { display: flex; background: var(--elevated); align-items: center; gap: 0.55rem; flex-wrap: wrap; padding: 0.35rem 0.6rem; border: 1px solid var(--surface0); border-radius: var(--radius); width: fit-content; max-width: 100%; }
 	.node.app { border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
-	.kind { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--overlay1); min-width: 4.5rem; }
-	.link { background: none; border: 0; box-shadow: none; padding: 0; color: var(--accent); white-space: normal; text-align: left; }
+	.kind { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--subtext0); min-width: 4.5rem; }
+	.link { background: none; border: 0; box-shadow: none; padding: 0; color: var(--accent-text); white-space: normal; text-align: left; }
 	.link:hover:not(:disabled) { background: none; text-decoration: underline; }
 	.trunc { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	.secret { margin-left: 0.5rem; font-size: 0.75rem; color: var(--peach); border: 1px solid color-mix(in srgb, var(--peach) 40%, transparent); border-radius: 999px; padding: 0 0.45rem; white-space: nowrap; }
+	.secret { margin-left: 0.5rem; font-size: 0.75rem; color: var(--peach-text); border: 1px solid color-mix(in srgb, var(--peach) 40%, transparent); border-radius: 999px; padding: 0 0.45rem; white-space: nowrap; }
 	.info { margin-bottom: 0.8rem; }
 	.info th { width: 1%; white-space: nowrap; text-transform: none; }
 	.info td { word-break: break-all; }
 	.code { background: var(--crust); border: 1px solid var(--surface0); border-radius: var(--radius); padding: 0.6rem 0.8rem; overflow: auto; max-height: 55vh; margin: 0.6rem 0 0; line-height: 1.45; }
-	.ln { display: inline-block; min-width: 2.5rem; margin-right: 0.8rem; text-align: right; color: var(--overlay0); user-select: none; }
-	.stale-note { display: flex; align-items: center; gap: 0.4rem; color: var(--red); margin: 0 0 0.5rem; }
+	.ln { display: inline-block; min-width: 2.5rem; margin-right: 0.8rem; text-align: right; color: var(--subtext0); user-select: none; }
+	.stale-note { display: flex; align-items: center; gap: 0.4rem; color: var(--red-text); margin: 0 0 0.5rem; }
 </style>

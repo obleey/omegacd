@@ -20,7 +20,7 @@
 	.ring { position: absolute; border-radius: 50%; border: 1px dashed color-mix(in srgb, var(--accent) 35%, transparent); }
 	.r1 { inset: 14px; }
 	.r2 { inset: 0; border-style: solid; border-color: color-mix(in srgb, var(--accent) 12%, transparent); }
-	.disc { width: 64px; height: 64px; border-radius: 20px; display: grid; place-items: center; color: var(--accent); background: linear-gradient(135deg, color-mix(in srgb, var(--mauve) 22%, transparent), color-mix(in srgb, var(--blue) 18%, transparent)); border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); transform: rotate(-6deg); box-shadow: var(--shadow-md); }
+	.disc { width: 64px; height: 64px; border-radius: 20px; display: grid; place-items: center; color: var(--accent-text); background: linear-gradient(135deg, color-mix(in srgb, var(--mauve) 22%, transparent), color-mix(in srgb, var(--blue) 18%, transparent)); border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); transform: rotate(-6deg); box-shadow: var(--shadow-md); }
 	.disc :global(svg) { transform: rotate(6deg); }
 	.body { color: var(--subtext0); max-width: 460px; }
 	.body :global(p) { margin: 0.2rem 0 0.9rem; }

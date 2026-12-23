@@ -110,7 +110,7 @@
 	.switch:disabled { opacity: 0.45; }
 	.prune { display: grid; gap: 0.6rem; align-content: start; }
 	.nested { margin-left: 1.2rem; }
-	.danger label { color: var(--red); }
+	.danger label { color: var(--red-text); }
 	.danger .switch[aria-checked='true'], .danger .switch[aria-checked='true']:hover:not(:disabled) { background: var(--red); }
 	.note { margin: 0; color: var(--subtext1); }
 </style>

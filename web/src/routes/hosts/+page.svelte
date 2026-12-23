@@ -144,7 +144,7 @@
 {#if error}<LoadError message={error} retry={load} />{/if}
 
 {#if !live.hostsLoaded && !error}
-	<div class="grid" aria-busy="true" aria-label="Loading Hosts">
+	<div class="grid" role="status" aria-busy="true" aria-label="Loading Hosts">
 		{#each [0, 1] as i (i)}<div class="card host"><span class="skel" style="width: 40%; height: 22px"></span><span class="skel" style="height: 160px"></span></div>{/each}
 	</div>
 {:else if live.hostsLoaded && !hosts.length}
@@ -225,9 +225,9 @@
 						{#if h.ageRecipient}
 							<code title={h.ageRecipient}>{shortKey(h.ageRecipient)}</code>
 							<div class="row copies">
-								<button class="sm" onclick={() => copyText(h.ageRecipient!, `Public key of ${h.name}`)} aria-label="Copy the public key of {h.name}">Copy key</button>
+								<button class="sm" onclick={() => copyText(h.ageRecipient!, `Public key of ${h.name}`)} aria-label="Copy key of {h.name}">Copy key</button>
 								<button class="sm" onclick={() => copyText(sopsYaml([sopsHost(h)], keys), `.sops.yaml rule for ${h.name}`)}
-									aria-label="Copy the .sops.yaml rule for {h.name}">Copy .sops.yaml rule</button>
+									aria-label="Copy .sops.yaml rule for {h.name}">Copy .sops.yaml rule</button>
 							</div>
 							{#if !peopleFor(h.name, keys).length}
 								<p class="warn small" role="note"><Icon name="alert" size={14} /><span>No person's key covers this Host: files encrypted for it alone
@@ -294,7 +294,7 @@
 
 <style>
 	.head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.2rem; }
-	.warn { color: var(--yellow); display: flex; align-items: flex-start; gap: 0.4rem; margin: 0.4rem 0 0; }
+	.warn { color: var(--yellow-text); display: flex; align-items: flex-start; gap: 0.4rem; margin: 0.4rem 0 0; }
 	.sub { margin: 0.15rem 0 0; max-width: 70ch; }
 	/* a card wide enough for its footer on one row (Rotate key, Allowlist…, Rename…, Revoke) */
 	.grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 30rem), 1fr)); }
@@ -327,7 +327,7 @@
 	.appchip:hover { border-color: color-mix(in srgb, var(--c) 50%, var(--border)); }
 	button.sm { padding: 0.15rem 0.5rem; font-size: 0.78rem; }
 	footer { border-top: 1px solid var(--border); padding-top: 0.8rem; gap: 0.4rem; }
-	.alert { margin: 0; color: var(--red); background: color-mix(in srgb, var(--red) 10%, transparent); border: 1px solid color-mix(in srgb, var(--red) 35%, transparent);
+	.alert { margin: 0; color: var(--red-text); background: color-mix(in srgb, var(--red) 10%, transparent); border: 1px solid color-mix(in srgb, var(--red) 35%, transparent);
 		border-radius: var(--radius); padding: 0.55rem 0.85rem; font-size: 0.88rem; overflow-wrap: anywhere; }
 	.alert p, p.alert { display: flex; gap: 0.4rem; align-items: center; margin: 0; }
 	.alert ul { margin: 0.4rem 0 0.6rem; padding-left: 1.2rem; color: var(--text); }

@@ -68,7 +68,7 @@
 {#snippet code(toks: Tok[])}{#each toks as t, k (k)}<span class="tk" style={t.style}>{t.text}</span>{/each}{/snippet}
 
 {#if !diff}
-	<div class="loading" aria-busy="true" aria-label="Loading diff">
+	<div class="loading" role="status" aria-busy="true" aria-label="Loading diff">
 		<span class="skel" style="height: 24px; width: 40%"></span><span class="skel" style="height: 180px"></span>
 	</div>
 {:else}
@@ -178,14 +178,14 @@
 	.svc { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.3rem; }
 	.svc li { display: flex; gap: 0.7rem; align-items: baseline; }
 	.chg { font-family: var(--mono); font-size: 0.8rem; min-width: 6.5rem; }
-	.added { color: var(--green); }
-	.removed { color: var(--red); }
-	.changed { color: var(--yellow); }
+	.added { color: var(--green-text); }
+	.removed { color: var(--red-text); }
+	.changed { color: var(--yellow-text); }
 	.diff { background: var(--crust); border: 1px solid var(--surface0); border-radius: var(--radius); padding: 0.6rem 0; overflow-x: auto; margin: 0; line-height: 1.45; }
 	.diff span { display: inline-block; min-width: 100%; padding: 0 0.8rem; }
-	.add { color: var(--green); background: color-mix(in srgb, var(--green) 10%, transparent); }
-	.del { color: var(--red); background: color-mix(in srgb, var(--red) 10%, transparent); }
-	.hunk { color: var(--blue); }
+	.add { color: var(--green-text); background: color-mix(in srgb, var(--green) 10%, transparent); }
+	.del { color: var(--red-text); background: color-mix(in srgb, var(--red) 10%, transparent); }
+	.hunk { color: var(--blue-text); }
 	.meta { color: var(--subtext0); font-weight: 600; }
-	.link { background: none; border: 0; box-shadow: none; padding: 0; color: var(--accent); font: inherit; }
+	.link { background: none; border: 0; box-shadow: none; padding: 0; color: var(--accent-text); font: inherit; }
 </style>

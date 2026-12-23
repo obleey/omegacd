@@ -3,6 +3,7 @@
 // this spec enrolls, locks and cuts its one Agent itself, so the states come in the order a user meets them.
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { appendFileSync, cpSync, openSync, readFileSync } from 'node:fs';
+import { AxeBuilder } from '@axe-core/playwright';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 
 const env = (k: string) => process.env[k] ?? '';
@@ -11,19 +12,31 @@ const T = env('T');
 
 test.use({ reducedMotion: 'reduce', actionTimeout: 30_000 }); // shots without half-finished animations; a missing button fails in 30 s, not at the test's end
 
-/** Shoots the page as it is: light and dark at the desktop size, then light at a phone's width. */
+/** axe on the page as it is: every serious or critical violation fails the walk, which goes on to list them all (Q520). */
+async function accessible(page: Page, where: string) {
+	const { violations } = await new AxeBuilder({ page }).analyze();
+	const bad = violations
+		.filter((v) => v.impact === 'serious' || v.impact === 'critical')
+		.map((v) => `${v.id}: ${v.nodes.slice(0, 3).map((n) => n.target.join(' ')).join(', ')}${v.nodes.length > 3 ? ` (+${v.nodes.length - 3})` : ''}`);
+	expect.soft(bad, `accessibility of ${where}`).toEqual([]);
+}
+
+/** Checks the page as it is with axe, light and dark at the desktop size, then light at a phone's width; with
+ * OMEGACD_SCREENSHOTS each one is shot too. */
 async function shot(page: Page, name: string) {
 	const dir = env('OMEGACD_SCREENSHOTS');
-	if (!dir) return;
 	const root = (theme: string) => page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme);
 	await root('latte');
-	await page.screenshot({ path: `${dir}/${name}-light.png`, fullPage: true });
+	await accessible(page, `${name}, light`);
+	if (dir) await page.screenshot({ path: `${dir}/${name}-light.png`, fullPage: true });
 	await root('mocha');
-	await page.screenshot({ path: `${dir}/${name}-dark.png`, fullPage: true });
+	await accessible(page, `${name}, dark`);
+	if (dir) await page.screenshot({ path: `${dir}/${name}-dark.png`, fullPage: true });
 	await root('latte');
 	const size = page.viewportSize()!;
 	await page.setViewportSize({ width: 390, height: 844 });
-	await page.screenshot({ path: `${dir}/${name}-phone.png`, fullPage: true });
+	await accessible(page, `${name}, phone`);
+	if (dir) await page.screenshot({ path: `${dir}/${name}-phone.png`, fullPage: true });
 	await page.setViewportSize(size);
 	await page.evaluate(() => document.documentElement.removeAttribute('data-theme'));
 }

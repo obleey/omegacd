@@ -125,7 +125,7 @@
 
 </script>
 
-{#snippet loading(what: string)}<p class="muted small" aria-busy="true" aria-label="Loading {what}"><span class="skel" style="display: block; height: 2.2rem"></span></p>{/snippet}
+{#snippet loading(what: string)}<p class="muted small" role="status" aria-busy="true" aria-label="Loading {what}"><span class="skel" style="display: block; height: 2.2rem"></span></p>{/snippet}
 
 <svelte:head><title>Settings · OmegaCD</title></svelte:head>
 
@@ -365,7 +365,7 @@
 	.sub { margin: 0.15rem 0 1.2rem; }
 	section { margin-bottom: 1.2rem; }
 	h2 { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.75rem; } /* one heading-to-text spacing in every card */
-	.hicon { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; color: var(--accent); background: color-mix(in srgb, var(--accent) 13%, transparent); }
+	.hicon { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; color: var(--accent-text); background: color-mix(in srgb, var(--accent) 13%, transparent); }
 	form h3 { padding-top: 1rem; border-top: 1px dashed var(--border); }
 	tbody tr:hover { background: color-mix(in srgb, var(--surface0) 35%, transparent); }
 	section > p { margin: 0 0 0.8rem; }
@@ -380,9 +380,9 @@
 	.src { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.35rem 1rem; margin: 0 0 0.8rem; font-size: 0.9rem; }
 	.src dt { color: var(--subtext0); }
 	.src dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-	.ok { color: var(--green); }
-	.bad { color: var(--red); }
-	.warn { color: var(--yellow); display: flex; align-items: center; gap: 0.4rem; }
+	.ok { color: var(--green-text); }
+	.bad { color: var(--red-text); }
+	.warn { color: var(--yellow-text); display: flex; align-items: center; gap: 0.4rem; }
 	.hosts { border: 0; padding: 0; margin: 0 0 0.8rem; display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; align-items: center; }
 	.hosts legend { padding: 0; margin-bottom: 0.3rem; color: var(--subtext0); width: 100%; }
 	.hosts label { display: inline-flex; align-items: center; gap: 0.35rem; }

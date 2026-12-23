@@ -21,10 +21,10 @@
 
 <style>
 	.slot { display: inline-flex; min-width: 0; }
-	.note { display: inline-flex; align-items: center; gap: 0.3rem; font-size: 0.74rem; font-weight: 550; color: var(--c); white-space: nowrap; animation: hold 2.6s ease forwards; }
-	.green { --c: var(--green); }
-	.yellow { --c: var(--yellow); }
-	.blue { --c: var(--blue); }
+	.note { display: inline-flex; align-items: center; gap: 0.3rem; font-size: 0.74rem; font-weight: 550; color: var(--ct); white-space: nowrap; animation: hold 2.6s ease forwards; }
+	.green { --c: var(--green); --ct: var(--green-text); }
+	.yellow { --c: var(--yellow); --ct: var(--yellow-text); }
+	.blue { --c: var(--blue); --ct: var(--blue-text); }
 	/* fade out at the end of its life; the store removes it afterwards */
 	@keyframes hold { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
 	@media (prefers-reduced-motion: reduce) { .note { animation: none; } }

@@ -119,7 +119,7 @@
 	/* the name link covers the tile; buttons sit above it */
 	.stretch::after { content: ''; position: absolute; inset: 0; z-index: 1; }
 	.parent { position: relative; z-index: 2; margin-left: auto; color: var(--subtext0); white-space: nowrap; }
-	.parent:hover { color: var(--accent); }
+	.parent:hover { color: var(--accent-text); }
 	.stretch:focus-visible { outline: none; }
 	.stretch:focus-visible::after { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--radius-lg); }
 	.status { display: flex; gap: 0.4rem; flex-wrap: wrap; align-items: center; }

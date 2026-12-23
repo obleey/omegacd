@@ -82,7 +82,7 @@
 {:else if live.me}
 	<div class="shell">
 		<aside>
-			<a class="brand" href="/"><Logo size={30} /><span>OmegaCD</span></a>
+			<a class="brand" href="/" aria-label="OmegaCD"><Logo size={30} /><span>OmegaCD</span></a><!-- its name when a phone hides the text -->
 			<nav aria-label="Main">
 				{#each nav as n (n.href)}
 					<a href={n.href} aria-current={n.match(page.url.pathname) ? 'page' : undefined}
@@ -125,12 +125,12 @@
 	nav { display: grid; gap: 3px; }
 	nav a { display: flex; align-items: center; gap: 0.65rem; color: var(--subtext1); padding: 0.5rem 0.7rem; border-radius: var(--radius); font-weight: 520; transition: background-color 0.15s, color 0.15s; position: relative; }
 	nav a:hover { background: color-mix(in srgb, var(--surface0) 60%, transparent); text-decoration: none; color: var(--text); }
-	nav a[aria-current='page'] { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
+	nav a[aria-current='page'] { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent-text); }
 	nav a[aria-current='page']::before { content: ''; position: absolute; left: -0.8rem; top: 20%; bottom: 20%; width: 3px; border-radius: 0 3px 3px 0; background: var(--accent); }
 	.foot { margin-top: 0; display: flex; align-items: center; gap: 0.3rem; flex-wrap: wrap; padding-top: 0.7rem; border-top: 1px solid var(--border); }
-	.conn { display: flex; align-items: center; gap: 0.5rem; color: var(--overlay1); padding: 0.3rem 0.5rem; width: 100%; }
+	.conn { display: flex; align-items: center; gap: 0.5rem; color: var(--subtext0); padding: 0.3rem 0.5rem; width: 100%; }
 	.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--overlay0); position: relative; flex: none; }
-	.conn.on { color: var(--green); }
+	.conn.on { color: var(--green-text); }
 	.conn.on .dot { background: var(--green); }
 	.conn.on .dot::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: var(--green); animation: ping 2s var(--ease) infinite; }
 	@keyframes ping { 0% { transform: scale(1); opacity: 0.6; } 80%, 100% { transform: scale(2.8); opacity: 0; } }
@@ -161,5 +161,5 @@
 		nav a span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 	}
 	.ver { margin-top: auto; padding: 0 0.6rem 0.4rem; }
-	.lost { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; padding: 0.55rem 1.2rem; background: color-mix(in srgb, var(--yellow) 16%, var(--base)); color: var(--yellow); border-bottom: 1px solid color-mix(in srgb, var(--yellow) 40%, transparent); font-weight: 550; font-size: 0.88rem; }
+	.lost { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; padding: 0.55rem 1.2rem; background: color-mix(in srgb, var(--yellow) 16%, var(--base)); color: var(--yellow-text); border-bottom: 1px solid color-mix(in srgb, var(--yellow) 40%, transparent); font-weight: 550; font-size: 0.88rem; }
 </style>

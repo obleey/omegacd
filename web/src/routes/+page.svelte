@@ -177,7 +177,7 @@
 {#if error}<LoadError message={error} retry={load} />{/if}
 
 {#if !live.loaded && !error}
-	<div class="tiles" aria-busy="true" aria-label="Loading Applications">
+	<div class="tiles" role="status" aria-busy="true" aria-label="Loading Applications">
 		{#each [0, 1, 2, 3, 4, 5] as i (i)}
 			<div class="card skel-tile">
 				<span class="skel" style="width: 55%; height: 18px"></span>
@@ -315,7 +315,7 @@
 	.head { display: flex; gap: 0.7rem; align-items: center; flex-wrap: wrap; margin-bottom: 1.1rem; }
 	.sub { margin: 0.15rem 0 0; }
 	.search { position: relative; width: 280px; max-width: 100%; }
-	.search :global(.icon) { position: absolute; left: 0.65rem; top: 50%; transform: translateY(-50%); color: var(--overlay1); pointer-events: none; }
+	.search :global(.icon) { position: absolute; left: 0.65rem; top: 50%; transform: translateY(-50%); color: var(--subtext0); pointer-events: none; }
 	.search input { padding-left: 2.1rem; background: var(--card); }
 	.summary { display: flex; flex-wrap: wrap; gap: 0.6rem 1.4rem; align-items: center; padding: 0.6rem 0.8rem; margin-bottom: 1.2rem; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow); }
 	.sgroup { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
