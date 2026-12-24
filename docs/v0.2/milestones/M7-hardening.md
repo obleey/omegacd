@@ -129,14 +129,14 @@ for a proxy on another machine too (83, Q508); `https-modes` checks a trusted pr
 **Done when:** every row of that checklist is run and recorded in TESTING.md with what was found and fixed.
 
 ### M7-05 · Documentation
-**Status:** todo
+**Status:** in progress (feat/m7-05-docs, PR #218): row 1, a fresh install from the README alone, on the next rc (Q545)
 **Depends on:** M7-03
 
 README rewritten for v0.2 (concepts, install modes, Agents, Source Server, proxies, security model, upgrade note:
 reinstall from v0.1), TESTING.md, ROADMAP.md, SECURITY.md (trust boundaries), ADRs final, screenshots. The Agent's
 support table (Q61: Agents on Debian/Ubuntu, amd64 and arm64; the RHEL family after v0.2; macOS for development only), the
 work dir in RAM vs on disk (where decrypted secrets live, what a reboot does, Q19/Q59) and the file modes of decrypted
-secrets per engine (Q58) get their own section, from the draft [user-ids.md](../user-ids.md): rootful vs rootless,
+secrets per engine (Q58) get their own section, from the draft user-ids.md (now the README's [Engines, users and files](../../../README.md#engines-users-and-files)): rootful vs rootless,
 who owns which files, data folders and `chown`, the "user 1000" convention, choosing an engine.
 
 Found on 2026-11-23: the security model says plainly that access to a rootful Docker socket is root on that Host. The
@@ -204,6 +204,8 @@ pass with a fresh context), against SECURITY.md's trust boundaries:
   secret in logs, API or UI; repository and registry credentials sealed at rest.
 - **Engine access:** the Docker socket (M7-05's note), bind mounts and paths from Git (`../`, symlinks, absolute paths),
   `omegacd import` reading the Host.
+  Found in M7-05 (Q546, issue #217): a compromised Control Plane can deploy a container that bind-mounts the Agent's
+  state dir and reads its Host Key, on every engine; the review chooses the mitigation and #217 builds it.
 - **Supply chain:** dependencies (`govulncheck`, `pnpm audit`), the image and its base, the release's checksums,
   `install.sh`.
 
