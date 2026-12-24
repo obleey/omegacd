@@ -207,6 +207,9 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// logsOpenAfter is how long a log stream waits for its first line or error before it opens anyway (Q547).
+const logsOpenAfter = 2 * time.Second
+
 func (s *server) logs(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	tail, err := strconv.Atoi(q.Get("tail"))
@@ -218,24 +221,58 @@ func (s *server) logs(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	s.sessionWatch(ctx, r, cancel)
 	pr, pw := io.Pipe()
-	defer pr.Close()
 	go func() {
 		pw.CloseWithError(s.Controller.Logs(ctx, r.PathValue("name"), r.PathValue("container"), follow, tail, pw))
 	}()
-
-	var rc *http.ResponseController
-	sc := bufio.NewScanner(pr)
-	sc.Buffer(make([]byte, 64<<10), 1<<20)
-	for sc.Scan() {
-		if rc == nil {
-			rc = sse(w)
+	lines := make(chan string)
+	var scanErr error // set before lines closes
+	go func() {
+		defer close(lines)
+		sc := bufio.NewScanner(pr)
+		sc.Buffer(make([]byte, 64<<10), 1<<20)
+		for sc.Scan() {
+			lines <- strings.TrimRight(sc.Text(), "\r")
 		}
-		fmt.Fprintf(w, "event: log\ndata: %s\n\n", strings.TrimRight(sc.Text(), "\r"))
-		if rc.Flush() != nil {
-			return
+		scanErr = sc.Err()
+	}()
+	defer func() { // the closed pipe ends the scanner; what it still sends is dropped
+		pr.Close()
+		for range lines {
+		}
+	}()
+
+	// The stream opens with its first line, so that a quick failure still gets its status code; a followed container
+	// that prints nothing gets it opened after a while anyway, or the browser shows it as connecting for good (Q547).
+	var rc *http.ResponseController
+	var open <-chan time.Time
+	if follow {
+		open = time.After(logsOpenAfter)
+	}
+stream:
+	for {
+		select {
+		case l, ok := <-lines:
+			if !ok {
+				break stream
+			}
+			if rc == nil {
+				rc = sse(w)
+			}
+			fmt.Fprintf(w, "event: log\ndata: %s\n\n", l)
+			if rc.Flush() != nil {
+				return
+			}
+		case <-open:
+			if rc == nil {
+				s.Log.DebugContext(ctx, "log stream opened before its first line", "app", r.PathValue("name"), "container", r.PathValue("container"))
+				rc = sse(w)
+				if rc.Flush() != nil {
+					return
+				}
+			}
 		}
 	}
-	err = sc.Err()
+	err = scanErr
 	if rc == nil {
 		if err != nil && ctx.Err() == nil {
 			writeError(w, err) // nothing streamed yet, so a proper status code is still possible

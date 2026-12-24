@@ -200,6 +200,7 @@ type fakeController struct {
 	syncErr    error    // Sync fails with it
 	listErr    error    // ListApps fails with it
 	logLines   []string // what Logs writes
+	logHold    bool     // Logs then waits for the viewer to go
 	logErr     error    // and fails with after
 	lastDelete [2]bool  // cascade, volumes
 }
