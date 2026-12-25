@@ -19,6 +19,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -562,6 +563,40 @@ func TestMustChangePassword(t *testing.T) {
 	e.expect("POST", "/api/auth/password", changeBody("wrong", newPassword), 400)
 	e.expect("POST", "/api/auth/password", changeBody(adminPassword, newPassword), 204)
 	e.expect("GET", "/api/apps", "", 200)
+}
+
+// Every route in api.go: a path parameter that decodes to "../.." must not make a route public, nor skip the
+// password change, whatever the path cleans to.
+func TestAuthByRouteNotPath(t *testing.T) {
+	src, err := os.ReadFile("api.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	routes := regexp.MustCompile(`mux\.HandleFunc?\("(GET|POST|PUT|DELETE) (/api/[^"]*\{[^"]*)"`).FindAllStringSubmatch(string(src), -1)
+	if len(routes) < 20 {
+		t.Fatalf("found only %d routes with a parameter in api.go", len(routes))
+	}
+	param := regexp.MustCompile(`\{[^}]+\}`)
+	up := "x%2F..%2F..%2F..%2F..%2F..%2F.."
+	toAuth := "x%2F..%2F..%2F..%2F..%2Fapi%2Fauth%2Fme" // cleans to /api/auth/me, exempt from the password change
+	e := newEnv(t, true)
+	for _, r := range routes {
+		if strings.HasPrefix(r[2], "/api/webhooks/") {
+			continue // public by design
+		}
+		if code, b := e.do(r[1], param.ReplaceAllString(r[2], up), "{}"); code != 401 {
+			t.Errorf("no session: %s %s answered %d %s", r[1], r[2], code, b)
+		}
+	}
+	e.expect("POST", "/api/auth/login", loginBody(), 200)
+	for _, r := range routes {
+		if strings.HasPrefix(r[2], "/api/webhooks/") {
+			continue
+		}
+		if code, b := e.do(r[1], param.ReplaceAllString(r[2], toAuth), "{}"); code != 403 {
+			t.Errorf("password change due: %s %s answered %d %s", r[1], r[2], code, b)
+		}
+	}
 }
 
 func TestPasswordChangeRevokesOtherSessions(t *testing.T) {
@@ -1186,6 +1221,9 @@ func TestEncryptionKeysAPI(t *testing.T) {
 		}
 	}
 	if b := e.expect("PUT", "/api/settings/encryption-keys/%20", `{"recipient":"`+pub+`","allHosts":true}`, 400); !strings.Contains(b, "needs a name") {
+		t.Error(b)
+	}
+	if b := e.expect("PUT", "/api/settings/encryption-keys/ana%2F..", `{"recipient":"`+pub+`","allHosts":true}`, 400); !strings.Contains(b, "lowercase letters") {
 		t.Error(b)
 	}
 	e.store.breaks("SaveEncryptionKey", fmt.Errorf("%w: that's the Host Key of web", domain.ErrInvalid))

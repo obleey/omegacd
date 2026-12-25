@@ -645,6 +645,9 @@ func (s *server) saveEncryptionKey(w http.ResponseWriter, r *http.Request) {
 		err = fmt.Errorf("%w: a key needs a name, such as whose laptop it is", domain.ErrInvalid)
 	}
 	if err == nil {
+		err = domain.CheckName(k.Name)
+	}
+	if err == nil {
 		k.Recipient, k.AllHosts, k.Hosts = strings.TrimSpace(req.Recipient), req.AllHosts, req.Hosts
 		if _, perr := age.ParseX25519Recipient(k.Recipient); perr != nil {
 			err = fmt.Errorf("%w: that is not an age public key (age1…): send the public half, never the private key", domain.ErrInvalid) // not echoed: it may be the private one

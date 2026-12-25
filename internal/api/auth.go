@@ -137,9 +137,18 @@ func sessionHash(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (s *server) auth(next http.Handler) http.Handler {
+func (s *server) auth(mux *http.ServeMux) http.Handler {
+	next := http.Handler(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		p := path.Clean(r.URL.Path)
+		// Decided by the route the mux will serve, not the path: a parameter can hold an escaped "../" that cleans
+		// the path into a public one while the mux still serves the parameterised route.
+		_, p := mux.Handler(r)
+		if _, after, ok := strings.Cut(p, " "); ok {
+			p = after
+		}
+		if p == "/" || p == "" { // the UI, or no route at all: by the path, as no API handler runs
+			p = path.Clean(r.URL.Path)
+		}
 		if isPublic(p) {
 			next.ServeHTTP(w, r)
 			return

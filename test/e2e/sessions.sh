@@ -39,6 +39,8 @@ check "a user's requests keep the session past sessionIdle (Q429)" '[ "$codes" =
 while [ $(( $(date +%s) - t0 )) -lt 9 ]; do get -H 'X-Omegacd-Active: 1' >/dev/null; sleep 1; done
 check "and it ends at sessionMax after its login, active or not (Q430)" '[ "$(get -H "X-Omegacd-Active: 1")" = 401 ]'
 check "an API token isn't affected" '[ "$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $OMEGACD_TOKEN" $API/apps)" = 200 ]'
+check "a path parameter that decodes to ../ doesn't skip the login" \
+  '[ "$(curl -s --path-as-is -o /dev/null -w "%{http_code}" -X PUT -d "{}" "$API/settings/encryption-keys/x%2F..%2F..%2F..%2F..")" = 401 ]'
 check "no password or token in the log (Q62)" '! grep -qF -e "$ADMIN_PW" -e "$OMEGACD_TOKEN" "$T/server.log"'
 
 [ $fail -eq 0 ] && echo "ALL PASSED" || tail -20 "$T/server.log"
