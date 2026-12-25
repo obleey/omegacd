@@ -498,7 +498,7 @@ func TestKeyRotationAndLock(t *testing.T) {
 	if h, err := s.HostBySigningKey(ctx, []byte("key-2")); err != nil || h.Name != "web" {
 		t.Fatalf("by the new key: %+v %v", h, err)
 	}
-	_, err = s.HostBySigningKey(ctx, []byte("key-1")) // a copy of the old key, the reason to rotate, is refused at once
+	_, err = s.HostBySigningKey(ctx, []byte("key-1")) // a rotated-away key is refused at once
 	wantErr(t, err, domain.ErrNotFound)
 	if h, _ := s.GetHost(ctx, "web"); h.Fingerprint != domain.Fingerprint([]byte("key-2")) {
 		t.Fatalf("shows %s, want the new key", h.Fingerprint)

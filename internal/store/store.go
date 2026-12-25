@@ -716,7 +716,7 @@ func (s *Store) RotateSigningKey(ctx context.Context, host string, old, next []b
 	if len(next) == 0 {
 		return fmt.Errorf("%w: no new key", domain.ErrInvalid)
 	}
-	// the old key is gone at once: a copy of it, the reason to rotate, must not take the Host back (an Agent that
+	// a rotated-away key is refused at once (an Agent that
 	// didn't finish its rotation tries the new key first)
 	err := affected(s.w.ExecContext(ctx, `UPDATE hosts SET previous_signing_key = NULL, signing_key = ?
 		WHERE name = ? AND signing_key = ?`, next, host, old))

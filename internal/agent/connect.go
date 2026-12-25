@@ -85,6 +85,13 @@ func rotate(path string) (ed25519.PrivateKey, error) {
 	return newSigningKey(path)
 }
 
+// removeNext removes a rotation's new key the Control Plane doesn't have.
+func (ag *Agent) removeNext(keyPath string) {
+	if err := os.Remove(keyPath + ".next"); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		ag.log.Error("remove the key of a rotation the Control Plane doesn't have", "path", keyPath+".next", "err", err)
+	}
+}
+
 // TrustCA is an HTTP client trusting the PEM certificates in file besides the system's (OMEGACD_AGENT_CA_FILE).
 func TrustCA(file string) (*http.Client, error) {
 	pem, err := os.ReadFile(file)
@@ -169,7 +176,9 @@ func (ag *Agent) serve(ctx context.Context, conn *wire.Conn, c *Connection) erro
 					Invite: c.Invite, AgeRecipient: c.AgeRecipient}}})
 			}
 			key := c.Key
-			if nk, err := readSigningKey(c.KeyPath + ".next"); err == nil {
+			nk, err := readSigningKey(c.KeyPath + ".next")
+			switch {
+			case err == nil:
 				hadNext = true
 				if c.nextRefused {
 					ag.log.Debug("an unfinished key rotation's key was refused: trying the old one", "path", c.KeyPath+".next")
@@ -178,6 +187,9 @@ func (ag *Agent) serve(ctx context.Context, conn *wire.Conn, c *Connection) erro
 					ag.log.Debug("an unfinished key rotation: trying its new key first", "path", c.KeyPath+".next")
 				}
 				c.nextRefused = !c.nextRefused // the other key at the next connection, until one is taken
+			case !errors.Is(err, fs.ErrNotExist): // half written before a stop, or opened up: no key to try
+				ag.log.Warn("an unfinished key rotation's key can't be used: removed, the old key tried", "err", err)
+				ag.removeNext(c.KeyPath)
 			}
 			sig := ed25519.Sign(key, append([]byte(agents.ChallengePrefix), e.GetChallenge().Nonce...))
 			out = append(out, &agentv1.Envelope{Body: &agentv1.Envelope_ChallengeResponse{ChallengeResponse: &agentv1.ChallengeResponse{
@@ -190,6 +202,12 @@ func (ag *Agent) serve(ctx context.Context, conn *wire.Conn, c *Connection) erro
 		case e.GetRotateKey() != nil:
 			if rotation != 0 {
 				ag.log.Debug("key rotation asked again while one waits for its answer: ignored")
+				continue
+			}
+			if _, err := os.Stat(c.KeyPath + ".next"); err == nil {
+				// that key may be the one the Control Plane has: a new rotation would write over it
+				ag.log.Error("key rotation refused: the last one isn't finished; the next connection finishes it",
+					"path", c.KeyPath+".next")
 				continue
 			}
 			var err error
@@ -208,16 +226,15 @@ func (ag *Agent) serve(ctx context.Context, conn *wire.Conn, c *Connection) erro
 			rotation = 0
 			if e.GetError() != nil {
 				ag.log.Error("the Control Plane refused the new signing key; the old one stays", "err", e.GetError().Message)
-				os.Remove(c.KeyPath + ".next")
+				ag.removeNext(c.KeyPath)
 				continue
 			}
-			// the Control Plane has the new key, and the old one until the Agent authenticates with the new
+			c.Key = next // the Control Plane has only the new key now, whether or not the file below is replaced
 			if err := os.Rename(c.KeyPath+".next", c.KeyPath); err != nil {
 				ag.log.Error("key rotation: the new key couldn't replace the old one; the next connection tries it first",
 					"err", err)
 				continue
 			}
-			c.Key = next
 			ag.log.Info("signing key rotated", "fingerprint", e.GetEnrollmentStatus().GetFingerprint())
 		case e.GetOutboxAck() != nil:
 			if err := ag.db.Ack(ctx, e.GetOutboxAck().Seq); err != nil {
@@ -228,13 +245,15 @@ func (ag *Agent) serve(ctx context.Context, conn *wire.Conn, c *Connection) erro
 			if hadNext { // the key the Control Plane took decides the unfinished rotation
 				hadNext, c.nextRefused = false, false
 				if pending != nil {
-					if err := os.Rename(c.KeyPath+".next", c.KeyPath); err != nil {
-						return fmt.Errorf("finish the key rotation the Control Plane took: %w", err)
-					}
 					c.Key = pending
-					ag.log.Info("signing key rotated: the Control Plane had the new key", "fingerprint", s.GetFingerprint())
+					if err := os.Rename(c.KeyPath+".next", c.KeyPath); err != nil {
+						ag.log.Error("the Control Plane has the unfinished rotation's new key, which couldn't replace the old "+
+							"one; the next connection tries it first", "err", err)
+					} else {
+						ag.log.Info("signing key rotated: the Control Plane had the new key", "fingerprint", s.GetFingerprint())
+					}
 				} else {
-					os.Remove(c.KeyPath + ".next")
+					ag.removeNext(c.KeyPath)
 					ag.log.Info("the Control Plane kept the old signing key: the unfinished rotation's new key removed")
 				}
 				pending = nil

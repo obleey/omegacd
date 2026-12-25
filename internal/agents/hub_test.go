@@ -541,7 +541,7 @@ func TestRotation(t *testing.T) {
 	for h.session("web") != nil {
 		time.Sleep(10 * time.Millisecond)
 	}
-	// a copy of the old key, connecting first, is refused at once: it must not take the Host back
+	// a rotated-away key is refused at once
 	_, e := agent(t, url, old, "", nil)
 	refused(t, e, "no Host has the key")
 	if _, e := agent(t, url, nextKey, "", nil); !e.GetEnrollmentStatus().GetApproved() {
@@ -999,7 +999,7 @@ func TestProgressAndRemovalFromOutbox(t *testing.T) {
 	}
 }
 
-// An Agent not approved yet is heard only once it is: until then a leaked invite gets it nothing and changes nothing.
+// An Agent not approved yet is heard only once it is: until then nothing it says counts.
 func TestUnapprovedAgentNotHeard(t *testing.T) {
 	h, st, url := newHub(t)
 	ctx := t.Context()

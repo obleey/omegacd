@@ -199,6 +199,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(ctx, c, 0, err)
 		return
 	}
+	c.ResetReadLimit() // admitted: a Desired State, a blob's chunks
 	s := &session{conn: c, at: at, approved: make(chan struct{}), key: key,
 		deploys: map[uint64]chan *agentv1.SyncOperationReport{}, removes: map[uint64]chan *agentv1.AppRemoved{}, logs: map[uint64]chan *agentv1.LogChunk{},
 		diffs: map[uint64]chan *agentv1.DiffResult{}, imports: map[uint64]importWait{}, version: hello.AgentVersion, sent: map[uint64]*agentv1.DesiredState{}, files: map[string]bool{}}
@@ -250,7 +251,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		select {
 		case <-s.approved:
-		default: // nothing an Agent says counts before an admin approved it: a leaked invite gets it nothing (Q28)
+		default: // nothing an Agent says counts before an admin approved it (Q28)
 			h.log.DebugContext(ctx, "an envelope from an Agent not approved yet: ignored", "id", e.Id, "body", fmt.Sprintf("%T", e.Body))
 			continue
 		}
@@ -328,8 +329,12 @@ type clientIPKey struct{}
 // ownApp reports whether app is one of host's Applications: an Agent speaks only for its own (Q28).
 func (h *Hub) ownApp(ctx context.Context, host, app string) bool {
 	a, err := h.store.GetApp(ctx, app)
+	if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		h.log.ErrorContext(ctx, "look up the Application an Agent reports on", "app", app, "err", err)
+		return false
+	}
 	if err != nil || a.Host != host {
-		h.log.DebugContext(ctx, "an Agent's word on an Application not of its Host: ignored", "app", app, "err", err)
+		h.log.DebugContext(ctx, "an Agent's word on an Application not of its Host: ignored", "app", app)
 		return false
 	}
 	return true
@@ -523,8 +528,7 @@ func (h *Hub) authenticate(ctx context.Context, c *wire.Conn) (domain.Host, []by
 	// sends queue: a closed connection is the Recv's below to report
 	c.Send(ctx, &agentv1.Envelope{Body: &agentv1.Envelope_Challenge{Challenge: &agentv1.Challenge{Nonce: nonce, ControlPlane: cp}}})
 	// before the challenge is answered anyone may be talking: a few small frames, not 8 MiB ones
-	c.SetReadLimit(preAuthFrame)
-	defer c.SetReadLimit(0)
+	c.SetReadLimit(preAuthFrame) // lifted once the connection is admitted
 	var enroll *agentv1.Enroll
 	var hello *agentv1.Hello
 	for frames := 1; ; frames++ {

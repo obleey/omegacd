@@ -107,7 +107,7 @@ check "an Application without a Host is refused: there is no default (Q104)" '[ 
 
 # M3-03: rotation, locking, revocation
 KEY=$T/web/.local/share/omegacd-agent/signing.key
-cp -Rp "$T/web" "$T/stale" # a copy of the state dir, the key in it about to be rotated away
+cp -Rp "$T/web" "$T/stale" # the state dir with the key about to be rotated away
 out=$("$BIN" host rotate web 2>&1); rc=$?
 NEWFP=$(echo "$out" | grep -o 'SHA256:[A-Za-z0-9+/]*')
 check "host rotate: the Agent makes a new key, its fingerprint printed" '[ $rc -eq 0 ] && [ -n "$NEWFP" ] && [ "$NEWFP" != "$FP" ]'
@@ -115,7 +115,7 @@ check "the Agent switched to it, on the same connection" 'waitfor "$T/web.log" "
 check "the key file is the new key, owner-only" 'grep -qF "# fingerprint: $NEWFP" "$KEY" && [ "$(ls -l "$KEY" | cut -c1-10)" = -rw------- ]'
 check "the Control Plane shows the new fingerprint, still approved" '"$BIN" host list | grep -qF "approved $NEWFP"'
 agent stale
-check "a copy of the old key is refused at once, the Host not taken back" \
+check "a rotated-away key is refused, the Host keeps the new one" \
   'waitfor "$T/stale.log" "no Host has the key" && "$BIN" host list | grep -qF "approved $NEWFP"'
 kill $PID_stale; wait $PID_stale 2>/dev/null
 kill $PID_web; wait $PID_web 2>/dev/null; : > "$T/web.log"

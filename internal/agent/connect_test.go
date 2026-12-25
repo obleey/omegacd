@@ -208,6 +208,48 @@ func TestUnfinishedRotation(t *testing.T) {
 	if _, err := os.Stat(path + ".next"); err == nil {
 		t.Fatal("the refused key left behind")
 	}
+
+	// a rotation's key that can't be read (half written): removed, the old key used
+	os.WriteFile(path+".next", []byte("half a rotation"), 0o600)
+	log, stop = connect("")
+	waitLog(t, log, "an unfinished key rotation's key can't be used: removed, the old key tried")
+	waitLog(t, log, "connected to the Control Plane, approved")
+	stop()
+	if _, err := os.Stat(path + ".next"); err == nil {
+		t.Fatal("the unreadable key left behind")
+	}
+
+	// the Control Plane took the new key, and the file can't be replaced: the key is used, the file tried again
+	// next time, and no new rotation writes over it meanwhile
+	next2, _ := rotate(path + ".next")
+	if err := st.RotateSigningKey(ctx, "web", next.Public().(ed25519.PublicKey), next2.Public().(ed25519.PublicKey)); err != nil {
+		t.Fatal(err)
+	}
+	key, _ := SigningKey(dir)
+	os.Remove(path)
+	os.MkdirAll(filepath.Join(path, "in-the-way"), 0o700) // a rename over a folder that isn't empty fails
+	var l2 logging.Buffer
+	lg, _ := logging.New(&l2, "info", "text")
+	cctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go New(nil, nil, nil, nil, nil, lg).Connect(cctx, Connection{URL: srv.URL, Key: key, KeyPath: path, AgeRecipient: testRecipient})
+	waitLog(t, &l2, "the Control Plane has the unfinished rotation's new key, which couldn't replace the old one")
+	waitLog(t, &l2, "connected to the Control Plane, approved")
+	go hub.Rotate(cctx, "web")
+	waitLog(t, &l2, "key rotation refused: the last one isn't finished")
+	if _, err := os.Stat(path + ".next"); err != nil {
+		t.Fatal("the key the Control Plane has is gone")
+	}
+}
+
+// A rotation's key that can't be removed is logged.
+func TestRemoveNextFails(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "signing.key")
+	os.MkdirAll(filepath.Join(path+".next", "x"), 0o700) // a folder that isn't empty
+	var log logging.Buffer
+	l, _ := logging.New(&log, "info", "text")
+	New(nil, nil, nil, nil, nil, l).removeNext(path)
+	waitLog(t, &log, "remove the key of a rotation the Control Plane doesn't have")
 }
 
 // A key readable by others is refused (Q77); a rotation's new key waits for the next connection to decide it.

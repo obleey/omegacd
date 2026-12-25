@@ -95,6 +95,13 @@ func (f *faultyStore) ApplyAgentRemoval(ctx context.Context, host string, seq ui
 	return f.Store.ApplyAgentRemoval(ctx, host, seq, app)
 }
 
+func (f *faultyStore) GetApp(ctx context.Context, name string) (domain.Application, error) {
+	if w := f.get(); w.apply != nil {
+		return domain.Application{}, w.apply
+	}
+	return f.Store.GetApp(ctx, name)
+}
+
 func faultyHub(t *testing.T) (*Hub, *store.Store, string, *faultyStore) {
 	t.Helper()
 	var fs *faultyStore
@@ -247,6 +254,11 @@ func TestOutboxNotApplied(t *testing.T) {
 		Event: &agentv1.OutboxEntry_AppRemoved{AppRemoved: &agentv1.AppRemoved{App: "app"}}}}})
 	waitLog(t, logs, `level=ERROR msg="apply the agent's report" seq=1 err="database is locked" host=web`)
 	waitLog(t, logs, `level=ERROR msg="apply the agent's removal" seq=2 err="database is locked" host=web`)
+	h.Progress = func(context.Context, string, domain.ProgressEvent) {
+		t.Error("progress on an Application it couldn't look up")
+	}
+	c.Send(t.Context(), &agentv1.Envelope{Body: &agentv1.Envelope_SyncProgress{SyncProgress: &agentv1.SyncProgress{App: "app"}}})
+	waitLog(t, logs, `level=ERROR msg="look up the Application an Agent reports on" app=app err="database is locked" host=web`)
 }
 
 // Q153: the hub tells HostChanged of each change to a Host: its Agent's Hello, connecting and leaving, approval, a new
