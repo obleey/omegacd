@@ -158,6 +158,18 @@ check "an invalid name is refused" '[ $rc -ne 0 ] && "$BIN" host list | grep -q 
 
 check "host delete revokes the key: the live connection closes" '"$BIN" host delete web | grep -q "key is revoked" && waitfor "$T/web.log" "Host web was deleted and its key revoked" 70'
 
+# Q566: one address gets 16 connections authenticating at once; they hold the upgrade open, answering nothing
+ws() { curl -s -o /dev/null -w '%{http_code}' --max-time "$1" -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+  -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' http://127.0.0.1:18080/api/agents/v1/connect; }
+held=(); for _ in $(seq 16); do ws 8 >/dev/null & held+=($!); done
+sleep 1
+code=$(ws 3)
+check "a 17th connection authenticating from one address is refused, said in the log" \
+  '[ "$code" = 429 ] && grep -q "agent connection refused: too many authenticating from its address" "$T/server.log"'
+wait "${held[@]}"
+code=$(ws 1)
+check "once they ended, the address connects again" '[ "$code" = 101 ]'
+
 check "no invite in any log (Q62)" '! grep -qF "$INVITE" "$T/server.log" "$T/web.log" "$T/thief.log" "$T/stranger.log" "$T/clone.log"'
 check "no signing key in any log (Q62)" '! grep -qF "$(tail -1 "$KEY")" "$T/server.log" "$T/web.log" "$T/clone.log"'
 check "no password in the log (Q62)" '! grep -qF -e "$ADMIN_FIRST_PW" -e "$ADMIN_PW" "$T/server.log"'

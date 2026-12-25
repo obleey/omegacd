@@ -95,6 +95,8 @@ type Hub struct {
 
 	mu    sync.Mutex
 	conns map[string]*session // by Host
+	// connections still authenticating, by addressKey: anyone may open one, so one address gets a few (Q566)
+	authenticating map[string]int
 
 	// every connection's session, which Close waits for: a session ends recording its Agent leaving, in the store
 	sessions  sync.WaitGroup
@@ -136,7 +138,43 @@ type rotateReply struct {
 
 func New(store domain.Store, log *slog.Logger) *Hub {
 	return &Hub{store: store, log: cmp.Or(log, logging.Discard), now: time.Now, version: version.String(), conns: map[string]*session{},
-		closing: make(chan struct{})}
+		authenticating: map[string]int{}, closing: make(chan struct{})}
+}
+
+// maxAuthenticating is how many connections one address may have authenticating at once: an honest Agent takes
+// milliseconds, so many Agents behind one NAT reconnecting together stay well under it (Q566).
+const maxAuthenticating = 16
+
+// addressKey is what an address counts as: an IPv6 one by its /64, which one client usually holds whole.
+func addressKey(addr string) string {
+	ip, err := netip.ParseAddr(addr)
+	if err != nil {
+		return addr
+	}
+	ip = ip.Unmap()
+	if ip.Is4() {
+		return ip.String()
+	}
+	p, _ := ip.Prefix(64) // a valid IPv6 address always has one
+	return p.String()
+}
+
+// startAuthenticating takes one of addr's slots, if it has one free; done gives it back, once.
+func (h *Hub) startAuthenticating(addr string) (done func(), ok bool) {
+	k := addressKey(addr)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.authenticating[k] >= maxAuthenticating {
+		return nil, false
+	}
+	h.authenticating[k]++
+	return func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if h.authenticating[k]--; h.authenticating[k] == 0 {
+			delete(h.authenticating, k)
+		}
+	}, true
 }
 
 // changed tells HostChanged, if set, that host changed.
@@ -159,8 +197,16 @@ func (h *Hub) Close() {
 func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.sessions.Add(1)
 	defer h.sessions.Done()
+	addr := clientIP(r)
+	done, ok := h.startAuthenticating(addr)
+	if !ok {
+		h.log.Warn("agent connection refused: too many authenticating from its address", "remote", addr)
+		http.Error(w, "too many connections authenticating from this address", http.StatusTooManyRequests)
+		return
+	}
 	c, err := wire.Accept(w, r)
 	if err != nil {
+		done()
 		h.log.Warn("agent connection", "err", err)
 		return
 	}
@@ -173,8 +219,8 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	ctx := r.Context()
-	addr := clientIP(r)
 	host, key, hello, enrolled, err := h.authenticate(ctx, c)
+	done() // answered or refused: the slot is free for the next
 	if err == nil {
 		ctx = logging.With(ctx, "host", host.Name)
 		err = allowed(host, addr)

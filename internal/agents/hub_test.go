@@ -352,6 +352,61 @@ func TestPreAuthLimits(t *testing.T) {
 	}
 }
 
+// One address gets at most 16 connections authenticating at once (an IPv6 one by its /64); the rest are refused
+// before the upgrade, and an authenticated connection holds no slot.
+func TestAuthenticatingPerAddress(t *testing.T) {
+	h, st, url := newHub(t)
+	logs := logTo(h)
+	ctx := t.Context()
+	key := approvedAgent(t, h, st, url, "web")
+	c, e := agent(t, url, key, "", nil) // authenticated: no slot held
+	if !e.GetEnrollmentStatus().GetApproved() {
+		t.Fatalf("approved: %v", e)
+	}
+	defer c.Close()
+	var open []*wire.Conn
+	for range 16 {
+		c, err := wire.Dial(ctx, url, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		open = append(open, c)
+		c.Recv(ctx) // the challenge: it's authenticating
+	}
+	if _, err := wire.Dial(ctx, url, nil); err == nil {
+		t.Fatal("a 17th connection authenticating from one address served")
+	}
+	waitLog(t, logs, `msg="agent connection refused: too many authenticating from its address" remote=127.0.0.1`)
+	open[0].Close()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		c, err := wire.Dial(ctx, url, nil)
+		if err == nil {
+			c.Close()
+			break // a slot freed
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no slot after one closed")
+		}
+	}
+	for _, c := range open[1:] {
+		c.Close()
+	}
+}
+
+func TestAddressKey(t *testing.T) {
+	for in, want := range map[string]string{
+		"127.0.0.1":             "127.0.0.1",
+		"2001:db8:1:2:3::1":     "2001:db8:1:2::/64",
+		"2001:db8:1:2:ffff::9":  "2001:db8:1:2::/64",
+		"::ffff:10.0.0.1":       "10.0.0.1",
+		"not an address at all": "not an address at all",
+	} {
+		if got := addressKey(in); got != want {
+			t.Errorf("%s: %s, want %s", in, got, want)
+		}
+	}
+}
+
 // approvedAgent enrolls a key for host, approved, and returns it.
 func approvedAgent(t *testing.T, h *Hub, st *store.Store, url, host string) ed25519.PrivateKey {
 	t.Helper()
