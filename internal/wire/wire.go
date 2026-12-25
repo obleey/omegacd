@@ -51,6 +51,14 @@ func newConn(ws *websocket.Conn, ping time.Duration) *Conn {
 	return c
 }
 
+// SetReadLimit bounds the frames read from now on to n bytes; 0: the most any frame may be.
+func (c *Conn) SetReadLimit(n int64) {
+	if n == 0 {
+		n = maxFrame
+	}
+	c.ws.SetReadLimit(n)
+}
+
 // Accept upgrades an HTTP request to a connection: the Control Plane's side.
 func Accept(w http.ResponseWriter, r *http.Request) (*Conn, error) {
 	ws, err := websocket.Accept(w, r, nil)

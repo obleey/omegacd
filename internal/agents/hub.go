@@ -48,6 +48,13 @@ var (
 	rotateTimeout = 30 * time.Second
 )
 
+// What a connection may send before it answered the challenge: anyone may open one, so a few small messages (an
+// Agent's Hello, Enroll and answer, or why it refused), not the 8 MiB frames an authenticated one may.
+const (
+	preAuthFrame  = 64 << 10
+	preAuthFrames = 4
+)
+
 // ErrNotApproved: the Host's Agent is connected but waits for approval; nothing is sent to it (Q28, Q74).
 var ErrNotApproved = errors.New("its Agent is not approved yet")
 
@@ -515,9 +522,15 @@ func (h *Hub) authenticate(ctx context.Context, c *wire.Conn) (domain.Host, []by
 	}
 	// sends queue: a closed connection is the Recv's below to report
 	c.Send(ctx, &agentv1.Envelope{Body: &agentv1.Envelope_Challenge{Challenge: &agentv1.Challenge{Nonce: nonce, ControlPlane: cp}}})
+	// before the challenge is answered anyone may be talking: a few small frames, not 8 MiB ones
+	c.SetReadLimit(preAuthFrame)
+	defer c.SetReadLimit(0)
 	var enroll *agentv1.Enroll
 	var hello *agentv1.Hello
-	for {
+	for frames := 1; ; frames++ {
+		if frames > preAuthFrames {
+			return domain.Host{}, nil, nil, false, fmt.Errorf("%w: more than %d messages before the challenge's answer", domain.ErrInvalid, preAuthFrames)
+		}
 		e, err := c.Recv(ctx)
 		if err != nil {
 			return domain.Host{}, nil, nil, false, err

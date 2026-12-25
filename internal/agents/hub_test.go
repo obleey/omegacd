@@ -320,6 +320,38 @@ func TestAuthTimeout(t *testing.T) {
 	}
 }
 
+// Before it answered the challenge a connection is anyone's: a big frame ends it, and so do more messages than an
+// Agent sends.
+func TestPreAuthLimits(t *testing.T) {
+	_, _, url := newHub(t)
+	ctx := t.Context()
+	dial := func() *wire.Conn {
+		c, err := wire.Dial(ctx, url, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		if e, _ := c.Recv(ctx); e.GetChallenge() == nil {
+			t.Fatalf("want the challenge, got %v", e)
+		}
+		return c
+	}
+	c := dial()
+	c.Send(ctx, &agentv1.Envelope{Body: &agentv1.Envelope_Hello{Hello: &agentv1.Hello{Hostname: strings.Repeat("x", 100<<10)}}})
+	for {
+		if _, err := c.Recv(ctx); err != nil {
+			break // closed: too big
+		}
+	}
+	c = dial()
+	for range 5 {
+		c.Send(ctx, &agentv1.Envelope{Body: &agentv1.Envelope_Hello{Hello: &agentv1.Hello{AgentVersion: "(devel)", ProtocolVersion: 1}}})
+	}
+	if e, _ := c.Recv(ctx); !strings.Contains(e.GetError().GetMessage(), "more than 4 messages before the challenge's answer") {
+		t.Fatalf("want refused, got %v", e)
+	}
+}
+
 // approvedAgent enrolls a key for host, approved, and returns it.
 func approvedAgent(t *testing.T, h *Hub, st *store.Store, url, host string) ed25519.PrivateKey {
 	t.Helper()
