@@ -598,7 +598,7 @@ type Store interface {
 	// Application rolled back with Auto-Sync off (Q25). Only Applications on that Host are touched.
 	ApplyAgentReport(ctx context.Context, host string, seq uint64, r AgentReport) (applied bool, err error)
 	// ApplyAgentRemoval applies an outbox entry seq saying app was removed: the Application, if on that Host and being
-	// deleted, leaves the Control Plane (Q83). Once, like ApplyAgentReport.
+	// deleted, leaves the Control Plane (Q83). Once, like ApplyAgentReport; applied only if it left.
 	ApplyAgentRemoval(ctx context.Context, host string, seq uint64, app string) (applied bool, err error)
 	// SetAppDeleting records that the Application is being deleted (Q83), how ("containers", "volumes" or "keep"),
 	// until its Agent confirms; "" clears it.

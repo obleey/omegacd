@@ -245,6 +245,12 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.log.InfoContext(ctx, "agent disconnected", "err", err)
 			return
 		}
+		select {
+		case <-s.approved:
+		default: // nothing an Agent says counts before an admin approved it: a leaked invite gets it nothing (Q28)
+			h.log.DebugContext(ctx, "an envelope from an Agent not approved yet: ignored", "id", e.Id, "body", fmt.Sprintf("%T", e.Body))
+			continue
+		}
 		switch {
 		case e.GetKeyRotation() != nil:
 			h.rotated(ctx, host.Name, s, e.Id, e.GetKeyRotation())
@@ -301,7 +307,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		case e.GetSyncProgress() != nil:
-			if p := e.GetSyncProgress(); h.Progress != nil {
+			if p := e.GetSyncProgress(); h.Progress != nil && h.ownApp(ctx, host.Name, p.App) {
 				h.Progress(ctx, p.App, domain.ProgressEvent{OpID: int64(p.Op), Resource: p.Resource, Status: p.Status, Text: p.Text})
 			}
 		case e.GetOutboxEntry() != nil:
@@ -315,6 +321,16 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 type clientIPKey struct{}
+
+// ownApp reports whether app is one of host's Applications: an Agent speaks only for its own (Q28).
+func (h *Hub) ownApp(ctx context.Context, host, app string) bool {
+	a, err := h.store.GetApp(ctx, app)
+	if err != nil || a.Host != host {
+		h.log.DebugContext(ctx, "an Agent's word on an Application not of its Host: ignored", "app", app, "err", err)
+		return false
+	}
+	return true
+}
 
 // WithClientIP gives the hub the client's address as the API worked it out: behind trusted proxies, from
 // X-Forwarded-For (OMEGACD_TRUSTED_PROXIES).

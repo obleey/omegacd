@@ -591,6 +591,13 @@ func TestApplyAgentReport(t *testing.T) {
 	if ops, _ := s.ListOps(ctx, "db"); len(ops) != 0 {
 		t.Fatalf("an Agent reported on another Host's Application: %+v", ops)
 	}
+	theirs, _ := s.CreateOp(ctx, domain.SyncOperation{App: "db", Revision: "r9"})
+	must(t, s.SetOpPhase(ctx, theirs, domain.OpWaiting, "waiting for Host other"))
+	_, err = s.ApplyAgentReport(ctx, "edge", 4, domain.AgentReport{App: "db", Trigger: "rollback", Phase: domain.OpSucceeded})
+	must(t, err)
+	if op, _ := s.GetOp(ctx, theirs); op.Phase != domain.OpWaiting {
+		t.Fatalf("another Host's rollback superseded this Host's Sync: %+v", op)
+	}
 	_, err = s.ApplyAgentReport(ctx, "nope", 1, domain.AgentReport{App: "web"})
 	wantErr(t, err, domain.ErrNotFound)
 }
@@ -621,7 +628,7 @@ func TestAgentRemoval(t *testing.T) {
 	for i, app := range []string{"db", "api"} { // not being deleted; another Host's (in seq order: a later seq goes first)
 		applied, err := s.ApplyAgentRemoval(ctx, "edge", uint64(i+1), app)
 		must(t, err)
-		if _, gerr := s.GetApp(ctx, app); !applied || gerr != nil {
+		if _, gerr := s.GetApp(ctx, app); applied || gerr != nil {
 			t.Fatalf("%s: applied %v, then %v", app, applied, gerr)
 		}
 	}

@@ -791,7 +791,7 @@ func (s *Store) ApplyAgentReport(ctx context.Context, host string, seq uint64, r
 		if err == nil && r.Trigger == "rollback" && r.Phase == domain.OpSucceeded {
 			// the rollback on the Host is the later, deliberate act: a Sync still waiting must not undo it on reconnect
 			_, err = tx.ExecContext(ctx, `UPDATE ops SET phase=?, message='superseded by a rollback on the Host', finished_at=?
-				WHERE app=? AND phase=?`, domain.OpSuperseded, at, r.App, domain.OpWaiting)
+				WHERE app=? AND phase=? AND app IN (SELECT name FROM apps WHERE host=?)`, domain.OpSuperseded, at, r.App, domain.OpWaiting, host)
 		}
 	}
 	if err != nil { // coverage: unreachable, statements after the first in a transaction that holds the write lock (_txlock=immediate) on a healthy SQLite
@@ -820,13 +820,15 @@ func (s *Store) ApplyAgentRemoval(ctx context.Context, host string, seq uint64, 
 	if seq <= last {
 		return false, nil
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM apps WHERE name = ? AND host = ? AND deleting <> ''`, app, host); err != nil { // coverage: unreachable, a healthy SQLite write
+	res, err := tx.ExecContext(ctx, `DELETE FROM apps WHERE name = ? AND host = ? AND deleting <> ''`, app, host)
+	if err != nil { // coverage: unreachable, a healthy SQLite write
 		return false, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE hosts SET outbox_seq = ? WHERE name = ?`, seq, host); err != nil { // coverage: unreachable, a healthy SQLite write
 		return false, err
 	}
-	return true, tx.Commit()
+	n, _ := res.RowsAffected() // SQLite always knows it
+	return n > 0, tx.Commit()  // an Application not on host, or not being deleted, isn't removed by its word
 }
 
 func (s *Store) SaveAgentStatus(ctx context.Context, host, app string, st domain.AgentStatus) error {

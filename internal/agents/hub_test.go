@@ -979,6 +979,72 @@ func TestProgressAndRemovalFromOutbox(t *testing.T) {
 	}
 }
 
+// An Agent not approved yet is heard only once it is: until then a leaked invite gets it nothing and changes nothing.
+func TestUnapprovedAgentNotHeard(t *testing.T) {
+	h, st, url := newHub(t)
+	ctx := t.Context()
+	progress := make(chan string, 4)
+	h.Progress = func(_ context.Context, app string, _ domain.ProgressEvent) { progress <- app }
+	invite, _ := st.CreateInvite(ctx, "web", time.Now().Add(time.Hour))
+	must(t, st.CreateApp(ctx, domain.Application{Name: "app", Host: "web", AutoSync: true}))
+	if _, err := st.SaveRegistryCredential(ctx, domain.RegistryCredential{Registry: "ghcr.io", Username: "u", Password: rand.Text()}); err != nil {
+		t.Fatal(err)
+	}
+	key := newKey()
+	c, _ := agent(t, url, key, invite, nil)
+	got := reading(c)
+	early := &agentv1.Envelope{Id: 7, Body: &agentv1.Envelope_RegistryAuthRequest{RegistryAuthRequest: &agentv1.RegistryAuthRequest{Registries: []string{"ghcr.io"}}}}
+	for _, e := range []*agentv1.Envelope{early,
+		{Body: &agentv1.Envelope_SyncProgress{SyncProgress: &agentv1.SyncProgress{App: "app", Op: 1, Status: "Pulling"}}},
+		{Body: &agentv1.Envelope_OutboxEntry{OutboxEntry: &agentv1.OutboxEntry{Seq: 1, Event: &agentv1.OutboxEntry_SyncOperationReport{
+			SyncOperationReport: &agentv1.SyncOperationReport{App: "app", Trigger: "rollback", Phase: string(domain.OpSucceeded)}}}}},
+	} {
+		c.Send(ctx, e)
+	}
+	must(t, h.Approve(ctx, "web", domain.Fingerprint(key.Public().(ed25519.PublicKey))))
+	late := &agentv1.Envelope{Id: 8, Body: &agentv1.Envelope_RegistryAuthRequest{RegistryAuthRequest: &agentv1.RegistryAuthRequest{Registries: []string{"ghcr.io"}}}}
+	c.Send(ctx, late)
+	for e := next(t, got); e.ReplyTo != late.Id; e = next(t, got) { // read in order: the early ones are behind it
+		if e.ReplyTo == early.Id || e.GetOutboxAck() != nil {
+			t.Fatalf("answered before its approval: %v", e)
+		}
+	}
+	a, _ := st.GetApp(ctx, "app")
+	if ops, _ := st.ListOps(ctx, "app"); len(ops) != 0 || a.RolledBack || len(progress) != 0 {
+		t.Fatalf("believed before its approval: ops %v, rolled back %v, progress %d", ops, a.RolledBack, len(progress))
+	}
+}
+
+// An Agent speaks only for its own Host's Applications: its progress and its removals of another's change nothing.
+func TestAgentSpeaksOnlyForItsHost(t *testing.T) {
+	h, st, url := newHub(t)
+	ctx := t.Context()
+	progress := make(chan string, 4)
+	h.Progress = func(_ context.Context, app string, _ domain.ProgressEvent) { progress <- app }
+	var removed atomic.Int32
+	h.Removed = func(context.Context, string, string) { removed.Add(1) }
+	approvedAgent(t, h, st, url, "victim")
+	key := approvedAgent(t, h, st, url, "web")
+	must(t, st.CreateApp(ctx, domain.Application{Name: "theirs", Host: "victim"}))
+	must(t, st.SetAppDeleting(ctx, "theirs", "volumes"))
+	must(t, st.CreateApp(ctx, domain.Application{Name: "mine", Host: "web"}))
+	c, _ := agent(t, url, key, "", nil)
+	got := reading(c)
+	c.Send(ctx, &agentv1.Envelope{Body: &agentv1.Envelope_SyncProgress{SyncProgress: &agentv1.SyncProgress{App: "theirs", Op: 1, Status: "Pulling"}}})
+	c.Send(ctx, &agentv1.Envelope{Body: &agentv1.Envelope_OutboxEntry{OutboxEntry: &agentv1.OutboxEntry{Seq: 1,
+		Event: &agentv1.OutboxEntry_AppRemoved{AppRemoved: &agentv1.AppRemoved{App: "theirs"}}}}})
+	c.Send(ctx, &agentv1.Envelope{Body: &agentv1.Envelope_SyncProgress{SyncProgress: &agentv1.SyncProgress{App: "mine", Op: 2, Status: "Pulling"}}})
+	if app := <-progress; app != "mine" { // in order: by now the others were handled
+		t.Fatalf("progress for another Host's Application: %s", app)
+	}
+	if e := next(t, got); e.GetOutboxAck().GetSeq() != 1 {
+		t.Fatalf("want the ack, got %v", e)
+	}
+	if _, err := st.GetApp(ctx, "theirs"); err != nil || removed.Load() != 0 {
+		t.Fatalf("another Host's Application removed: %v, told %d times", err, removed.Load())
+	}
+}
+
 // Enrollment refuses a Host Key that isn't an age recipient: everything later encrypted to it would fail.
 func TestEnrollRefusesABadHostKey(t *testing.T) {
 	_, st, url := newHub(t)
@@ -1374,5 +1440,12 @@ func TestCloseWaitsForSessions(t *testing.T) {
 	}
 	if _, err := c.Recv(t.Context()); err == nil {
 		t.Fatal("the Agent's connection is still open")
+	}
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
 	}
 }
