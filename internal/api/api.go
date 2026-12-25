@@ -55,10 +55,11 @@ type Config struct {
 
 type server struct {
 	Config
-	mu        sync.Mutex
-	logins    map[string]loginState // client IP → failed login backoff
-	lastSweep time.Time
-	xffWarned atomic.Bool // an X-Forwarded-For from an untrusted address was logged (once, Q415)
+	mu               sync.Mutex
+	logins           map[string]loginState // client IP → failed login backoff
+	lastSweep        time.Time
+	xffWarned        atomic.Bool // an X-Forwarded-For from an untrusted address was logged (once, Q415)
+	loginsFullWarned atomic.Bool // login throttling was full and a new client went untracked (logged once)
 }
 
 func New(cfg Config) http.Handler {

@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"path"
 	"strings"
@@ -88,17 +89,13 @@ type loginState struct {
 }
 
 // loginKey is whom a login's backoff counts against: the client's address, an IPv6 one's /64 (a client gets a
-// whole one, so a new address isn't a new client), and once logins is full, a new client shares the overflow entry.
-func loginKey(ip string, logins map[string]loginState) string {
+// whole one, so a new address isn't a new client).
+func loginKey(ip string) string {
 	if a, err := netip.ParseAddr(ip); err == nil {
 		if a = a.Unmap(); a.Is6() {
-			ip = netip.PrefixFrom(a, 64).Masked().String()
-		} else {
-			ip = a.String()
+			return netip.PrefixFrom(a, 64).Masked().String()
 		}
-	}
-	if _, ok := logins[ip]; !ok && len(logins) >= maxLogins {
-		return "*"
+		return a.String()
 	}
 	return ip
 }
@@ -117,10 +114,12 @@ func (s *server) trusted(a netip.Addr) bool {
 	return false
 }
 
-// https reports whether the client reached this Control Plane over https: its own TLS, an https public URL, or a
-// trusted proxy saying so; any other client's X-Forwarded-Proto is its own claim.
+// https reports whether the client reached this Control Plane over https (always through a proxy: it serves plain
+// http): a trusted proxy saying so, or the request naming the https public URL's host (a proxy that sends no
+// X-Forwarded-Proto). Any other client's X-Forwarded-Proto is its own claim, and a visit by address over plain http
+// stays plain: a Secure cookie there would never come back.
 func (s *server) https(r *http.Request) bool {
-	if r.TLS != nil || strings.HasPrefix(s.PublicURL, "https://") {
+	if u, err := url.Parse(s.PublicURL); err == nil && u.Scheme == "https" && strings.EqualFold(u.Host, r.Host) {
 		return true
 	}
 	ap, err := netip.ParseAddrPort(r.RemoteAddr)
@@ -165,10 +164,8 @@ func sessionHash(token string) string {
 }
 
 func (s *server) auth(mux *http.ServeMux) http.Handler {
-	next := http.Handler(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Decided by the route the mux will serve, not the path: a parameter can hold an escaped "../" that cleans
-		// the path into a public one while the mux still serves the parameterised route.
+		// by the route the mux serves, never by the request's path: a path parameter decides nothing
 		_, p := mux.Handler(r)
 		if _, after, ok := strings.Cut(p, " "); ok {
 			p = after
@@ -177,7 +174,7 @@ func (s *server) auth(mux *http.ServeMux) http.Handler {
 			p = path.Clean(r.URL.Path)
 		}
 		if isPublic(p) {
-			next.ServeHTTP(w, r)
+			mux.ServeHTTP(w, r)
 			return
 		}
 		if tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
@@ -185,7 +182,7 @@ func (s *server) auth(mux *http.ServeMux) http.Handler {
 				writeStatus(w, http.StatusUnauthorized, "invalid token")
 				return
 			}
-			next.ServeHTTP(w, r)
+			mux.ServeHTTP(w, r)
 			return
 		}
 		c, err := r.Cookie(sessionCookie)
@@ -208,7 +205,7 @@ func (s *server) auth(mux *http.ServeMux) http.Handler {
 				return
 			}
 		}
-		next.ServeHTTP(w, r)
+		mux.ServeHTTP(w, r)
 	})
 }
 
@@ -274,9 +271,8 @@ func (s *server) recordFailure(ip string) {
 		s.lastSweep = now
 	}
 	st, ok := s.logins[ip]
-	if !ok {
-		ip = loginKey(ip, s.logins)
-		st = s.logins[ip]
+	if !ok && len(s.logins) >= maxLogins {
+		return
 	}
 	st.fails++
 	st.until = now.Add(min(time.Second<<min(st.fails, 9), maxBackoff))
@@ -291,19 +287,27 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ip := s.clientIP(r)
+	key := loginKey(ip)
 	s.mu.Lock()
-	key := loginKey(ip, s.logins)
-	st := s.logins[key]
-	throttled := time.Now().Before(st.until) || st.busy
+	st, tracked := s.logins[key]
+	tracked = tracked || len(s.logins) < maxLogins
+	throttled := tracked && (time.Now().Before(st.until) || st.busy)
 	first := throttled && !st.logged && !st.busy
 	if first {
 		st.logged = true
 	}
-	if !throttled {
+	if tracked && !throttled {
 		st.busy = true
 	}
-	s.logins[key] = st
+	if tracked {
+		s.logins[key] = st
+	}
 	s.mu.Unlock()
+	if !tracked && s.loginsFullWarned.CompareAndSwap(false, true) {
+		// a memory bound, not a lockout: past it, new clients are checked unthrottled, bcrypt's cost their only limit
+		s.Log.WarnContext(r.Context(), "login throttling is tracking as many clients as it keeps: new ones go untracked until old ones expire",
+			"clients", maxLogins, "client", ip)
+	}
 	if throttled {
 		if first { // once per backoff, not per request: a flood doesn't flood the log
 			s.Log.WarnContext(r.Context(), "login refused: too many failed attempts", "client", ip, "failures", st.fails,

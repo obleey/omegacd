@@ -87,6 +87,7 @@ for p in $PROXIES; do
   pw=$(dc $p exec -T omegacd cat /data/initial-admin-password) # its first password (Q300)
   hdr=$($c -D - -o /dev/null -H 'Content-Type: application/json' -d "{\"username\":\"admin\",\"password\":\"$pw\"}" $U/api/auth/login)
   check "$p: the login cookie is Secure, from its X-Forwarded-Proto" 'echo "$hdr" | grep -i "^set-cookie:" | grep -qi "; *secure"'
+  check "$p: and the answer says to stay on https (HSTS)" 'echo "$hdr" | grep -qi "^strict-transport-security: max-age="'
   tok=$(echo "$hdr" | sed -n 's/^[Ss]et-[Cc]ookie: *\([^=]*=[^;]*\).*/\1/p' | head -1)
   code=$($c -o /dev/null -w '%{http_code}' -b "$tok" -H 'Content-Type: application/json' -H 'X-Requested-With: omegacd' \
     -d "{\"currentPassword\":\"$pw\",\"newPassword\":\"$(openssl rand -hex 16)\"}" $U/api/auth/password)

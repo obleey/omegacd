@@ -3,6 +3,7 @@ package api
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/ed25519"
@@ -566,8 +567,8 @@ func TestMustChangePassword(t *testing.T) {
 	e.expect("GET", "/api/apps", "", 200)
 }
 
-// Every route in api.go: a path parameter that decodes to "../.." must not make a route public, nor skip the
-// password change, whatever the path cleans to.
+// Every route in api.go, its parameters filled with escaped paths: authentication and the password change hold
+// for each.
 func TestAuthByRouteNotPath(t *testing.T) {
 	src, err := os.ReadFile("api.go")
 	if err != nil {
@@ -579,7 +580,7 @@ func TestAuthByRouteNotPath(t *testing.T) {
 	}
 	param := regexp.MustCompile(`\{[^}]+\}`)
 	up := "x%2F..%2F..%2F..%2F..%2F..%2F.."
-	toAuth := "x%2F..%2F..%2F..%2F..%2Fapi%2Fauth%2Fme" // cleans to /api/auth/me, exempt from the password change
+	toAuth := "x%2F..%2F..%2F..%2F..%2Fapi%2Fauth%2Fme"
 	e := newEnv(t, true)
 	for _, r := range routes {
 		if strings.HasPrefix(r[2], "/api/webhooks/") {
@@ -617,6 +618,7 @@ func TestSecurityHeaders(t *testing.T) {
 		for i := 0; i+1 < len(hdr); i += 2 {
 			req.Header.Set(hdr[i], hdr[i+1])
 		}
+		req.Host = cmp.Or(req.Header.Get("Host"), req.Host)
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -631,10 +633,15 @@ func TestSecurityHeaders(t *testing.T) {
 		t.Error("Secure on a header any client can send")
 	}
 	https := newEnvWith(t, false, func(c *Config) { c.PublicURL = "https://omegacd.example.com" })
-	if c := cookie(https); !c.Secure {
+	if c := cookie(https, "Host", "omegacd.example.com"); !c.Secure {
 		t.Error("not Secure though the public URL is https")
 	}
-	resp, err = http.Get(https.srv.URL + "/")
+	if c := cookie(https); c.Secure {
+		t.Error("Secure on a visit by address over plain http, where the browser won't send it back")
+	}
+	req, _ := http.NewRequest("GET", https.srv.URL+"/", nil)
+	req.Host = "omegacd.example.com"
+	resp, err = http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1079,12 +1086,35 @@ func TestLoginBackoffPruned(t *testing.T) {
 	for i := range maxLogins + 10 {
 		s.recordFailure(strconv.Itoa(i))
 	}
-	if len(s.logins) > maxLogins+1 { // the clients tracked, and the one entry the others share
-		t.Fatalf("%d entries, want <= %d", len(s.logins), maxLogins+1)
+	if len(s.logins) > maxLogins {
+		t.Fatalf("%d entries, want <= %d", len(s.logins), maxLogins)
 	}
-	// a client new once the map is full is still throttled, sharing one entry with the others
-	if st, ok := s.logins[loginKey("2001:db8::1", s.logins)]; !ok || st.fails == 0 {
-		t.Fatalf("a new client past maxLogins isn't throttled: %+v", st)
+}
+
+// Once throttling tracks as many clients as it keeps, a new one is checked untracked, said once: a memory bound
+// can't become a lockout of everyone new, the admin included.
+func TestLoginThrottleFull(t *testing.T) {
+	hash, _ := bcrypt.GenerateFromPassword([]byte(adminPassword), bcrypt.MinCost)
+	var log strings.Builder
+	logger, _ := logging.New(&log, "debug", "text")
+	s := &server{Config: Config{Store: &fakeStore{hash: string(hash)}, Log: logger}, logins: map[string]loginState{}}
+	for i := range maxLogins {
+		s.logins[strconv.Itoa(i)] = loginState{fails: 3, until: time.Now().Add(time.Hour)}
+	}
+	for range 3 {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", "/api/auth/login", strings.NewReader(`{"username":"admin","password":"wrong"}`))
+		req.RemoteAddr = "192.0.2.9:1234"
+		s.login(w, req)
+		if w.Code != 401 {
+			t.Fatalf("a new client past the limit: %d, want its guess checked", w.Code)
+		}
+	}
+	if _, ok := s.logins["192.0.2.9"]; ok || len(s.logins) != maxLogins {
+		t.Fatalf("tracked past the limit: %d entries", len(s.logins))
+	}
+	if n := strings.Count(log.String(), "new ones go untracked"); n != 1 {
+		t.Errorf("said %d times, want once: %s", n, log.String())
 	}
 }
 
@@ -1114,7 +1144,7 @@ func TestLoginKeyIPv6(t *testing.T) {
 		"2001:db8:1:2:aaaa::1": "2001:db8:1:2::/64", "2001:db8:1:2:bbbb::9": "2001:db8:1:2::/64",
 		"192.0.2.7": "192.0.2.7", "::ffff:192.0.2.7": "192.0.2.7", "not an address": "not an address",
 	} {
-		if got := loginKey(ip, nil); got != want {
+		if got := loginKey(ip); got != want {
 			t.Errorf("loginKey(%q) = %q, want %q", ip, got, want)
 		}
 	}
@@ -1308,9 +1338,12 @@ func TestEncryptionKeysAPI(t *testing.T) {
 	if b := e.expect("PUT", "/api/settings/encryption-keys/%20", `{"recipient":"`+pub+`","allHosts":true}`, 400); !strings.Contains(b, "needs a name") {
 		t.Error(b)
 	}
-	if b := e.expect("PUT", "/api/settings/encryption-keys/ana%2F..", `{"recipient":"`+pub+`","allHosts":true}`, 400); !strings.Contains(b, "lowercase letters") {
-		t.Error(b)
+	for _, bad := range []string{"ana%2F..", "an%01a"} {
+		if b := e.expect("PUT", "/api/settings/encryption-keys/"+bad, `{"recipient":"`+pub+`","allHosts":true}`, 400); !strings.Contains(b, "control characters") {
+			t.Error(b)
+		}
 	}
+	e.expect("PUT", "/api/settings/encryption-keys/Ana's%20laptop", `{"recipient":"`+pub+`","allHosts":true}`, 200) // the UI's own example
 	e.store.breaks("SaveEncryptionKey", fmt.Errorf("%w: that's the Host Key of web", domain.ErrInvalid))
 	if b := e.expect("PUT", "/api/settings/encryption-keys/ana", `{"recipient":"`+pub+`","allHosts":true}`, 400); !strings.Contains(b, "Host Key of web") {
 		t.Error(b)

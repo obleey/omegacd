@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"filippo.io/age"
 
@@ -644,8 +645,8 @@ func (s *server) saveEncryptionKey(w http.ResponseWriter, r *http.Request) {
 	if err == nil && k.Name == "" {
 		err = fmt.Errorf("%w: a key needs a name, such as whose laptop it is", domain.ErrInvalid)
 	}
-	if err == nil {
-		err = domain.CheckName(k.Name)
+	if err == nil && strings.ContainsFunc(k.Name, func(r rune) bool { return r == '/' || unicode.IsControl(r) }) {
+		err = fmt.Errorf("%w: a key's name can't hold '/' or control characters", domain.ErrInvalid)
 	}
 	if err == nil {
 		k.Recipient, k.AllHosts, k.Hosts = strings.TrimSpace(req.Recipient), req.AllHosts, req.Hosts
