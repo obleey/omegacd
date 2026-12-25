@@ -506,26 +506,14 @@ func TestRotation(t *testing.T) {
 		t.Fatalf("after the rotation: %+v", host)
 	}
 	c.Close()
-	if _, e := agent(t, url, nextKey, "", nil); !e.GetEnrollmentStatus().GetApproved() {
-		t.Fatalf("the new key: %v", e)
+	for h.session("web") != nil {
+		time.Sleep(10 * time.Millisecond)
 	}
+	// a copy of the old key, connecting first, is refused at once: it must not take the Host back
 	_, e := agent(t, url, old, "", nil)
 	refused(t, e, "no Host has the key")
-
-	// a rotation the Agent never finished (it crashed before switching): it comes back with the old key
-	c, _ = agent(t, url, nextKey, "", nil)
-	got = reading(c)
-	go func() { _, err := h.Rotate(ctx, "web"); done <- err }()
-	rotateWith(t, c, got, newKey(), nextKey)
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	c.Close()
 	if _, e := agent(t, url, nextKey, "", nil); !e.GetEnrollmentStatus().GetApproved() {
-		t.Fatalf("the old key after an unfinished rotation: %v", e)
-	}
-	if host, _ := st.GetHost(ctx, "web"); host.Fingerprint != want {
-		t.Fatalf("shows %s, want the key the Agent still has", host.Fingerprint)
+		t.Fatalf("the new key: %v", e)
 	}
 }
 

@@ -495,25 +495,14 @@ func TestKeyRotationAndLock(t *testing.T) {
 
 	wantErr(t, s.RotateSigningKey(ctx, "web", []byte("not its key"), []byte("key-2")), domain.ErrInvalid)
 	must(t, s.RotateSigningKey(ctx, "web", []byte("key-1"), []byte("key-2")))
-	for _, k := range []string{"key-1", "key-2"} { // both, until the Agent authenticates with one
-		if h, err := s.HostBySigningKey(ctx, []byte(k)); err != nil || h.Name != "web" {
-			t.Fatalf("by %s: %+v %v", k, h, err)
-		}
+	if h, err := s.HostBySigningKey(ctx, []byte("key-2")); err != nil || h.Name != "web" {
+		t.Fatalf("by the new key: %+v %v", h, err)
 	}
+	_, err = s.HostBySigningKey(ctx, []byte("key-1")) // a copy of the old key, the reason to rotate, is refused at once
+	wantErr(t, err, domain.ErrNotFound)
 	if h, _ := s.GetHost(ctx, "web"); h.Fingerprint != domain.Fingerprint([]byte("key-2")) {
 		t.Fatalf("shows %s, want the new key", h.Fingerprint)
 	}
-	must(t, s.ConfirmSigningKey(ctx, "web", []byte("key-2"))) // the Agent switched
-	_, err = s.HostBySigningKey(ctx, []byte("key-1"))
-	wantErr(t, err, domain.ErrNotFound)
-
-	must(t, s.RotateSigningKey(ctx, "web", []byte("key-2"), []byte("key-3")))
-	must(t, s.ConfirmSigningKey(ctx, "web", []byte("key-2"))) // it never switched (a crash): the old key is back
-	if h, _ := s.GetHost(ctx, "web"); h.Fingerprint != domain.Fingerprint([]byte("key-2")) {
-		t.Fatalf("shows %s, want the old key back", h.Fingerprint)
-	}
-	_, err = s.HostBySigningKey(ctx, []byte("key-3"))
-	wantErr(t, err, domain.ErrNotFound)
 
 	since := time.Date(2026, 11, 9, 10, 0, 0, 0, time.UTC)
 	conns := []domain.AgentConnection{{Address: "10.0.0.1", Since: since}, {Address: "10.0.0.2", Since: since.Add(time.Hour)}}
@@ -527,10 +516,10 @@ func TestKeyRotationAndLock(t *testing.T) {
 	}
 	wantErr(t, s.LockHost(ctx, "nope", conns), domain.ErrNotFound)
 
-	// Q378: a Host deleted, its keys (the current one and one a rotation left) are known as revoked by it
+	// Q378: a Host deleted, its key is known as revoked by it; one a rotation replaced was refused already
 	must(t, s.RotateSigningKey(ctx, "web", []byte("key-2"), []byte("key-4")))
 	must(t, s.DeleteHost(ctx, "web"))
-	for _, k := range []string{"key-2", "key-4"} {
+	for _, k := range []string{"key-4"} {
 		_, err = s.HostBySigningKey(ctx, []byte(k))
 		var rev domain.RevokedError
 		if !errors.As(err, &rev) || rev.Host != "web" || !errors.Is(err, domain.ErrNotFound) ||

@@ -343,14 +343,11 @@ func TestConfigSecretGroupName(t *testing.T) {
 	}
 }
 
-// The signing key's file in a state it can't be read from: a rotation's leftover it can't remove, a link to itself, a
-// folder; and a CA file that isn't there.
+// The signing key's file in a state it can't be read from: a rotation's leftover it can't replace, a link to itself,
+// a folder; and a CA file that isn't there.
 func TestSigningKeyFailures(t *testing.T) {
 	dir := t.TempDir()
 	os.MkdirAll(filepath.Join(dir, "signing.key.next", "x"), 0o700)
-	if _, err := SigningKey(dir); err == nil {
-		t.Error("a leftover rotation it can't remove")
-	}
 	if _, err := rotate(filepath.Join(dir, "signing.key.next")); err == nil {
 		t.Error("rotated over a folder it can't remove")
 	}

@@ -701,7 +701,7 @@ func (s *Store) HostBySigningKey(ctx context.Context, key []byte) (domain.Host, 
 	if len(key) == 0 {
 		return domain.Host{}, domain.ErrNotFound
 	}
-	h, err := s.scanHost(s.db.QueryRowContext(ctx, hostSelect+` WHERE signing_key = ?1 OR previous_signing_key = ?1`, key))
+	h, err := s.scanHost(s.db.QueryRowContext(ctx, hostSelect+` WHERE signing_key = ?`, key))
 	if !errors.Is(err, domain.ErrNotFound) {
 		return h, err
 	}
@@ -716,20 +716,14 @@ func (s *Store) RotateSigningKey(ctx context.Context, host string, old, next []b
 	if len(next) == 0 {
 		return fmt.Errorf("%w: no new key", domain.ErrInvalid)
 	}
-	err := affected(s.w.ExecContext(ctx, `UPDATE hosts SET previous_signing_key = signing_key, signing_key = ?
+	// the old key is gone at once: a copy of it, the reason to rotate, must not take the Host back (an Agent that
+	// didn't finish its rotation tries the new key first)
+	err := affected(s.w.ExecContext(ctx, `UPDATE hosts SET previous_signing_key = NULL, signing_key = ?
 		WHERE name = ? AND signing_key = ?`, next, host, old))
 	if errors.Is(err, domain.ErrNotFound) {
 		return fmt.Errorf("%w: Host %s's key changed meanwhile", domain.ErrInvalid, host)
 	}
 	return err
-}
-
-func (s *Store) ConfirmSigningKey(ctx context.Context, host string, key []byte) error {
-	_, err := s.w.ExecContext(ctx, `UPDATE hosts SET
-		signing_key = CASE WHEN previous_signing_key = ?1 THEN previous_signing_key ELSE signing_key END,
-		previous_signing_key = NULL
-		WHERE name = ?2 AND ?1 IN (signing_key, previous_signing_key)`, key, host)
-	return mapErr(err)
 }
 
 func (s *Store) LockHost(ctx context.Context, host string, conns []domain.AgentConnection) error {

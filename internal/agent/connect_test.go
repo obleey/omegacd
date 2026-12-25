@@ -148,7 +148,69 @@ func TestConnectRotates(t *testing.T) {
 	}
 }
 
-// A key readable by others is refused (Q77), and a rotation left unfinished by a crash is cleaned up at the start.
+// A rotation left unfinished (the Agent stopped after the Control Plane took the new key, or before) is finished by
+// the key the Control Plane has: the new one is tried first, the old one next.
+func TestUnfinishedRotation(t *testing.T) {
+	ctx := t.Context()
+	id, _ := age.GenerateX25519Identity()
+	st, err := store.Open(filepath.Join(t.TempDir(), "omegacd.db"), crypto.NewSealer(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	hub := agents.New(st, nil)
+	srv := httptest.NewServer(hub)
+	defer srv.Close()
+	invite, _ := st.CreateInvite(ctx, "web", time.Now().Add(time.Hour))
+	dir := t.TempDir()
+	path := filepath.Join(dir, "signing.key")
+	connect := func(invite string) (*logging.Buffer, context.CancelFunc) {
+		key, err := SigningKey(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var log logging.Buffer
+		l, _ := logging.New(&log, "info", "text")
+		cctx, cancel := context.WithCancel(ctx)
+		go New(nil, nil, nil, nil, nil, l).Connect(cctx, Connection{URL: srv.URL, Invite: invite, Key: key, KeyPath: path, AgeRecipient: testRecipient})
+		return &log, cancel
+	}
+	log, stop := connect(invite)
+	waitLog(t, log, "waiting for an admin")
+	old, _ := SigningKey(dir)
+	hub.Approve(ctx, "web", domain.Fingerprint(old.Public().(ed25519.PublicKey)))
+	waitLog(t, log, "approved")
+	stop()
+
+	// the Control Plane took the new key, the Agent stopped before switching to it
+	next, _ := rotate(path + ".next")
+	if err := st.RotateSigningKey(ctx, "web", old.Public().(ed25519.PublicKey), next.Public().(ed25519.PublicKey)); err != nil {
+		t.Fatal(err)
+	}
+	log, stop = connect("")
+	waitLog(t, log, "signing key rotated: the Control Plane had the new key")
+	stop()
+	if now, _ := SigningKey(dir); !now.Equal(next) {
+		t.Fatal("the key file doesn't hold the key the Control Plane took")
+	}
+	if _, err := os.Stat(path + ".next"); err == nil {
+		t.Fatal("signing.key.next left behind")
+	}
+
+	// the Agent stopped before the Control Plane took it: refused with it, then taken with the old one
+	rotate(path + ".next")
+	log, stop = connect("")
+	waitLog(t, log, "the Control Plane kept the old signing key")
+	stop()
+	if now, _ := SigningKey(dir); !now.Equal(next) {
+		t.Fatal("the old key is gone")
+	}
+	if _, err := os.Stat(path + ".next"); err == nil {
+		t.Fatal("the refused key left behind")
+	}
+}
+
+// A key readable by others is refused (Q77); a rotation's new key waits for the next connection to decide it.
 func TestSigningKeyOwnerOnly(t *testing.T) {
 	dir := t.TempDir()
 	if _, err := SigningKey(dir); err != nil {
@@ -157,9 +219,6 @@ func TestSigningKeyOwnerOnly(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "signing.key.next"), []byte("half a rotation"), 0o600)
 	if _, err := SigningKey(dir); err != nil {
 		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "signing.key.next")); err == nil {
-		t.Fatal("an unfinished rotation's key is still there")
 	}
 	os.Chmod(filepath.Join(dir, "signing.key"), 0o644)
 	if _, err := SigningKey(dir); err == nil || !strings.Contains(err.Error(), "chmod 600") {

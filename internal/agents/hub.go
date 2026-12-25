@@ -192,10 +192,6 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(ctx, c, 0, err)
 		return
 	}
-	if err := h.store.ConfirmSigningKey(ctx, host.Name, key); err != nil {
-		h.log.ErrorContext(ctx, "confirm the agent's key", "err", err)
-		return
-	}
 	s := &session{conn: c, at: at, approved: make(chan struct{}), key: key,
 		deploys: map[uint64]chan *agentv1.SyncOperationReport{}, removes: map[uint64]chan *agentv1.AppRemoved{}, logs: map[uint64]chan *agentv1.LogChunk{},
 		diffs: map[uint64]chan *agentv1.DiffResult{}, imports: map[uint64]importWait{}, version: hello.AgentVersion, sent: map[uint64]*agentv1.DesiredState{}, files: map[string]bool{}}
