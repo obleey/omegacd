@@ -84,6 +84,23 @@ type loginState struct {
 	fails  int
 	until  time.Time
 	logged bool // the refusals of this backoff are logged (once, Q372)
+	busy   bool // a login of this client is being checked: another waits for its outcome, so a burst counts one by one
+}
+
+// loginKey is whom a login's backoff counts against: the client's address, an IPv6 one's /64 (a client gets a
+// whole one, so a new address isn't a new client), and once logins is full, a new client shares the overflow entry.
+func loginKey(ip string, logins map[string]loginState) string {
+	if a, err := netip.ParseAddr(ip); err == nil {
+		if a = a.Unmap(); a.Is6() {
+			ip = netip.PrefixFrom(a, 64).Masked().String()
+		} else {
+			ip = a.String()
+		}
+	}
+	if _, ok := logins[ip]; !ok && len(logins) >= maxLogins {
+		return "*"
+	}
+	return ip
 }
 
 // ParseTrustedProxies parses a comma-separated list of CIDRs or bare IPs.
@@ -98,6 +115,16 @@ func (s *server) trusted(a netip.Addr) bool {
 		}
 	}
 	return false
+}
+
+// https reports whether the client reached this Control Plane over https: its own TLS, an https public URL, or a
+// trusted proxy saying so; any other client's X-Forwarded-Proto is its own claim.
+func (s *server) https(r *http.Request) bool {
+	if r.TLS != nil || strings.HasPrefix(s.PublicURL, "https://") {
+		return true
+	}
+	ap, err := netip.ParseAddrPort(r.RemoteAddr)
+	return err == nil && s.trusted(ap.Addr().Unmap()) && r.Header.Get("X-Forwarded-Proto") == "https"
 }
 
 // clientIP is RemoteAddr, or behind a trusted proxy the rightmost untrusted X-Forwarded-For entry.
@@ -240,19 +267,20 @@ func (s *server) recordFailure(ip string) {
 	now := time.Now()
 	if now.Sub(s.lastSweep) > time.Minute || len(s.logins) >= maxLogins {
 		for k, v := range s.logins {
-			if now.After(v.until.Add(maxBackoff)) {
+			if !v.busy && now.After(v.until.Add(maxBackoff)) {
 				delete(s.logins, k)
 			}
 		}
 		s.lastSweep = now
 	}
 	st, ok := s.logins[ip]
-	if !ok && len(s.logins) >= maxLogins {
-		return
+	if !ok {
+		ip = loginKey(ip, s.logins)
+		st = s.logins[ip]
 	}
 	st.fails++
 	st.until = now.Add(min(time.Second<<min(st.fails, 9), maxBackoff))
-	st.logged = false
+	st.logged, st.busy = false, false
 	s.logins[ip] = st
 }
 
@@ -264,22 +292,36 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	ip := s.clientIP(r)
 	s.mu.Lock()
-	st := s.logins[ip]
-	throttled := time.Now().Before(st.until)
-	first := throttled && !st.logged
+	key := loginKey(ip, s.logins)
+	st := s.logins[key]
+	throttled := time.Now().Before(st.until) || st.busy
+	first := throttled && !st.logged && !st.busy
 	if first {
 		st.logged = true
-		s.logins[ip] = st
 	}
+	if !throttled {
+		st.busy = true
+	}
+	s.logins[key] = st
 	s.mu.Unlock()
 	if throttled {
 		if first { // once per backoff, not per request: a flood doesn't flood the log
 			s.Log.WarnContext(r.Context(), "login refused: too many failed attempts", "client", ip, "failures", st.fails,
 				"until", st.until.Format(time.RFC3339))
+		} else if st.busy {
+			s.Log.DebugContext(r.Context(), "login refused: another of the client's is being checked", "client", ip)
 		}
 		writeStatus(w, http.StatusTooManyRequests, "too many login attempts, retry later")
 		return
 	}
+	defer func() { // a failure has recorded its backoff by now; any way out frees the client for its next login
+		s.mu.Lock()
+		if st, ok := s.logins[key]; ok {
+			st.busy = false
+			s.logins[key] = st
+		}
+		s.mu.Unlock()
+	}()
 	hash, mustChange, err := s.Store.AdminPasswordHash(r.Context())
 	if err != nil {
 		writeError(w, err)
@@ -290,7 +332,7 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	if !userOK || !passOK {
 		// the client as clientIP resolves it behind trusted proxies, and the name tried; never the password (Q62, Q372)
 		s.Log.WarnContext(r.Context(), "login failed", "client", ip, "username", req.Username[:min(len(req.Username), 64)])
-		s.recordFailure(ip)
+		s.recordFailure(key)
 		writeStatus(w, http.StatusUnauthorized, "invalid username or password")
 		return
 	}
@@ -303,11 +345,11 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	delete(s.logins, ip)
+	delete(s.logins, key)
 	s.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{
 		Name: sessionCookie, Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode,
-		Secure: r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https",
+		Secure: s.https(r),
 	})
 	writeJSON(w, http.StatusOK, map[string]bool{"mustChangePassword": mustChange})
 }

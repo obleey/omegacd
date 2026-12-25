@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -599,6 +600,54 @@ func TestAuthByRouteNotPath(t *testing.T) {
 	}
 }
 
+// Every response says not to be framed or sniffed; an https Control Plane's says to stay on https (HSTS), and so is
+// its session cookie Secure, whatever the client's X-Forwarded-Proto says unless a trusted proxy sent it.
+func TestSecurityHeaders(t *testing.T) {
+	e := newEnv(t, false)
+	resp, err := http.Get(e.srv.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if h := resp.Header; h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Content-Security-Policy") != "frame-ancestors 'none'" || h.Get("Strict-Transport-Security") != "" {
+		t.Fatalf("plain http: %v", h)
+	}
+	cookie := func(e *env, hdr ...string) *http.Cookie {
+		req, _ := http.NewRequest("POST", e.srv.URL+"/api/auth/login", strings.NewReader(loginBody()))
+		for i := 0; i+1 < len(hdr); i += 2 {
+			req.Header.Set(hdr[i], hdr[i+1])
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if len(resp.Cookies()) != 1 {
+			t.Fatalf("cookies: %v", resp.Cookies())
+		}
+		return resp.Cookies()[0]
+	}
+	if c := cookie(e, "X-Forwarded-Proto", "https"); c.Secure {
+		t.Error("Secure on a header any client can send")
+	}
+	https := newEnvWith(t, false, func(c *Config) { c.PublicURL = "https://omegacd.example.com" })
+	if c := cookie(https); !c.Secure {
+		t.Error("not Secure though the public URL is https")
+	}
+	resp, err = http.Get(https.srv.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.Header.Get("Strict-Transport-Security") != "max-age=31536000" {
+		t.Errorf("https: %v", resp.Header)
+	}
+	proxied := newEnvWith(t, false, func(c *Config) { c.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")} })
+	if c := cookie(proxied, "X-Forwarded-Proto", "https"); !c.Secure {
+		t.Error("not Secure behind a trusted proxy on https")
+	}
+}
+
 func TestPasswordChangeRevokesOtherSessions(t *testing.T) {
 	e := newEnv(t, false)
 	e.login()
@@ -1030,8 +1079,44 @@ func TestLoginBackoffPruned(t *testing.T) {
 	for i := range maxLogins + 10 {
 		s.recordFailure(strconv.Itoa(i))
 	}
-	if len(s.logins) > maxLogins {
-		t.Fatalf("%d entries, want <= %d", len(s.logins), maxLogins)
+	if len(s.logins) > maxLogins+1 { // the clients tracked, and the one entry the others share
+		t.Fatalf("%d entries, want <= %d", len(s.logins), maxLogins+1)
+	}
+	// a client new once the map is full is still throttled, sharing one entry with the others
+	if st, ok := s.logins[loginKey("2001:db8::1", s.logins)]; !ok || st.fails == 0 {
+		t.Fatalf("a new client past maxLogins isn't throttled: %+v", st)
+	}
+}
+
+// Wrong guesses sent at once count one by one: a burst gets one past the backoff, not one per connection.
+func TestLoginBurstThrottled(t *testing.T) {
+	e := newEnv(t, false)
+	var mu sync.Mutex
+	got := map[int]int{}
+	var wg sync.WaitGroup
+	for range 50 {
+		wg.Go(func() {
+			c, _ := e.do("POST", "/api/auth/login", `{"username":"admin","password":"wrong"}`)
+			mu.Lock()
+			got[c]++
+			mu.Unlock()
+		})
+	}
+	wg.Wait()
+	if got[401] != 1 || got[429] != 49 {
+		t.Fatalf("50 wrong logins at once: %v, want one 401", got)
+	}
+}
+
+// An IPv6 client is throttled by its /64, which it can't leave by changing its address.
+func TestLoginKeyIPv6(t *testing.T) {
+	for ip, want := range map[string]string{
+		"2001:db8:1:2:aaaa::1": "2001:db8:1:2::/64", "2001:db8:1:2:bbbb::9": "2001:db8:1:2::/64",
+		"192.0.2.7": "192.0.2.7", "::ffff:192.0.2.7": "192.0.2.7", "not an address": "not an address",
+	} {
+		if got := loginKey(ip, nil); got != want {
+			t.Errorf("loginKey(%q) = %q, want %q", ip, got, want)
+		}
 	}
 }
 
