@@ -26,9 +26,9 @@ type faultyStore struct {
 }
 
 type faults struct {
-	confirm, record, lock, apply, left, controlPlane error
-	approve                                          string
-	allow                                            []string
+	record, lock, apply, left, controlPlane error
+	approve                                 string
+	allow                                   []string
 }
 
 func (f *faultyStore) set(w faults) { f.mu.Lock(); f.what = w; f.mu.Unlock() }
@@ -41,20 +41,13 @@ func (f *faultyStore) ControlPlaneID(ctx context.Context) (string, error) {
 	return f.Store.ControlPlaneID(ctx)
 }
 
-func (f *faultyStore) ConfirmSigningKey(ctx context.Context, host string, key []byte) error {
-	w := f.get()
-	if w.confirm != nil {
-		return w.confirm
-	}
-	if w.approve != "" {
-		f.Store.ApproveHost(ctx, host, w.approve)
-	}
-	return f.Store.ConfirmSigningKey(ctx, host, key)
-}
-
 func (f *faultyStore) RecordAgent(ctx context.Context, host string, info domain.AgentInfo) error {
-	if w := f.get(); w.record != nil {
+	w := f.get()
+	if w.record != nil {
 		return w.record
+	}
+	if w.approve != "" { // an admin approving after the Agent authenticated, before its session started
+		f.Store.ApproveHost(ctx, host, w.approve)
 	}
 	return f.Store.RecordAgent(ctx, host, info)
 }
@@ -100,6 +93,13 @@ func (f *faultyStore) ApplyAgentRemoval(ctx context.Context, host string, seq ui
 		return false, w.apply
 	}
 	return f.Store.ApplyAgentRemoval(ctx, host, seq, app)
+}
+
+func (f *faultyStore) GetApp(ctx context.Context, name string) (domain.Application, error) {
+	if w := f.get(); w.apply != nil {
+		return domain.Application{}, w.apply
+	}
+	return f.Store.GetApp(ctx, name)
 }
 
 func faultyHub(t *testing.T) (*Hub, *store.Store, string, *faultyStore) {
@@ -153,20 +153,6 @@ func TestHubStoreFailures(t *testing.T) {
 	fs.set(faults{allow: []string{"not an address"}})
 	_, e = agent(t, url, key, "", nil)
 	refused(t, e, "not an address")
-
-	fs.set(faults{confirm: errors.New("disk full")})
-	c, err := wire.Dial(t.Context(), url, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ch, _ := c.Recv(t.Context())
-	c.Send(t.Context(), &agentv1.Envelope{Body: &agentv1.Envelope_Hello{Hello: &agentv1.Hello{AgentVersion: "(devel)", ProtocolVersion: 1}}})
-	c.Send(t.Context(), &agentv1.Envelope{Body: &agentv1.Envelope_ChallengeResponse{ChallengeResponse: &agentv1.ChallengeResponse{
-		PublicKey: key.Public().(ed25519.PublicKey), Signature: ed25519.Sign(key, append([]byte(ChallengePrefix), ch.GetChallenge().Nonce...))}}})
-	if _, err := c.Recv(t.Context()); err == nil {
-		t.Fatal("served without its key confirmed")
-	}
-	waitLog(t, logs, `msg="confirm the agent's key" err="disk full" host=web`)
 
 	resp, err := http.Get("http" + strings.TrimPrefix(url, "ws"))
 	if err != nil {
@@ -268,6 +254,11 @@ func TestOutboxNotApplied(t *testing.T) {
 		Event: &agentv1.OutboxEntry_AppRemoved{AppRemoved: &agentv1.AppRemoved{App: "app"}}}}})
 	waitLog(t, logs, `level=ERROR msg="apply the agent's report" seq=1 err="database is locked" host=web`)
 	waitLog(t, logs, `level=ERROR msg="apply the agent's removal" seq=2 err="database is locked" host=web`)
+	h.Progress = func(context.Context, string, domain.ProgressEvent) {
+		t.Error("progress on an Application it couldn't look up")
+	}
+	c.Send(t.Context(), &agentv1.Envelope{Body: &agentv1.Envelope_SyncProgress{SyncProgress: &agentv1.SyncProgress{App: "app"}}})
+	waitLog(t, logs, `level=ERROR msg="look up the Application an Agent reports on" app=app err="database is locked" host=web`)
 }
 
 // Q153: the hub tells HostChanged of each change to a Host: its Agent's Hello, connecting and leaving, approval, a new
@@ -303,11 +294,12 @@ func TestHostChangedTold(t *testing.T) {
 	}
 	more("the allowlist", n)
 	n = count()
+	next := newKey()
 	go h.Rotate(ctx, "web")
-	rotateWith(t, c, got, newKey(), key)
+	rotateWith(t, c, got, next, key)
 	more("the rotation", n)
 	n = count()
-	agent(t, url, key, "", nil) // the old key, still the Host's previous one, while the live connection answers: locked
+	agent(t, url, next, "", nil) // the new key on a second connection while the live one answers: locked
 	more("the lock", n)
 	n = count()
 	if err := h.Unlock(ctx, "web"); err != nil {

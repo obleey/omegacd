@@ -107,12 +107,17 @@ check "an Application without a Host is refused: there is no default (Q104)" '[ 
 
 # M3-03: rotation, locking, revocation
 KEY=$T/web/.local/share/omegacd-agent/signing.key
+cp -Rp "$T/web" "$T/stale" # the state dir with the key about to be rotated away
 out=$("$BIN" host rotate web 2>&1); rc=$?
 NEWFP=$(echo "$out" | grep -o 'SHA256:[A-Za-z0-9+/]*')
 check "host rotate: the Agent makes a new key, its fingerprint printed" '[ $rc -eq 0 ] && [ -n "$NEWFP" ] && [ "$NEWFP" != "$FP" ]'
 check "the Agent switched to it, on the same connection" 'waitfor "$T/web.log" "signing key rotated" && [ "$(grep -c "connected to the Control Plane" "$T/web.log")" = 1 ]'
 check "the key file is the new key, owner-only" 'grep -qF "# fingerprint: $NEWFP" "$KEY" && [ "$(ls -l "$KEY" | cut -c1-10)" = -rw------- ]'
 check "the Control Plane shows the new fingerprint, still approved" '"$BIN" host list | grep -qF "approved $NEWFP"'
+agent stale
+check "a rotated-away key is refused, the Host keeps the new one" \
+  'waitfor "$T/stale.log" "no Host has the key" && "$BIN" host list | grep -qF "approved $NEWFP"'
+kill $PID_stale; wait $PID_stale 2>/dev/null
 kill $PID_web; wait $PID_web 2>/dev/null; : > "$T/web.log"
 agent web
 check "restarted, it connects with the new key" 'waitfor "$T/web.log" "connected to the Control Plane, approved" && grep -qF "fingerprint=$NEWFP" "$T/web.log"'
@@ -152,6 +157,18 @@ out=$("$BIN" host rename web Bad 2>&1); rc=$?
 check "an invalid name is refused" '[ $rc -ne 0 ] && "$BIN" host list | grep -q "^web "'
 
 check "host delete revokes the key: the live connection closes" '"$BIN" host delete web | grep -q "key is revoked" && waitfor "$T/web.log" "Host web was deleted and its key revoked" 70'
+
+# Q566: one address gets 16 connections authenticating at once; they hold the upgrade open, answering nothing
+ws() { curl -s -o /dev/null -w '%{http_code}' --max-time "$1" -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+  -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' http://127.0.0.1:18080/api/agents/v1/connect; }
+held=(); for _ in $(seq 16); do ws 8 >/dev/null & held+=($!); done
+sleep 1
+code=$(ws 3)
+check "a 17th connection authenticating from one address is refused, said in the log" \
+  '[ "$code" = 429 ] && grep -q "agent connection refused: too many authenticating from its address" "$T/server.log"'
+wait "${held[@]}"
+code=$(ws 1)
+check "once they ended, the address connects again" '[ "$code" = 101 ]'
 
 check "no invite in any log (Q62)" '! grep -qF "$INVITE" "$T/server.log" "$T/web.log" "$T/thief.log" "$T/stranger.log" "$T/clone.log"'
 check "no signing key in any log (Q62)" '! grep -qF "$(tail -1 "$KEY")" "$T/server.log" "$T/web.log" "$T/clone.log"'

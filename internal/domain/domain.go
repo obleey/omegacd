@@ -582,14 +582,11 @@ type Store interface {
 	// Enroll uses up invite (ErrInvalid if unknown, used or expired at now): its Host gets the Agent's keys, waiting
 	// for approval.
 	Enroll(ctx context.Context, invite string, signingKey []byte, ageRecipient string, now time.Time) (Host, error)
-	// HostBySigningKey finds the Host by its Agent's key, or by its previous key while a rotation isn't confirmed;
+	// HostBySigningKey finds the Host by its Agent's key;
 	// ErrNotFound for a key no Host has, a RevokedError (also ErrNotFound) for one a Host delete revoked.
 	HostBySigningKey(ctx context.Context, key []byte) (Host, error)
-	// RotateSigningKey makes next the Host's key if old is its key now; old stays valid until ConfirmSigningKey.
+	// RotateSigningKey makes next the Host's key if old is its key now; old is refused from then on.
 	RotateSigningKey(ctx context.Context, host string, old, next []byte) error
-	// ConfirmSigningKey records that the Agent authenticated with key: the current key ends a rotation, the previous
-	// one undoes it (the Agent never switched).
-	ConfirmSigningKey(ctx context.Context, host string, key []byte) error
 	// SetAllowIPs replaces the Host's allowlist (CIDRs; none: any address).
 	SetAllowIPs(ctx context.Context, host string, cidrs []string) error
 	// ApplyAgentReport applies the Host's Agent's outbox entry seq once (M3-06): an entry at or below the last applied
@@ -598,7 +595,7 @@ type Store interface {
 	// Application rolled back with Auto-Sync off (Q25). Only Applications on that Host are touched.
 	ApplyAgentReport(ctx context.Context, host string, seq uint64, r AgentReport) (applied bool, err error)
 	// ApplyAgentRemoval applies an outbox entry seq saying app was removed: the Application, if on that Host and being
-	// deleted, leaves the Control Plane (Q83). Once, like ApplyAgentReport.
+	// deleted, leaves the Control Plane (Q83). Once, like ApplyAgentReport; applied only if it left.
 	ApplyAgentRemoval(ctx context.Context, host string, seq uint64, app string) (applied bool, err error)
 	// SetAppDeleting records that the Application is being deleted (Q83), how ("containers", "volumes" or "keep"),
 	// until its Agent confirms; "" clears it.

@@ -432,7 +432,9 @@ test('every screen in every state', async ({ page, request }) => {
 	await shot(page, 'reconnecting');
 	await page.unroute('**/api/events*');
 	// a proxy's 502 while OmegaCD restarts closes the stream for good (EventSource gives up on an HTTP error) and
-	// /auth/me fails too: the page keeps trying, and is Live again once OmegaCD answers
+	// /auth/me fails too: the page keeps trying, and is Live again once OmegaCD answers. The page above leaves first:
+	// its aborted stream's next try must not start the restart before the new page has its login.
+	await page.goto('about:blank');
 	let restarting = false;
 	let meRefused = false;
 	await page.route('**/api/events*', (r) => {

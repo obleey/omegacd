@@ -72,8 +72,12 @@ func TestRotationFailures(t *testing.T) {
 
 	os.MkdirAll(filepath.Join(keyPath+".next", "x"), 0o700)
 	cp.Send(ctx, rotate)
-	waitLog(t, logs, `msg="key rotation: no new key"`)
+	waitLog(t, logs, "key rotation refused: the last one isn't finished")
 	os.RemoveAll(keyPath + ".next")
+	os.Rename(dir, dir+".gone") // no folder to write the new key in
+	cp.Send(ctx, rotate)
+	waitLog(t, logs, `msg="key rotation: no new key"`)
+	os.Rename(dir+".gone", dir)
 
 	cp.Send(ctx, &agentv1.Envelope{Body: &agentv1.Envelope_RotateKey{RotateKey: &agentv1.RotateKey{}}})
 	kr := recv(t, cp)

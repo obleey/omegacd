@@ -48,6 +48,13 @@ var (
 	rotateTimeout = 30 * time.Second
 )
 
+// What a connection may send before it answered the challenge: anyone may open one, so a few small messages (an
+// Agent's Hello, Enroll and answer, or why it refused), not the 8 MiB frames an authenticated one may.
+const (
+	preAuthFrame  = 64 << 10
+	preAuthFrames = 4
+)
+
 // ErrNotApproved: the Host's Agent is connected but waits for approval; nothing is sent to it (Q28, Q74).
 var ErrNotApproved = errors.New("its Agent is not approved yet")
 
@@ -88,6 +95,8 @@ type Hub struct {
 
 	mu    sync.Mutex
 	conns map[string]*session // by Host
+	// connections still authenticating, by addressKey: anyone may open one, so one address gets a few (Q566)
+	authenticating map[string]int
 
 	// every connection's session, which Close waits for: a session ends recording its Agent leaving, in the store
 	sessions  sync.WaitGroup
@@ -129,7 +138,43 @@ type rotateReply struct {
 
 func New(store domain.Store, log *slog.Logger) *Hub {
 	return &Hub{store: store, log: cmp.Or(log, logging.Discard), now: time.Now, version: version.String(), conns: map[string]*session{},
-		closing: make(chan struct{})}
+		authenticating: map[string]int{}, closing: make(chan struct{})}
+}
+
+// maxAuthenticating is how many connections one address may have authenticating at once: an honest Agent takes
+// milliseconds, so many Agents behind one NAT reconnecting together stay well under it (Q566).
+const maxAuthenticating = 16
+
+// addressKey is what an address counts as: an IPv6 one by its /64, which one client usually holds whole.
+func addressKey(addr string) string {
+	ip, err := netip.ParseAddr(addr)
+	if err != nil {
+		return addr
+	}
+	ip = ip.Unmap()
+	if ip.Is4() {
+		return ip.String()
+	}
+	p, _ := ip.Prefix(64) // a valid IPv6 address always has one
+	return p.String()
+}
+
+// startAuthenticating takes one of addr's slots, if it has one free; done gives it back, once.
+func (h *Hub) startAuthenticating(addr string) (done func(), ok bool) {
+	k := addressKey(addr)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.authenticating[k] >= maxAuthenticating {
+		return nil, false
+	}
+	h.authenticating[k]++
+	return func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if h.authenticating[k]--; h.authenticating[k] == 0 {
+			delete(h.authenticating, k)
+		}
+	}, true
 }
 
 // changed tells HostChanged, if set, that host changed.
@@ -152,8 +197,16 @@ func (h *Hub) Close() {
 func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.sessions.Add(1)
 	defer h.sessions.Done()
+	addr := clientIP(r)
+	done, ok := h.startAuthenticating(addr)
+	if !ok {
+		h.log.Warn("agent connection refused: too many authenticating from its address", "remote", addr)
+		http.Error(w, "too many connections authenticating from this address", http.StatusTooManyRequests)
+		return
+	}
 	c, err := wire.Accept(w, r)
 	if err != nil {
+		done()
 		h.log.Warn("agent connection", "err", err)
 		return
 	}
@@ -166,8 +219,8 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	ctx := r.Context()
-	addr := clientIP(r)
 	host, key, hello, enrolled, err := h.authenticate(ctx, c)
+	done() // answered or refused: the slot is free for the next
 	if err == nil {
 		ctx = logging.With(ctx, "host", host.Name)
 		err = allowed(host, addr)
@@ -192,10 +245,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(ctx, c, 0, err)
 		return
 	}
-	if err := h.store.ConfirmSigningKey(ctx, host.Name, key); err != nil {
-		h.log.ErrorContext(ctx, "confirm the agent's key", "err", err)
-		return
-	}
+	c.ResetReadLimit() // admitted: a Desired State, a blob's chunks
 	s := &session{conn: c, at: at, approved: make(chan struct{}), key: key,
 		deploys: map[uint64]chan *agentv1.SyncOperationReport{}, removes: map[uint64]chan *agentv1.AppRemoved{}, logs: map[uint64]chan *agentv1.LogChunk{},
 		diffs: map[uint64]chan *agentv1.DiffResult{}, imports: map[uint64]importWait{}, version: hello.AgentVersion, sent: map[uint64]*agentv1.DesiredState{}, files: map[string]bool{}}
@@ -244,6 +294,12 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			h.log.InfoContext(ctx, "agent disconnected", "err", err)
 			return
+		}
+		select {
+		case <-s.approved:
+		default: // nothing an Agent says counts before an admin approved it (Q28)
+			h.log.DebugContext(ctx, "an envelope from an Agent not approved yet: ignored", "id", e.Id, "body", fmt.Sprintf("%T", e.Body))
+			continue
 		}
 		switch {
 		case e.GetKeyRotation() != nil:
@@ -301,7 +357,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		case e.GetSyncProgress() != nil:
-			if p := e.GetSyncProgress(); h.Progress != nil {
+			if p := e.GetSyncProgress(); h.Progress != nil && h.ownApp(ctx, host.Name, p.App) {
 				h.Progress(ctx, p.App, domain.ProgressEvent{OpID: int64(p.Op), Resource: p.Resource, Status: p.Status, Text: p.Text})
 			}
 		case e.GetOutboxEntry() != nil:
@@ -315,6 +371,20 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 type clientIPKey struct{}
+
+// ownApp reports whether app is one of host's Applications: an Agent speaks only for its own (Q28).
+func (h *Hub) ownApp(ctx context.Context, host, app string) bool {
+	a, err := h.store.GetApp(ctx, app)
+	if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		h.log.ErrorContext(ctx, "look up the Application an Agent reports on", "app", app, "err", err)
+		return false
+	}
+	if err != nil || a.Host != host {
+		h.log.DebugContext(ctx, "an Agent's word on an Application not of its Host: ignored", "app", app)
+		return false
+	}
+	return true
+}
 
 // WithClientIP gives the hub the client's address as the API worked it out: behind trusted proxies, from
 // X-Forwarded-For (OMEGACD_TRUSTED_PROXIES).
@@ -503,9 +573,14 @@ func (h *Hub) authenticate(ctx context.Context, c *wire.Conn) (domain.Host, []by
 	}
 	// sends queue: a closed connection is the Recv's below to report
 	c.Send(ctx, &agentv1.Envelope{Body: &agentv1.Envelope_Challenge{Challenge: &agentv1.Challenge{Nonce: nonce, ControlPlane: cp}}})
+	// before the challenge is answered anyone may be talking: a few small frames, not 8 MiB ones
+	c.SetReadLimit(preAuthFrame) // lifted once the connection is admitted
 	var enroll *agentv1.Enroll
 	var hello *agentv1.Hello
-	for {
+	for frames := 1; ; frames++ {
+		if frames > preAuthFrames {
+			return domain.Host{}, nil, nil, false, fmt.Errorf("%w: more than %d messages before the challenge's answer", domain.ErrInvalid, preAuthFrames)
+		}
 		e, err := c.Recv(ctx)
 		if err != nil {
 			return domain.Host{}, nil, nil, false, err

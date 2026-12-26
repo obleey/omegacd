@@ -6,3 +6,7 @@ useDefault = true
 description = "PEM placeholders in UI form fields"
 regexTarget = "line"
 regexes = ['''placeholder=\{.*-----BEGIN [A-Z ]*PRIVATE KEY-----''']
+
+[[allowlists]]
+description = "RFC 6455's sample Sec-WebSocket-Key, a handshake nonce in tests"
+stopwords = ['''dGhlIHNhbXBsZSBub25jZQ==''']

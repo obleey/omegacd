@@ -171,8 +171,9 @@ only the Control Plane, never Agents or users. A reverse proxy in between must p
    behind TLS-terminating proxies.
 5. A second live connection with the same key **locks** the Host until an admin acts (M3-03: only if the first
    still answers a ping; a dead one is replaced, so a network change or restart doesn't lock). Rotation: the Agent
-   signs its new key with the old one and switches once the Control Plane has it; the old key stays valid until the
-   Agent authenticates with either, and using the old one undoes the rotation, so a crash between locks nobody out.
+   signs its new key with the old one and switches once the Control Plane has it; the old key is refused from then on.
+   A rotation a stop left unfinished keeps the new key beside the old, and the next connection tries the new one
+   first, then the old, until one is taken, so a crash between locks nobody out.
    The allowlist (M3-05) is checked right after the signature, against the address the API works out (X-Forwarded-For
    only from `OMEGACD_TRUSTED_PROXIES`); narrowing it cuts a live connection from outside. Optional IP allowlist per
    Host (real client address via `OMEGACD_TRUSTED_PROXIES`). One-click key rotation and revocation.

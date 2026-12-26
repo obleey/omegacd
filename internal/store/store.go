@@ -701,7 +701,7 @@ func (s *Store) HostBySigningKey(ctx context.Context, key []byte) (domain.Host, 
 	if len(key) == 0 {
 		return domain.Host{}, domain.ErrNotFound
 	}
-	h, err := s.scanHost(s.db.QueryRowContext(ctx, hostSelect+` WHERE signing_key = ?1 OR previous_signing_key = ?1`, key))
+	h, err := s.scanHost(s.db.QueryRowContext(ctx, hostSelect+` WHERE signing_key = ?`, key))
 	if !errors.Is(err, domain.ErrNotFound) {
 		return h, err
 	}
@@ -716,20 +716,14 @@ func (s *Store) RotateSigningKey(ctx context.Context, host string, old, next []b
 	if len(next) == 0 {
 		return fmt.Errorf("%w: no new key", domain.ErrInvalid)
 	}
-	err := affected(s.w.ExecContext(ctx, `UPDATE hosts SET previous_signing_key = signing_key, signing_key = ?
+	// a rotated-away key is refused at once (an Agent that
+	// didn't finish its rotation tries the new key first)
+	err := affected(s.w.ExecContext(ctx, `UPDATE hosts SET previous_signing_key = NULL, signing_key = ?
 		WHERE name = ? AND signing_key = ?`, next, host, old))
 	if errors.Is(err, domain.ErrNotFound) {
 		return fmt.Errorf("%w: Host %s's key changed meanwhile", domain.ErrInvalid, host)
 	}
 	return err
-}
-
-func (s *Store) ConfirmSigningKey(ctx context.Context, host string, key []byte) error {
-	_, err := s.w.ExecContext(ctx, `UPDATE hosts SET
-		signing_key = CASE WHEN previous_signing_key = ?1 THEN previous_signing_key ELSE signing_key END,
-		previous_signing_key = NULL
-		WHERE name = ?2 AND ?1 IN (signing_key, previous_signing_key)`, key, host)
-	return mapErr(err)
 }
 
 func (s *Store) LockHost(ctx context.Context, host string, conns []domain.AgentConnection) error {
@@ -791,7 +785,7 @@ func (s *Store) ApplyAgentReport(ctx context.Context, host string, seq uint64, r
 		if err == nil && r.Trigger == "rollback" && r.Phase == domain.OpSucceeded {
 			// the rollback on the Host is the later, deliberate act: a Sync still waiting must not undo it on reconnect
 			_, err = tx.ExecContext(ctx, `UPDATE ops SET phase=?, message='superseded by a rollback on the Host', finished_at=?
-				WHERE app=? AND phase=?`, domain.OpSuperseded, at, r.App, domain.OpWaiting)
+				WHERE app=? AND phase=? AND app IN (SELECT name FROM apps WHERE host=?)`, domain.OpSuperseded, at, r.App, domain.OpWaiting, host)
 		}
 	}
 	if err != nil { // coverage: unreachable, statements after the first in a transaction that holds the write lock (_txlock=immediate) on a healthy SQLite
@@ -820,13 +814,15 @@ func (s *Store) ApplyAgentRemoval(ctx context.Context, host string, seq uint64, 
 	if seq <= last {
 		return false, nil
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM apps WHERE name = ? AND host = ? AND deleting <> ''`, app, host); err != nil { // coverage: unreachable, a healthy SQLite write
+	res, err := tx.ExecContext(ctx, `DELETE FROM apps WHERE name = ? AND host = ? AND deleting <> ''`, app, host)
+	if err != nil { // coverage: unreachable, a healthy SQLite write
 		return false, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE hosts SET outbox_seq = ? WHERE name = ?`, seq, host); err != nil { // coverage: unreachable, a healthy SQLite write
 		return false, err
 	}
-	return true, tx.Commit()
+	n, _ := res.RowsAffected() // SQLite always knows it
+	return n > 0, tx.Commit()  // an Application not on host, or not being deleted, isn't removed by its word
 }
 
 func (s *Store) SaveAgentStatus(ctx context.Context, host, app string, st domain.AgentStatus) error {

@@ -320,6 +320,93 @@ func TestAuthTimeout(t *testing.T) {
 	}
 }
 
+// Before it answered the challenge a connection is anyone's: a big frame ends it, and so do more messages than an
+// Agent sends.
+func TestPreAuthLimits(t *testing.T) {
+	_, _, url := newHub(t)
+	ctx := t.Context()
+	dial := func() *wire.Conn {
+		c, err := wire.Dial(ctx, url, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		if e, _ := c.Recv(ctx); e.GetChallenge() == nil {
+			t.Fatalf("want the challenge, got %v", e)
+		}
+		return c
+	}
+	c := dial()
+	c.Send(ctx, &agentv1.Envelope{Body: &agentv1.Envelope_Hello{Hello: &agentv1.Hello{Hostname: strings.Repeat("x", 100<<10)}}})
+	for {
+		if _, err := c.Recv(ctx); err != nil {
+			break // closed: too big
+		}
+	}
+	c = dial()
+	for range 5 {
+		c.Send(ctx, &agentv1.Envelope{Body: &agentv1.Envelope_Hello{Hello: &agentv1.Hello{AgentVersion: "(devel)", ProtocolVersion: 1}}})
+	}
+	if e, _ := c.Recv(ctx); !strings.Contains(e.GetError().GetMessage(), "more than 4 messages before the challenge's answer") {
+		t.Fatalf("want refused, got %v", e)
+	}
+}
+
+// One address gets at most 16 connections authenticating at once (an IPv6 one by its /64); the rest are refused
+// before the upgrade, and an authenticated connection holds no slot.
+func TestAuthenticatingPerAddress(t *testing.T) {
+	h, st, url := newHub(t)
+	logs := logTo(h)
+	ctx := t.Context()
+	key := approvedAgent(t, h, st, url, "web")
+	c, e := agent(t, url, key, "", nil) // authenticated: no slot held
+	if !e.GetEnrollmentStatus().GetApproved() {
+		t.Fatalf("approved: %v", e)
+	}
+	defer c.Close()
+	var open []*wire.Conn
+	for range 16 {
+		c, err := wire.Dial(ctx, url, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		open = append(open, c)
+		c.Recv(ctx) // the challenge: it's authenticating
+	}
+	if _, err := wire.Dial(ctx, url, nil); err == nil {
+		t.Fatal("a 17th connection authenticating from one address served")
+	}
+	waitLog(t, logs, `msg="agent connection refused: too many authenticating from its address" remote=127.0.0.1`)
+	open[0].Close()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		c, err := wire.Dial(ctx, url, nil)
+		if err == nil {
+			c.Close()
+			break // a slot freed
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no slot after one closed")
+		}
+	}
+	for _, c := range open[1:] {
+		c.Close()
+	}
+}
+
+func TestAddressKey(t *testing.T) {
+	for in, want := range map[string]string{
+		"127.0.0.1":             "127.0.0.1",
+		"2001:db8:1:2:3::1":     "2001:db8:1:2::/64",
+		"2001:db8:1:2:ffff::9":  "2001:db8:1:2::/64",
+		"::ffff:10.0.0.1":       "10.0.0.1",
+		"not an address at all": "not an address at all",
+	} {
+		if got := addressKey(in); got != want {
+			t.Errorf("%s: %s, want %s", in, got, want)
+		}
+	}
+}
+
 // approvedAgent enrolls a key for host, approved, and returns it.
 func approvedAgent(t *testing.T, h *Hub, st *store.Store, url, host string) ed25519.PrivateKey {
 	t.Helper()
@@ -506,26 +593,14 @@ func TestRotation(t *testing.T) {
 		t.Fatalf("after the rotation: %+v", host)
 	}
 	c.Close()
-	if _, e := agent(t, url, nextKey, "", nil); !e.GetEnrollmentStatus().GetApproved() {
-		t.Fatalf("the new key: %v", e)
+	for h.session("web") != nil {
+		time.Sleep(10 * time.Millisecond)
 	}
+	// a rotated-away key is refused at once
 	_, e := agent(t, url, old, "", nil)
 	refused(t, e, "no Host has the key")
-
-	// a rotation the Agent never finished (it crashed before switching): it comes back with the old key
-	c, _ = agent(t, url, nextKey, "", nil)
-	got = reading(c)
-	go func() { _, err := h.Rotate(ctx, "web"); done <- err }()
-	rotateWith(t, c, got, newKey(), nextKey)
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	c.Close()
 	if _, e := agent(t, url, nextKey, "", nil); !e.GetEnrollmentStatus().GetApproved() {
-		t.Fatalf("the old key after an unfinished rotation: %v", e)
-	}
-	if host, _ := st.GetHost(ctx, "web"); host.Fingerprint != want {
-		t.Fatalf("shows %s, want the key the Agent still has", host.Fingerprint)
+		t.Fatalf("the new key: %v", e)
 	}
 }
 
@@ -979,6 +1054,79 @@ func TestProgressAndRemovalFromOutbox(t *testing.T) {
 	}
 }
 
+// An Agent not approved yet is heard only once it is: until then nothing it says counts.
+func TestUnapprovedAgentNotHeard(t *testing.T) {
+	h, st, url := newHub(t)
+	logs := logTo(h)
+	ctx := t.Context()
+	progress := make(chan string, 4)
+	h.Progress = func(_ context.Context, app string, _ domain.ProgressEvent) { progress <- app }
+	invite, _ := st.CreateInvite(ctx, "web", time.Now().Add(time.Hour))
+	must(t, st.CreateApp(ctx, domain.Application{Name: "app", Host: "web", AutoSync: true}))
+	if _, err := st.SaveRegistryCredential(ctx, domain.RegistryCredential{Registry: "ghcr.io", Username: "u", Password: rand.Text()}); err != nil {
+		t.Fatal(err)
+	}
+	key := newKey()
+	c, _ := agent(t, url, key, invite, nil)
+	got := reading(c)
+	early := &agentv1.Envelope{Id: 7, Body: &agentv1.Envelope_RegistryAuthRequest{RegistryAuthRequest: &agentv1.RegistryAuthRequest{Registries: []string{"ghcr.io"}}}}
+	for _, e := range []*agentv1.Envelope{early,
+		{Body: &agentv1.Envelope_SyncProgress{SyncProgress: &agentv1.SyncProgress{App: "app", Op: 1, Status: "Pulling"}}},
+		{Body: &agentv1.Envelope_OutboxEntry{OutboxEntry: &agentv1.OutboxEntry{Seq: 1, Event: &agentv1.OutboxEntry_SyncOperationReport{
+			SyncOperationReport: &agentv1.SyncOperationReport{App: "app", Trigger: "rollback", Phase: string(domain.OpSucceeded)}}}}},
+	} {
+		c.Send(ctx, e)
+	}
+	// sends only queue: approved once the hub has read all three, or they'd arrive approved
+	for deadline := time.Now().Add(10 * time.Second); strings.Count(logs.String(), "an envelope from an Agent not approved yet: ignored") < 3; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("not all three read:\n%s", logs.String())
+		}
+	}
+	must(t, h.Approve(ctx, "web", domain.Fingerprint(key.Public().(ed25519.PublicKey))))
+	late := &agentv1.Envelope{Id: 8, Body: &agentv1.Envelope_RegistryAuthRequest{RegistryAuthRequest: &agentv1.RegistryAuthRequest{Registries: []string{"ghcr.io"}}}}
+	c.Send(ctx, late)
+	for e := next(t, got); e.ReplyTo != late.Id; e = next(t, got) { // read in order: the early ones are behind it
+		if e.ReplyTo == early.Id || e.GetOutboxAck() != nil {
+			t.Fatalf("answered before its approval: %v", e)
+		}
+	}
+	a, _ := st.GetApp(ctx, "app")
+	if ops, _ := st.ListOps(ctx, "app"); len(ops) != 0 || a.RolledBack || len(progress) != 0 {
+		t.Fatalf("believed before its approval: ops %v, rolled back %v, progress %d", ops, a.RolledBack, len(progress))
+	}
+}
+
+// An Agent speaks only for its own Host's Applications: its progress and its removals of another's change nothing.
+func TestAgentSpeaksOnlyForItsHost(t *testing.T) {
+	h, st, url := newHub(t)
+	ctx := t.Context()
+	progress := make(chan string, 4)
+	h.Progress = func(_ context.Context, app string, _ domain.ProgressEvent) { progress <- app }
+	var removed atomic.Int32
+	h.Removed = func(context.Context, string, string) { removed.Add(1) }
+	approvedAgent(t, h, st, url, "victim")
+	key := approvedAgent(t, h, st, url, "web")
+	must(t, st.CreateApp(ctx, domain.Application{Name: "theirs", Host: "victim"}))
+	must(t, st.SetAppDeleting(ctx, "theirs", "volumes"))
+	must(t, st.CreateApp(ctx, domain.Application{Name: "mine", Host: "web"}))
+	c, _ := agent(t, url, key, "", nil)
+	got := reading(c)
+	c.Send(ctx, &agentv1.Envelope{Body: &agentv1.Envelope_SyncProgress{SyncProgress: &agentv1.SyncProgress{App: "theirs", Op: 1, Status: "Pulling"}}})
+	c.Send(ctx, &agentv1.Envelope{Body: &agentv1.Envelope_OutboxEntry{OutboxEntry: &agentv1.OutboxEntry{Seq: 1,
+		Event: &agentv1.OutboxEntry_AppRemoved{AppRemoved: &agentv1.AppRemoved{App: "theirs"}}}}})
+	c.Send(ctx, &agentv1.Envelope{Body: &agentv1.Envelope_SyncProgress{SyncProgress: &agentv1.SyncProgress{App: "mine", Op: 2, Status: "Pulling"}}})
+	if app := <-progress; app != "mine" { // in order: by now the others were handled
+		t.Fatalf("progress for another Host's Application: %s", app)
+	}
+	if e := next(t, got); e.GetOutboxAck().GetSeq() != 1 {
+		t.Fatalf("want the ack, got %v", e)
+	}
+	if _, err := st.GetApp(ctx, "theirs"); err != nil || removed.Load() != 0 {
+		t.Fatalf("another Host's Application removed: %v, told %d times", err, removed.Load())
+	}
+}
+
 // Enrollment refuses a Host Key that isn't an age recipient: everything later encrypted to it would fail.
 func TestEnrollRefusesABadHostKey(t *testing.T) {
 	_, st, url := newHub(t)
@@ -1374,5 +1522,12 @@ func TestCloseWaitsForSessions(t *testing.T) {
 	}
 	if _, err := c.Recv(t.Context()); err == nil {
 		t.Fatal("the Agent's connection is still open")
+	}
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
 	}
 }
