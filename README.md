@@ -896,7 +896,7 @@ Pass the Control Plane's address and token as environment variables, and let `--
 
 ### Moving an existing server to OmegaCD
 
-Compose projects you started by hand with `docker compose up` can move into Git without downtime planning. Install the machine's Agent first (`install.sh agent`, then approve it: [Hosts and keys](#hosts-and-keys)), and allow imports on that machine: add `OMEGACD_AGENT_IMPORT=true` to its `agent.env` and restart the Agent (it refuses an import otherwise, and logs a warning while it is set; remove it once imported). Then `omegacd import`, run **in a checkout of your repository** on any machine logged in to your OmegaCD, has that Agent read the Compose projects running there and send back the files, secrets already encrypted on that machine — nothing on it changes:
+Compose projects you started by hand with `docker compose up` can move into Git without downtime planning. Install the machine's Agent first (`install.sh agent`, then approve it: [Hosts and keys](#hosts-and-keys)), and allow imports on that machine: set `import: true` in the `agent:` section of its `omegacd.yaml` (or `OMEGACD_AGENT_IMPORT=true` in its environment) and restart the Agent (it refuses an import otherwise, and logs a warning while it is set; remove it once imported). Then `omegacd import`, run **in a checkout of your repository** on any machine logged in to your OmegaCD, has that Agent read the Compose projects running there and send back the files, secrets already encrypted on that machine — nothing on it changes:
 
 ```sh
 cd ~/server-apps                           # your (possibly brand-new) Git repository

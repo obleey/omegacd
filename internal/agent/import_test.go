@@ -41,12 +41,12 @@ func TestAnswerImport(t *testing.T) {
 	a, cp := pair(t)
 	req, _ := json.Marshal(importer.Request{AppsDir: "apps", HostName: "vps", Recipients: []string{"age1them"}})
 
-	// Q557: not while agent.env doesn't allow it, the engine not even opened
+	// Q557: not while its settings don't allow it, the engine not even opened
 	ag.answerImport(t.Context(), a, 6, &agentv1.ImportRequest{Request: req})
-	if r := recv(t, cp).GetImportResult(); !r.GetDone() || !strings.Contains(r.GetError(), "set OMEGACD_AGENT_IMPORT=true") || closed {
+	if r := recv(t, cp).GetImportResult(); !r.GetDone() || !strings.Contains(r.GetError(), "set import: true in the agent: section") || closed {
 		t.Fatalf("not allowed: %v, engine opened %v", r, closed)
 	}
-	if !strings.Contains(logs.String(), `level=WARN msg="import refused: this Agent doesn't allow it"`) {
+	if !strings.Contains(logs.String(), `level=WARN msg=import err="this Host's Agent doesn't allow imports`) {
 		t.Fatalf("logs:\n%s", logs.String())
 	}
 	ag.AllowImport = true

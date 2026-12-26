@@ -495,7 +495,8 @@ func runAgent(log *slog.Logger) error {
 		"fingerprint", domain.Fingerprint(signingKey.Public().(ed25519.PublicKey)))
 	log.Info("omegacd agent running")
 	ag := agent.New(db, cache, work, secrets, eng, log.With("component", "agent"))
-	if ag.AllowImport = cfg.Import; cfg.Import {
+	ag.AllowImport = cfg.Import
+	if cfg.Import {
 		log.Warn("import allowed: remove OMEGACD_AGENT_IMPORT once this Host's stacks are imported")
 	}
 	if cfg.ControlPlane != "" {

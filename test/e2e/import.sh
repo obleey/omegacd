@@ -112,8 +112,8 @@ enroll boxno
 AGENTS="$AGENTS $AGENT"
 out=$(cd "$T/repo" && "$BIN" import --host boxno --recipient "$ME" 2>&1); rc=$?
 check "an Agent not allowing imports refuses one, saying how to allow it, and logs it" \
-  '[ $rc -ne 0 ] && echo "$out" | grep -q "set OMEGACD_AGENT_IMPORT=true in its agent.env" && [ ! -e "$T/repo/apps" ] &&
-   grep -q "import refused: this Agent doesn.t allow it" "$AGENT_LOG" || { echo "$out" >&2; false; }'
+  '[ $rc -ne 0 ] && echo "$out" | grep -q "set import: true in the agent: section" && [ ! -e "$T/repo/apps" ] &&
+   grep -q "level=WARN msg=import .*this Host.s Agent doesn.t allow imports" "$AGENT_LOG" || { echo "$out" >&2; false; }'
 
 imports Docker "" "${DOCKER_HOST:-}"
 if [ "$(uname)" = Linux ]; then
@@ -141,8 +141,8 @@ done
 check "no secret in the Control Plane's or the Agents' logs (Q62)" \
   '! grep -qF -e "$SECRET" -e "$WHS" -e "$ADMIN_FIRST_PW" -e "$ADMIN_PW" "$T/server.log" "$T"/box*.log'
 
-# B3: the answer is input like any other. A Control Plane whose answer names a stack outside the apps dir, with
-# --force: the real CLI refuses it, nothing outside the repository written or removed
+# the CLI checks the answer it writes from: one naming a stack outside the apps dir, with --force, from a stand-in
+# Control Plane; nothing outside the repository written or removed
 mkdir -p "$T/victim/keep" "$T/fake"
 cat > "$T/fake/serve.py" <<'EOF'
 import base64, http.server, json, sys

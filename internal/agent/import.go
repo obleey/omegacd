@@ -34,10 +34,9 @@ func (ag *Agent) answerImport(ctx context.Context, conn *wire.Conn, id uint64, r
 }
 
 func (ag *Agent) importStacks(ctx context.Context, req *agentv1.ImportRequest, each func(importer.Result) error) error {
-	if !ag.AllowImport {
-		ag.log.WarnContext(ctx, "import refused: this Agent doesn't allow it")
-		return errors.New("this Host's Agent doesn't allow imports: set OMEGACD_AGENT_IMPORT=true in its agent.env " +
-			"(or omegacd.yaml's agent: import), restart it, and remove it once imported")
+	if !ag.AllowImport { // answerImport logs it
+		return errors.New("this Host's Agent doesn't allow imports: set import: true in the agent: section of its " +
+			"omegacd.yaml (or OMEGACD_AGENT_IMPORT=true), restart it, and remove it once imported")
 	}
 	var r importer.Request
 	if err := json.Unmarshal(req.Request, &r); err != nil {
