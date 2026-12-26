@@ -1057,6 +1057,7 @@ func TestProgressAndRemovalFromOutbox(t *testing.T) {
 // An Agent not approved yet is heard only once it is: until then nothing it says counts.
 func TestUnapprovedAgentNotHeard(t *testing.T) {
 	h, st, url := newHub(t)
+	logs := logTo(h)
 	ctx := t.Context()
 	progress := make(chan string, 4)
 	h.Progress = func(_ context.Context, app string, _ domain.ProgressEvent) { progress <- app }
@@ -1075,6 +1076,12 @@ func TestUnapprovedAgentNotHeard(t *testing.T) {
 			SyncOperationReport: &agentv1.SyncOperationReport{App: "app", Trigger: "rollback", Phase: string(domain.OpSucceeded)}}}}},
 	} {
 		c.Send(ctx, e)
+	}
+	// sends only queue: approved once the hub has read all three, or they'd arrive approved
+	for deadline := time.Now().Add(10 * time.Second); strings.Count(logs.String(), "an envelope from an Agent not approved yet: ignored") < 3; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("not all three read:\n%s", logs.String())
+		}
 	}
 	must(t, h.Approve(ctx, "web", domain.Fingerprint(key.Public().(ed25519.PublicKey))))
 	late := &agentv1.Envelope{Id: 8, Body: &agentv1.Envelope_RegistryAuthRequest{RegistryAuthRequest: &agentv1.RegistryAuthRequest{Registries: []string{"ghcr.io"}}}}
