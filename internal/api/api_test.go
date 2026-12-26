@@ -3,6 +3,7 @@ package api
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/ed25519"
@@ -17,8 +18,10 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -564,6 +567,94 @@ func TestMustChangePassword(t *testing.T) {
 	e.expect("GET", "/api/apps", "", 200)
 }
 
+// Every route in api.go, its parameters filled with escaped paths: authentication and the password change hold
+// for each.
+func TestAuthByRouteNotPath(t *testing.T) {
+	src, err := os.ReadFile("api.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	routes := regexp.MustCompile(`mux\.HandleFunc?\("(GET|POST|PUT|DELETE) (/api/[^"]*\{[^"]*)"`).FindAllStringSubmatch(string(src), -1)
+	if len(routes) < 20 {
+		t.Fatalf("found only %d routes with a parameter in api.go", len(routes))
+	}
+	param := regexp.MustCompile(`\{[^}]+\}`)
+	up := "x%2F..%2F..%2F..%2F..%2F..%2F.."
+	toAuth := "x%2F..%2F..%2F..%2F..%2Fapi%2Fauth%2Fme"
+	e := newEnv(t, true)
+	for _, r := range routes {
+		if strings.HasPrefix(r[2], "/api/webhooks/") {
+			continue // public by design
+		}
+		if code, b := e.do(r[1], param.ReplaceAllString(r[2], up), "{}"); code != 401 {
+			t.Errorf("no session: %s %s answered %d %s", r[1], r[2], code, b)
+		}
+	}
+	e.expect("POST", "/api/auth/login", loginBody(), 200)
+	for _, r := range routes {
+		if strings.HasPrefix(r[2], "/api/webhooks/") {
+			continue
+		}
+		if code, b := e.do(r[1], param.ReplaceAllString(r[2], toAuth), "{}"); code != 403 {
+			t.Errorf("password change due: %s %s answered %d %s", r[1], r[2], code, b)
+		}
+	}
+}
+
+// Every response says not to be framed or sniffed; an https Control Plane's says to stay on https (HSTS), and so is
+// its session cookie Secure, whatever the client's X-Forwarded-Proto says unless a trusted proxy sent it.
+func TestSecurityHeaders(t *testing.T) {
+	e := newEnv(t, false)
+	resp, err := http.Get(e.srv.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if h := resp.Header; h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Content-Security-Policy") != "frame-ancestors 'none'" || h.Get("Strict-Transport-Security") != "" {
+		t.Fatalf("plain http: %v", h)
+	}
+	cookie := func(e *env, hdr ...string) *http.Cookie {
+		req, _ := http.NewRequest("POST", e.srv.URL+"/api/auth/login", strings.NewReader(loginBody()))
+		for i := 0; i+1 < len(hdr); i += 2 {
+			req.Header.Set(hdr[i], hdr[i+1])
+		}
+		req.Host = cmp.Or(req.Header.Get("Host"), req.Host)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if len(resp.Cookies()) != 1 {
+			t.Fatalf("cookies: %v", resp.Cookies())
+		}
+		return resp.Cookies()[0]
+	}
+	if c := cookie(e, "X-Forwarded-Proto", "https"); c.Secure {
+		t.Error("Secure on a header any client can send")
+	}
+	https := newEnvWith(t, false, func(c *Config) { c.PublicURL = "https://omegacd.example.com" })
+	if c := cookie(https, "Host", "omegacd.example.com"); !c.Secure {
+		t.Error("not Secure though the public URL is https")
+	}
+	if c := cookie(https); c.Secure {
+		t.Error("Secure on a visit by address over plain http, where the browser won't send it back")
+	}
+	req, _ := http.NewRequest("GET", https.srv.URL+"/", nil)
+	req.Host = "omegacd.example.com"
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.Header.Get("Strict-Transport-Security") != "max-age=31536000" {
+		t.Errorf("https: %v", resp.Header)
+	}
+	proxied := newEnvWith(t, false, func(c *Config) { c.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")} })
+	if c := cookie(proxied, "X-Forwarded-Proto", "https"); !c.Secure {
+		t.Error("not Secure behind a trusted proxy on https")
+	}
+}
+
 func TestPasswordChangeRevokesOtherSessions(t *testing.T) {
 	e := newEnv(t, false)
 	e.login()
@@ -1000,6 +1091,65 @@ func TestLoginBackoffPruned(t *testing.T) {
 	}
 }
 
+// Once throttling tracks as many clients as it keeps, a new one is checked untracked, said once: a memory bound
+// can't become a lockout of everyone new, the admin included.
+func TestLoginThrottleFull(t *testing.T) {
+	hash, _ := bcrypt.GenerateFromPassword([]byte(adminPassword), bcrypt.MinCost)
+	var log strings.Builder
+	logger, _ := logging.New(&log, "debug", "text")
+	s := &server{Config: Config{Store: &fakeStore{hash: string(hash)}, Log: logger}, logins: map[string]loginState{}}
+	for i := range maxLogins {
+		s.logins[strconv.Itoa(i)] = loginState{fails: 3, until: time.Now().Add(time.Hour)}
+	}
+	for range 3 {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", "/api/auth/login", strings.NewReader(`{"username":"admin","password":"wrong"}`))
+		req.RemoteAddr = "192.0.2.9:1234"
+		s.login(w, req)
+		if w.Code != 401 {
+			t.Fatalf("a new client past the limit: %d, want its guess checked", w.Code)
+		}
+	}
+	if _, ok := s.logins["192.0.2.9"]; ok || len(s.logins) != maxLogins {
+		t.Fatalf("tracked past the limit: %d entries", len(s.logins))
+	}
+	if n := strings.Count(log.String(), "new ones go untracked"); n != 1 {
+		t.Errorf("said %d times, want once: %s", n, log.String())
+	}
+}
+
+// Wrong guesses sent at once count one by one: a burst gets one past the backoff, not one per connection.
+func TestLoginBurstThrottled(t *testing.T) {
+	e := newEnv(t, false)
+	var mu sync.Mutex
+	got := map[int]int{}
+	var wg sync.WaitGroup
+	for range 50 {
+		wg.Go(func() {
+			c, _ := e.do("POST", "/api/auth/login", `{"username":"admin","password":"wrong"}`)
+			mu.Lock()
+			got[c]++
+			mu.Unlock()
+		})
+	}
+	wg.Wait()
+	if got[401] != 1 || got[429] != 49 {
+		t.Fatalf("50 wrong logins at once: %v, want one 401", got)
+	}
+}
+
+// An IPv6 client is throttled by its /64, which it can't leave by changing its address.
+func TestLoginKeyIPv6(t *testing.T) {
+	for ip, want := range map[string]string{
+		"2001:db8:1:2:aaaa::1": "2001:db8:1:2::/64", "2001:db8:1:2:bbbb::9": "2001:db8:1:2::/64",
+		"192.0.2.7": "192.0.2.7", "::ffff:192.0.2.7": "192.0.2.7", "not an address": "not an address",
+	} {
+		if got := loginKey(ip); got != want {
+			t.Errorf("loginKey(%q) = %q, want %q", ip, got, want)
+		}
+	}
+}
+
 func TestHostsAPI(t *testing.T) {
 	e := newEnv(t, false)
 	e.login()
@@ -1188,6 +1338,12 @@ func TestEncryptionKeysAPI(t *testing.T) {
 	if b := e.expect("PUT", "/api/settings/encryption-keys/%20", `{"recipient":"`+pub+`","allHosts":true}`, 400); !strings.Contains(b, "needs a name") {
 		t.Error(b)
 	}
+	for _, bad := range []string{"ana%2F..", "an%01a"} {
+		if b := e.expect("PUT", "/api/settings/encryption-keys/"+bad, `{"recipient":"`+pub+`","allHosts":true}`, 400); !strings.Contains(b, "control characters") {
+			t.Error(b)
+		}
+	}
+	e.expect("PUT", "/api/settings/encryption-keys/Ana's%20laptop", `{"recipient":"`+pub+`","allHosts":true}`, 200) // the UI's own example
 	e.store.breaks("SaveEncryptionKey", fmt.Errorf("%w: that's the Host Key of web", domain.ErrInvalid))
 	if b := e.expect("PUT", "/api/settings/encryption-keys/ana", `{"recipient":"`+pub+`","allHosts":true}`, 400); !strings.Contains(b, "Host Key of web") {
 		t.Error(b)

@@ -55,10 +55,11 @@ type Config struct {
 
 type server struct {
 	Config
-	mu        sync.Mutex
-	logins    map[string]loginState // client IP → failed login backoff
-	lastSweep time.Time
-	xffWarned atomic.Bool // an X-Forwarded-For from an untrusted address was logged (once, Q415)
+	mu               sync.Mutex
+	logins           map[string]loginState // client IP → failed login backoff
+	lastSweep        time.Time
+	xffWarned        atomic.Bool // an X-Forwarded-For from an untrusted address was logged (once, Q415)
+	loginsFullWarned atomic.Bool // login throttling was full and a new client went untracked (logged once)
 }
 
 func New(cfg Config) http.Handler {
@@ -181,6 +182,11 @@ func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func (s *server) logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+		if s.https(r) {
+			w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+		}
 		if r.URL.Path == "/healthz" || r.URL.Path == "/metrics" {
 			next.ServeHTTP(w, r)
 			return
