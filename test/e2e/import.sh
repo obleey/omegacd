@@ -107,7 +107,7 @@ EOF
   gitc add -A && gitc commit -qm "import imp$n"
 }
 
-# Q557: an Agent imports only while its agent.env allows it
+# Q557: an Agent imports only while its settings allow it
 enroll boxno
 AGENTS="$AGENTS $AGENT"
 out=$(cd "$T/repo" && "$BIN" import --host boxno --recipient "$ME" 2>&1); rc=$?
