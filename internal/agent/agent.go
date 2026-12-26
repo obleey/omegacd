@@ -40,6 +40,9 @@ type Agent struct {
 	deploying sync.Map      // the ops of Desired States being deployed: one sent again (a resync) isn't deployed twice
 
 	importHost func() (importHost, error) // the engine omegacd import reads the stacks from (M6-05)
+	// AllowImport is OMEGACD_AGENT_IMPORT: an import hands the Control Plane this Host's stacks and their secrets,
+	// encrypted for keys it names, so the Host's admin opts in (Q557)
+	AllowImport bool
 }
 
 // importHost is the engine an import reads, closed after it.

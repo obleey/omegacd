@@ -94,6 +94,8 @@ var Sections = []Section{
 		{Key: "secretGroup", Env: "OMEGACD_AGENT_SECRET_GROUP", Unset: "none, decrypted files 0600",
 			Help: "a group (name or gid) decrypted files belong to, 0640, for containers joining it"},
 		{Key: "allowRoot", Env: "OMEGACD_AGENT_ALLOW_ROOT", Default: "false", Help: "true runs the Agent as root"},
+		{Key: "import", Env: "OMEGACD_AGENT_IMPORT", Default: "false",
+			Help: "true lets omegacd import read this Host's running Compose stacks; remove it once imported"},
 		{Key: "dockerHost", Env: "DOCKER_HOST", Unset: "the first engine socket found",
 			Help: "the Docker or Podman socket, e.g. unix:///run/user/1000/podman/podman.sock"},
 		{Key: "machineIdFile", Env: "OMEGACD_AGENT_MACHINE_ID_FILE", Default: "/etc/machine-id", Help: "the machine's ID: one Agent per machine"},

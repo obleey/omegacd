@@ -46,8 +46,10 @@ imports() {
   local engine=$1 n=$2 sock=$3 out rc mp
   ENGINES="$ENGINES $n=$sock"
   export DOCKER_HOST=$sock
-  AGENT_SECRET_GROUP=$(id -g) enroll box$n # a Control Plane's stack needs it (Q438)
+  AGENT_SECRET_GROUP=$(id -g) AGENT_IMPORT=true enroll box$n # a Control Plane's stack needs it (Q438)
   AGENTS="$AGENTS $AGENT"
+  check "$engine: an Agent allowing imports warns so in its log (Q557)" \
+    'grep -q "import allowed: remove OMEGACD_AGENT_IMPORT once" "$AGENT_LOG"'
   local S=$T/stacks$n
   mkdir -p "$S/imp$n/data" "$S/shared"
   cat > "$S/imp$n/compose.yaml" <<'EOF'
@@ -105,6 +107,14 @@ EOF
   gitc add -A && gitc commit -qm "import imp$n"
 }
 
+# Q557: an Agent imports only while its agent.env allows it
+enroll boxno
+AGENTS="$AGENTS $AGENT"
+out=$(cd "$T/repo" && "$BIN" import --host boxno --recipient "$ME" 2>&1); rc=$?
+check "an Agent not allowing imports refuses one, saying how to allow it, and logs it" \
+  '[ $rc -ne 0 ] && echo "$out" | grep -q "set OMEGACD_AGENT_IMPORT=true in its agent.env" && [ ! -e "$T/repo/apps" ] &&
+   grep -q "import refused: this Agent doesn.t allow it" "$AGENT_LOG" || { echo "$out" >&2; false; }'
+
 imports Docker "" "${DOCKER_HOST:-}"
 if [ "$(uname)" = Linux ]; then
   RT=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
@@ -130,6 +140,29 @@ for e in $ENGINES; do
 done
 check "no secret in the Control Plane's or the Agents' logs (Q62)" \
   '! grep -qF -e "$SECRET" -e "$WHS" -e "$ADMIN_FIRST_PW" -e "$ADMIN_PW" "$T/server.log" "$T"/box*.log'
+
+# B3: the answer is input like any other. A Control Plane whose answer names a stack outside the apps dir, with
+# --force: the real CLI refuses it, nothing outside the repository written or removed
+mkdir -p "$T/victim/keep" "$T/fake"
+cat > "$T/fake/serve.py" <<'EOF'
+import base64, http.server, json, sys
+class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        b = json.dumps([{"Name": "../../victim", "Report": {"AppDir": "apps/x"},
+                         "Files": {"compose.yaml": base64.b64encode(b"services: {}\n").decode()},
+                         "Definition": base64.b64encode(b"name: x\npath: apps/x\n").decode()}]).encode()
+        self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(b)
+    def log_message(self, *a): pass
+http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+EOF
+python3 "$T/fake/serve.py" 18099 & FAKE=$!
+for _ in $(seq 50); do curl -s -o /dev/null -X POST http://127.0.0.1:18099/ && break; sleep 0.1; done
+out=$(cd "$T/repo" && OMEGACD_SERVER=http://127.0.0.1:18099 "$BIN" import --host vps --recipient "$ME" --repo-url https://example.com/r.git --force 2>&1); rc=$?
+kill $FAKE; wait $FAKE 2>/dev/null
+check "an answer naming a stack outside the apps dir is refused, nothing outside the repository touched" \
+  '[ $rc -ne 0 ] && echo "$out" | grep -qF "\"../../victim\" is not a valid Application name" && [ -d "$T/victim/keep" ] &&
+   [ ! -e "$T/victim/compose.yaml" ] || { echo "$out" >&2; false; }'
 
 [ $fail -eq 0 ] && echo "ALL PASSED" || { echo "--- server log"; tail -15 "$T/server.log"; for f in "$T"/box*.log; do echo "--- $f"; tail -15 "$f"; done; }
 exit $fail

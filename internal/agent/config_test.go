@@ -104,10 +104,14 @@ func TestConfigDefaults(t *testing.T) {
 
 func TestConfigSettings(t *testing.T) {
 	c, err := LoadConfig(env(map[string]string{"HOME": "/h", "OMEGACD_AGENT_CONTROL_PLANE": "https://cp.example.com",
-		"OMEGACD_AGENT_INVITE": " inv-123 ", "DOCKER_HOST": "unix:///run/user/1000/docker.sock", "OMEGACD_AGENT_CACHE_REVISIONS": "25"}), 1000, false)
+		"OMEGACD_AGENT_INVITE": " inv-123 ", "DOCKER_HOST": "unix:///run/user/1000/docker.sock", "OMEGACD_AGENT_CACHE_REVISIONS": "25",
+		"OMEGACD_AGENT_IMPORT": "true"}), 1000, false)
 	if err != nil || c.SecretGroup != -1 || c.ControlPlane != "https://cp.example.com" || c.Invite != "inv-123" ||
-		c.DockerHost != "unix:///run/user/1000/docker.sock" || c.CacheRevisions != 25 {
+		c.DockerHost != "unix:///run/user/1000/docker.sock" || c.CacheRevisions != 25 || !c.Import {
 		t.Fatalf("got %+v, %v", c, err)
+	}
+	if c, _ := LoadConfig(env(map[string]string{"HOME": "/h"}), 1000, false); c.Import {
+		t.Fatal("import allowed by default")
 	}
 }
 

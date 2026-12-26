@@ -7,6 +7,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/obleey/omegacd/internal/appdef"
+	"github.com/obleey/omegacd/internal/domain"
 )
 
 // Issue #9: what a stack references beside its folder is handled as it would be inside it, its copy going into the
@@ -158,9 +161,49 @@ func TestWriteRefusesPathsOutside(t *testing.T) {
 	repo := t.TempDir()
 	var out bytes.Buffer
 	err := Write(Options{Repo: repo, AppsDir: "apps", Definitions: "platform/apps.yaml", Out: &out},
-		[]Result{{Name: "x", Files: map[string][]byte{"../../evil": []byte("x")}}})
+		[]Result{{Name: "x", Files: map[string][]byte{"../../evil": []byte("x")}, Definition: definition("x", "apps/x")}})
 	if err == nil || !strings.Contains(out.String(), `the Agent sent "../../evil", outside apps/x`) {
 		t.Fatalf("%v\n%s", err, out.String())
+	}
+}
+
+// definition is an imported Application's definition, as the Agent sends it.
+func definition(name, path string) []byte {
+	b, _ := appdef.MarshalAdopting(domain.Application{Name: name, Path: path, RepoURL: "https://example.com/r.git"})
+	return b
+}
+
+// Nor a stack named so its folder lands outside the apps dir, or a definition for another Application or folder:
+// nothing is written or removed, even with --force.
+func TestWriteRefusesNames(t *testing.T) {
+	def := definition
+	for name, tc := range map[string]struct {
+		r    Result
+		want string
+	}{
+		"a name that climbs":      {Result{Name: "../../victim", Definition: def("x", "apps/x")}, `"../../victim" is not a valid Application name`},
+		"another's definition":    {Result{Name: "blog", Definition: def("shop", "apps/blog")}, `the definition sent for blog isn't blog's in apps/blog`},
+		"another folder":          {Result{Name: "blog", Definition: def("blog", "elsewhere")}, `the definition sent for blog isn't blog's in apps/blog`},
+		"a definition unreadable": {Result{Name: "blog", Definition: []byte("{")}, `the definition sent for blog isn't blog's in apps/blog`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			parent := t.TempDir()
+			repo := filepath.Join(parent, "repo")
+			victim := filepath.Join(parent, "victim")
+			os.MkdirAll(filepath.Join(victim, "keep"), 0o755)
+			var out bytes.Buffer
+			tc.r.Files = map[string][]byte{"compose.yaml": []byte("services: {}\n")}
+			err := Write(Options{Repo: repo, AppsDir: "apps", Definitions: "platform/apps.yaml", Out: &out, Force: true}, []Result{tc.r})
+			if err == nil || !strings.Contains(out.String(), tc.want) {
+				t.Fatalf("%v\n%s", err, out.String())
+			}
+			if _, err := os.Stat(filepath.Join(victim, "keep")); err != nil {
+				t.Fatal("a folder outside the repository removed")
+			}
+			if _, err := os.Stat(repo); err == nil {
+				t.Fatal("something written")
+			}
+		})
 	}
 }
 
@@ -202,7 +245,7 @@ func TestWriteWithoutFrom(t *testing.T) {
 	repo := t.TempDir()
 	var out bytes.Buffer
 	err := Write(Options{Repo: repo, AppsDir: "apps", Definitions: "platform/apps.yaml", Out: &out},
-		[]Result{{Name: "x", Report: Report{AppDir: "apps/x"}, Files: map[string][]byte{"compose.yaml": []byte("services: {}\n")}, Definition: []byte("name: x\n")}})
+		[]Result{{Name: "x", Report: Report{AppDir: "apps/x"}, Files: map[string][]byte{"compose.yaml": []byte("services: {}\n")}, Definition: definition("x", "apps/x")}})
 	if err != nil || strings.Contains(out.String(), "after the takeover") {
 		t.Fatalf("%v\n%s", err, out.String())
 	}

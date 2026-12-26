@@ -39,7 +39,18 @@ func TestAnswerImport(t *testing.T) {
 	closed := false
 	ag.importHost = func() (importHost, error) { return stacksHost{&closed}, nil }
 	a, cp := pair(t)
-	req, _ := json.Marshal(importer.Request{AppsDir: "apps", HostName: "vps"})
+	req, _ := json.Marshal(importer.Request{AppsDir: "apps", HostName: "vps", Recipients: []string{"age1them"}})
+
+	// Q557: not while agent.env doesn't allow it, the engine not even opened
+	ag.answerImport(t.Context(), a, 6, &agentv1.ImportRequest{Request: req})
+	if r := recv(t, cp).GetImportResult(); !r.GetDone() || !strings.Contains(r.GetError(), "set OMEGACD_AGENT_IMPORT=true") || closed {
+		t.Fatalf("not allowed: %v, engine opened %v", r, closed)
+	}
+	if !strings.Contains(logs.String(), `level=WARN msg="import refused: this Agent doesn't allow it"`) {
+		t.Fatalf("logs:\n%s", logs.String())
+	}
+	ag.AllowImport = true
+
 	ag.answerImport(t.Context(), a, 7, &agentv1.ImportRequest{Request: req})
 	var results []importer.Result
 	for {
@@ -65,7 +76,8 @@ func TestAnswerImport(t *testing.T) {
 		!strings.Contains(string(results[0].Definition), "host: vps") || results[1].Skip != "managed" || !closed {
 		t.Fatalf("results %+v, closed %v", results, closed)
 	}
-	if !strings.Contains(logs.String(), `level=INFO msg="import answered"`) {
+	if !strings.Contains(logs.String(), `level=INFO msg="import answered"`) ||
+		!strings.Contains(logs.String(), `level=INFO msg="import asked: secrets encrypted for" recipients=[age1them]`) {
 		t.Fatalf("logs:\n%s", logs.String())
 	}
 

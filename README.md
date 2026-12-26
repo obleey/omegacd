@@ -896,7 +896,7 @@ Pass the Control Plane's address and token as environment variables, and let `--
 
 ### Moving an existing server to OmegaCD
 
-Compose projects you started by hand with `docker compose up` can move into Git without downtime planning. Install the machine's Agent first (`install.sh agent`, then approve it: [Hosts and keys](#hosts-and-keys)). Then `omegacd import`, run **in a checkout of your repository** on any machine logged in to your OmegaCD, has that Agent read the Compose projects running there and send back the files, secrets already encrypted on that machine — nothing on it changes:
+Compose projects you started by hand with `docker compose up` can move into Git without downtime planning. Install the machine's Agent first (`install.sh agent`, then approve it: [Hosts and keys](#hosts-and-keys)), and allow imports on that machine: add `OMEGACD_AGENT_IMPORT=true` to its `agent.env` and restart the Agent (it refuses an import otherwise, and logs a warning while it is set; remove it once imported). Then `omegacd import`, run **in a checkout of your repository** on any machine logged in to your OmegaCD, has that Agent read the Compose projects running there and send back the files, secrets already encrypted on that machine — nothing on it changes:
 
 ```sh
 cd ~/server-apps                           # your (possibly brand-new) Git repository
@@ -1095,6 +1095,7 @@ The keys, from the code's own table (`go test ./internal/config` checks this one
 | `cacheRevisions` | `OMEGACD_AGENT_CACHE_REVISIONS` | `10` | Revisions kept per Application for restore and rollback |
 | `secretGroup` | `OMEGACD_AGENT_SECRET_GROUP` | *none, decrypted files 0600* | a group (name or gid) decrypted files belong to, 0640, for containers joining it |
 | `allowRoot` | `OMEGACD_AGENT_ALLOW_ROOT` | `false` | true runs the Agent as root |
+| `import` | `OMEGACD_AGENT_IMPORT` | `false` | true lets omegacd import read this Host's running Compose stacks; remove it once imported |
 | `dockerHost` | `DOCKER_HOST` | *the first engine socket found* | the Docker or Podman socket, e.g. unix:///run/user/1000/podman/podman.sock |
 | `machineIdFile` | `OMEGACD_AGENT_MACHINE_ID_FILE` | `/etc/machine-id` | the machine's ID: one Agent per machine |
 | `logLevel` | `OMEGACD_LOG_LEVEL` | `info` | debug, info, warn or error |
