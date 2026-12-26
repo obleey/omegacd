@@ -28,6 +28,7 @@ import (
 // sent (Q230); a Host-only set refused is refused for a stack with secrets (Q320).
 func TestImportThroughHub(t *testing.T) {
 	ag, _, recipient := testAgent(t)
+	ag.AllowImport = true // Q557: its settings allow it
 	hostKey := ag.secrets.sources[0].(SOPS).HostKey
 	ctx := t.Context()
 	id, _ := age.GenerateX25519Identity()
