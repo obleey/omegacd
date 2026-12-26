@@ -49,7 +49,8 @@ its "Private image registries…" line, and the other sections the same way): on
 **Depends on:** M7-05
 
 Release notes for v0.2.0: what it is, reinstall from v0.1 (Q489). Changes since the rcs to name: an Agent of rc.10 or
-earlier that stopped in the middle of a key rotation enrolls again (Q565).
+earlier that stopped in the middle of a key rotation enrolls again (Q565); `omegacd import` needs `import: true` in the
+Agent's settings (Q557).
 
 **Done when:** reviewed.
 

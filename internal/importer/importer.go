@@ -192,7 +192,14 @@ func write(o Options, r Result) error {
 	if r.Error != "" {
 		return errors.New(r.Error)
 	}
+	// the Agent's answer is input like any other: its name and definition decide what is written and removed
+	if !validName(r.Name) {
+		return fmt.Errorf("%q is not a valid Application name (lowercase letters, digits, - and _)", r.Name)
+	}
 	dir := path.Join(o.AppsDir, r.Name)
+	if defs, err := appdef.Decode(r.Name, r.Definition); err != nil || len(defs) != 1 || defs[0].Name != r.Name || defs[0].Path != dir {
+		return fmt.Errorf("the definition sent for %s isn't %s's in %s", r.Name, r.Name, dir)
+	}
 	dest := filepath.Join(o.Repo, filepath.FromSlash(dir))
 	if _, err := os.Stat(dest); err == nil && !o.Force {
 		return fmt.Errorf("%s exists already (--force overwrites it)", dir)

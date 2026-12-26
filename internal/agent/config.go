@@ -26,6 +26,7 @@ type Config struct {
 	CacheRevisions int      // per Application, besides the deployed one
 	SecretGroup    int      // gid decrypted files belong to (mode 0640); -1: none, they are 0600
 	AllowRoot      bool
+	Import         bool // the Control Plane may import this Host's running stacks (omegacd import, Q557)
 }
 
 // Usage documents every setting.
@@ -68,6 +69,7 @@ func LoadConfig(getenv func(string) string, euid int, rootlessContainer bool) (C
 		Invite:       strings.TrimSpace(getenv("OMEGACD_AGENT_INVITE")),
 		DockerHost:   getenv("DOCKER_HOST"),
 		AllowRoot:    getenv("OMEGACD_AGENT_ALLOW_ROOT") == "true",
+		Import:       getenv("OMEGACD_AGENT_IMPORT") == "true",
 	}
 	if euid == 0 && !c.AllowRoot && !rootlessContainer {
 		return c, fmt.Errorf("refusing to run as root: run the Agent as a user in the docker group, or with rootless Docker or Podman " +
