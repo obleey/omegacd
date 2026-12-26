@@ -234,8 +234,8 @@ func TestWriteDefinitionsUnwritable(t *testing.T) {
 	os.MkdirAll(filepath.Join(repo, "platform", "apps.yaml"), 0o755)
 	var out bytes.Buffer
 	err := Write(Options{Repo: repo, AppsDir: "apps", Definitions: "platform/apps.yaml", Out: &out},
-		[]Result{{Name: "x", Files: map[string][]byte{"compose.yaml": []byte("services: {}\n")}, Definition: []byte("name: x\n")}})
-	if err == nil || !strings.Contains(out.String(), "✗ x: ") {
+		[]Result{{Name: "x", Files: map[string][]byte{"compose.yaml": []byte("services: {}\n")}, Definition: definition("x", "apps/x")}})
+	if err == nil || !strings.Contains(out.String(), "✗ x: read ") {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
 }
