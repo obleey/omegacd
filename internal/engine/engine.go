@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"log/slog"
 	"maps"
 	"os"
@@ -101,10 +100,10 @@ func newCompose(c command.Cli, progress func(domain.ProgressEvent)) (api.Compose
 func (e *Engine) load(ctx context.Context, app domain.Application, dir string) (*types.Project, error) {
 	p, err := loadProject(ctx, app, dir)
 	if err != nil {
-		return nil, redacted(dir, err) // a path refused, interpolated
+		return nil, redacted(app, dir, err) // a path refused, interpolated
 	}
 	if err := e.checkPolicy(ctx, app.Name, p, dir); err != nil {
-		return nil, redacted(dir, err) // the refusal quotes what it refuses, interpolated
+		return nil, redacted(app, dir, err) // the refusal quotes what it refuses, interpolated
 	}
 	// Same labels compose's own LoadProject sets, plus ours. CustomLabels are not hashed.
 	for name, s := range p.Services {
@@ -157,7 +156,7 @@ func loadProject(ctx context.Context, app domain.Application, dir string) (*type
 			return nil, err
 		}
 	}
-	if err := infolder.Files(dir, paths); err != nil {
+	if _, err := infolder.Files(dir, paths); err != nil {
 		return nil, err
 	}
 	// Interpolation sees dir/.env only, never omegacd's process env (unlike compose's
@@ -174,11 +173,11 @@ func loadProject(ctx context.Context, app domain.Application, dir string) (*type
 			o.SkipResolveEnvironment, o.SkipResolveLabels = true, true
 		}))
 	if err != nil {
-		return nil, unquoted(dir, err)
+		return nil, unquoted(app, dir, err)
 	}
 	p, err := opts.LoadProject(ctx)
 	if err != nil {
-		return nil, unquoted(dir, err)
+		return nil, unquoted(app, dir, err)
 	}
 	for _, s := range p.Services {
 		specs := []types.ContainerSpec{s.ContainerSpec}
@@ -213,10 +212,10 @@ func loadProject(ctx context.Context, app domain.Application, dir string) (*type
 		}
 	}
 	if p, err = p.WithServicesEnvironmentResolved(false); err != nil {
-		return nil, unquoted(dir, err)
+		return nil, unquoted(app, dir, err)
 	}
 	if p, err = p.WithServicesLabelsResolved(false); err != nil {
-		return nil, unquoted(dir, err)
+		return nil, unquoted(app, dir, err)
 	}
 	return p.WithoutUnnecessaryResources(), nil
 }
@@ -226,10 +225,10 @@ var dotenvLine = regexp.MustCompile(`failed to read (.+?): line (\d+)`)
 
 // unquoted is err without what compose quotes of a .env or env_file (C4): the file may be decrypted, so only its name
 // and line go to the Control Plane, and nowhere else.
-func unquoted(dir string, err error) error {
+func unquoted(app domain.Application, dir string, err error) error {
 	m := dotenvLine.FindStringSubmatch(err.Error())
 	if m == nil {
-		return redacted(dir, err)
+		return redacted(app, dir, err)
 	}
 	name, _ := filepath.Rel(dir, m[1]) // inside: what the Agent reads is checked first
 	return fmt.Errorf("%w: %s doesn't parse as KEY=value (line %s)", domain.ErrInvalid, name, m[2])
@@ -237,27 +236,30 @@ func unquoted(dir string, err error) error {
 
 // redacted is err with every value of dir's .env compose quotes in it (an interpolated port, an image) told as the
 // variable it came from: .env may be decrypted, and the error goes to the Control Plane.
-func redacted(dir string, err error) error {
+func redacted(app domain.Application, dir string, err error) error {
 	if err == nil {
 		return nil
 	}
-	if msg := scrubber(dir)(err.Error()); msg != err.Error() {
+	if msg := scrubber(app, dir)(err.Error()); msg != err.Error() {
 		return redactedError{msg, err}
 	}
 	return err
 }
 
-// scrubber tells a text without dir's .env values, as they are written or as Go, JSON and YAML quote them; a value
-// Compose or the engine changes first (an image told without its tag) it doesn't know.
-func scrubber(dir string) func(string) string {
+// scrubber tells a text without the values of the .env files compose reads for app's project in dir (its folder's,
+// an include's), as they are written or as Go, JSON and YAML quote them; a value Compose or the engine changes first
+// (an image told without its tag) it doesn't know. Others, a container's, it leaves alone: they'd garble the message.
+func scrubber(app domain.Application, dir string) func(string) string {
+	var paths []string
+	for _, f := range app.ComposeFilesIn(dir) {
+		paths = append(paths, filepath.Join(dir, f))
+	}
+	envs, _ := infolder.Files(dir, paths) // one refused: the load said so; its files aren't read
 	env := map[string]string{}
-	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error { // an included project's .env too
-		if err == nil && d.Name() == ".env" && d.Type().IsRegular() {
-			vals, _ := dotenv.Read(p) // one that doesn't parse: unquoted told that
-			maps.Copy(env, vals)
-		}
-		return nil
-	})
+	for _, f := range append([]string{filepath.Join(dir, ".env")}, envs...) {
+		vals, _ := dotenv.Read(f) // none, or one that doesn't parse: unquoted told that
+		maps.Copy(env, vals)
+	}
 	keys := slices.SortedFunc(maps.Keys(env), func(a, b string) int { return len(env[b]) - len(env[a]) })
 	return func(msg string) string {
 		for _, k := range keys {
@@ -548,13 +550,13 @@ func canonicalName(c container.Summary) string {
 // dir's .env (C4).
 func (e *Engine) Sync(ctx context.Context, app domain.Application, dir string, opts domain.SyncOptions) error {
 	if progress := opts.Progress; progress != nil {
-		scrub := scrubber(dir)
+		scrub := scrubber(app, dir)
 		opts.Progress = func(ev domain.ProgressEvent) {
 			ev.Resource, ev.Status, ev.Text = scrub(ev.Resource), scrub(ev.Status), scrub(ev.Text)
 			progress(ev)
 		}
 	}
-	return redacted(dir, e.sync(ctx, app, dir, opts))
+	return redacted(app, dir, e.sync(ctx, app, dir, opts))
 }
 
 func (e *Engine) sync(ctx context.Context, app domain.Application, dir string, opts domain.SyncOptions) (err error) {
@@ -617,7 +619,7 @@ func (e *Engine) sync(ctx context.Context, app domain.Application, dir string, o
 	// the one-shots others wait for (migrations) run first, with what they need: only once they completed is the rest
 	// touched. Compose's up recreates every changed container before it starts any, so a failing migration would leave
 	// the app's new container created but never started, and its old one gone (M2-11)
-	stopped, err := e.stopWriters(ctx, app.Name, p, dir)
+	stopped, err := e.stopWriters(ctx, app, p, dir)
 	upDone := false
 	defer func() {
 		if err != nil && !upDone && len(stopped) > 0 { // M2-11: a Sync that fails leaves the app as it ran

@@ -212,7 +212,7 @@ func (c *policy) at(p string) string {
 // Which folders a path passes through it judges from each parent's own resolution, which only a writer above that
 // parent could change. Once they stopped it checks p again, now that nothing changes it. It returns what it stopped,
 // for a Sync that fails to start again: Compose replaces or settles each of them when it doesn't.
-func (e *Engine) stopWriters(ctx context.Context, app string, p *types.Project, dir string) ([]string, error) {
+func (e *Engine) stopWriters(ctx context.Context, app domain.Application, p *types.Project, dir string) ([]string, error) {
 	cl := e.hc.cli.Client()
 	ctrs, err := cl.ContainerList(ctx, client.ContainerListOptions{Filters: projectFilter(p.Name)}) // running, paused, restarting
 	if err != nil {
@@ -258,8 +258,8 @@ func (e *Engine) stopWriters(ctx context.Context, app string, p *types.Project, 
 		e.cfg.Log.DebugContext(ctx, "no container of the project writes where the Revision mounts", "project", p.Name)
 		return nil, nil
 	}
-	if err := e.checkPolicy(ctx, app, p, dir); err != nil {
-		return stopped, redacted(dir, fmt.Errorf("%w\n  (a container of its last Revision changed where a path leads once its Agent had checked it)", err))
+	if err := e.checkPolicy(ctx, app.Name, p, dir); err != nil {
+		return stopped, redacted(app, dir, fmt.Errorf("%w\n  (a container of its last Revision changed where a path leads once its Agent had checked it)", err))
 	}
 	return stopped, nil
 }

@@ -205,6 +205,7 @@ func TestLoadReadsOnlyTheFolder(t *testing.T) {
 		"an include naming ..":           {compose: "include: [l/../inc.yaml]\nservices:\n  s:\n    image: x\n"},
 		"an included project's .env":     {compose: "include: [sub/inc.yaml]\nservices:\n  s:\n    image: x\n", link: "sub/.env"},
 		"a project_directory's .env":     {compose: "include: [{path: ./inc.yaml, project_directory: sub}]\nservices:\n  s:\n    image: x\n", link: "sub/.env"},
+		"an include's empty env_file":    {compose: "include: [{path: sub/inc.yaml, env_file: []}]\nservices:\n  s:\n    image: x\n", link: "sub/.env"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			os.Remove(filepath.Join(h.app, ".env"))
@@ -326,6 +327,14 @@ func TestLoadTellsNoValue(t *testing.T) {
 		t.Fatalf("an included .env value in a refusal: %v", err)
 	}
 	os.RemoveAll(filepath.Join(h.app, "inc"))
+	// a .env compose doesn't read, a container's, is left alone
+	os.MkdirAll(filepath.Join(h.app, "data"), 0o755)
+	os.WriteFile(filepath.Join(h.app, "data", ".env"), []byte("A=failed\n"), 0o600)
+	os.WriteFile(filepath.Join(h.app, "compose.yaml"), []byte("services:\n  s:\n    image: x\n"), 0o644)
+	if err := redacted(domain.Application{Name: "web"}, h.app, errors.New("pull failed")); err.Error() != "pull failed" {
+		t.Errorf("a container's .env read: %v", err)
+	}
+	os.RemoveAll(filepath.Join(h.app, "data"))
 }
 
 // The policy knows the engine's socket by the endpoint the Agent connects to; one that isn't a socket file, none.
@@ -402,7 +411,7 @@ func TestVolumesOwnedEngineFails(t *testing.T) {
 		`[{"Id":"c1","Names":["/web-s-1"],"Mounts":[{"Type":"bind","Source":"` + dir + `","RW":true}]}]`: "stop container web-s-1",
 	} {
 		list = l
-		if _, err := e.stopWriters(t.Context(), "web", p, dir); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := e.stopWriters(t.Context(), domain.Application{Name: "web"}, p, dir); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("want %q, got %v", want, err)
 		}
 	}

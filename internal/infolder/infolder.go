@@ -21,9 +21,11 @@ import (
 // include's files, env_file and project_directory, an extends' file (a service's or a job's), through every document
 // of every file included or extended (Q568's first pass). Compose resolves a relative path against the folder, the
 // naming file's, or an include's project_directory, depending; each is checked against all of them, so no choice of
-// compose's leads out. A path named by a variable is refused: what it is isn't known before the load.
-func Files(dir string, files []string) error {
-	bases, named, seen := []string{dir}, []string{}, map[string]bool{}
+// compose's leads out. A path named by a variable is refused: what it is isn't known before the load. It returns the
+// env files compose reads for an include's interpolation, wherever compose may take them from: their values may be
+// secrets.
+func Files(dir string, files []string) ([]string, error) {
+	bases, named, envNamed, seen := []string{dir}, []string{}, []string{}, map[string]bool{}
 	var walk func(f string) error
 	walk = func(f string) error {
 		if seen[f] {
@@ -64,8 +66,10 @@ func Files(dir string, files []string) error {
 						}
 					}
 				}
-				named = append(named, strs(m["env_file"])...)
-				if m["env_file"] == nil { // compose reads the included project's own .env
+				explicit := slices.DeleteFunc(strs(m["env_file"]), func(f string) bool { return f == "/dev/null" }) // compose skips it
+				named = append(named, explicit...)
+				envNamed = append(envNamed, explicit...)
+				if len(strs(m["env_file"])) == 0 { // compose reads the included project's own .env
 					projects := strs(m["project_directory"])
 					if len(projects) == 0 {
 						for _, p := range strs(m["path"]) {
@@ -74,6 +78,7 @@ func Files(dir string, files []string) error {
 					}
 					for _, d := range projects {
 						named = append(named, filepath.Join(d, ".env"))
+						envNamed = append(envNamed, filepath.Join(d, ".env"))
 					}
 				}
 			}
@@ -99,23 +104,27 @@ func Files(dir string, files []string) error {
 	}
 	for _, f := range files {
 		if err := walk(f); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	for _, p := range named { // once every base is known
 		if strings.Contains(p, "$") {
-			return fmt.Errorf("%w: %s: named by a variable, a file compose reads may be outside the Application's folder: name it as a path", domain.ErrInvalid, p)
+			return nil, fmt.Errorf("%w: %s: named by a variable, a file compose reads may be outside the Application's folder: name it as a path", domain.ErrInvalid, p)
 		}
 		if DotDot(p) {
-			return Check(dir, p)
+			return nil, Check(dir, p)
 		}
 		for _, c := range candidates(p, bases) {
 			if err := Check(dir, c); err != nil {
-				return err
+				return nil, err
 			}
 		}
 	}
-	return nil
+	var envs []string
+	for _, e := range envNamed {
+		envs = append(envs, candidates(e, bases)...)
+	}
+	return envs, nil
 }
 
 // candidates is p resolved against each base, or p when it is absolute.
