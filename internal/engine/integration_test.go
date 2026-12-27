@@ -50,7 +50,8 @@ volumes:
 
 func newTestEngine(t *testing.T) *Engine {
 	t.Helper()
-	e, err := New(Config{})
+	// these tests bind folders of their own outside the project; policy_test.go tests what is refused
+	e, err := New(Config{Allow: []domain.Allow{{Apps: []string{"*"}, Binds: []string{"/"}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -724,6 +725,7 @@ func TestPruneVolumes(t *testing.T) {
 	dir, data := enginetest.TempDir(t), enginetest.TempDir(t)
 	write(t, data, "keep.txt", "host data")
 	ext := app.Name + "-ext"
+	e.cfg.Allow = append(e.cfg.Allow, domain.Allow{Apps: []string{app.Name}, Volumes: []string{ext}})
 	if out, err := dockerCmd("volume", "create", ext); err != nil {
 		t.Fatal(out)
 	}
