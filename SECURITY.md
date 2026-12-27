@@ -32,8 +32,7 @@ The Control Plane and the Source Server handle them encrypted.
 ### What a compromise gives
 
 - **The Control Plane** holds no key that decrypts a secret, but it decides what runs on every Host. Compromised, it
-  can deploy any container to any Host, including one that reads the Agent's `host.key` and so that Host's secrets,
-  on any engine ([#217](https://github.com/obleey/omegacd/issues/217) will narrow this). It doesn't get the
+  can deploy any container to any Host, within what that Host's Agent allows (below). It doesn't get the
   repository credentials while the Source Server runs standalone.
 - **The Source Server** renders what is deployed, so compromised it can change what runs on the Hosts its
   Repositories deploy to; it holds the repository credentials. Run it standalone to keep it apart from the Control
@@ -63,3 +62,8 @@ The details are in the [README's Security section](README.md#security): secrets 
 credentials sealed at rest, hashed tokens, sessions that expire, CSRF protection, login throttling, no plain http on a
 public address, Agents enrolled by single-use invites and approved by their key's fingerprint, Git's host keys always
 verified.
+
+An Application gets its own folder, named volumes, host networking and sysctls; anything more of its Host only where
+that Host's own `omegacd.yaml` allows it, per Application ([What an Application may use](README.md#what-an-application-may-use)).
+The Control Plane can't change that list. The Agent's state dir and other Applications' folders are never allowed,
+and every file the Agent reads for a project is in its folder. An Agent in a container checks a bind by its path only.

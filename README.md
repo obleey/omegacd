@@ -417,7 +417,7 @@ Each Application has its own folder in its Host's work dir (the Agent's `workDir
 | In your compose file | Where the data is | Kept across reboots, Syncs and deletes? |
 |---|---|---|
 | `- media:/data` (named volume) | Docker's volume storage | ✅ kept, even with Prune — deleted only by **Prune volumes** once no longer declared, or by deleting the Application with **Also delete its volumes** (`app delete --volumes`) |
-| `- /opt/media/torrents:/data` (absolute path) | that folder **on the Host running the container** | ✅ OmegaCD never touches it; a missing folder is created by Docker (as root, so `chown` it for non-root images) |
+| `- /opt/media/torrents:/data` (absolute path) | that folder **on the Host running the container** | ✅ once its Host [allows it](#what-an-application-may-use); OmegaCD never touches it; a missing folder is created by Docker (as root, so `chown` it for non-root images) |
 | `- ./nginx.conf:/etc/nginx/nginx.conf:ro` | a file from Git | ✅ restored from Git; changing it recreates the container |
 | `- ./app.yaml:/etc/app/app.yaml:ro` (from `app.sops.yaml`) | a file decrypted from an [encrypted one in Git](#secrets) | ✅ decrypted again on every Sync and after a reboot; a plain `app.yaml` in Git beside `app.sops.yaml` fails the Sync, as decrypting would replace it |
 | `- ./conf.d:/etc/nginx/conf.d:ro` | a folder from Git | ✅ for config only: anything a container writes into it is deleted on the next Sync (a `.gitkeep` doesn't make it a data folder) |
@@ -428,6 +428,33 @@ Symlinks from Git are kept as symlinks, as long as they lead somewhere inside th
 Changes *inside* data folders and volumes never count as drift. Back up volumes and data folders yourself (e.g. restic or borg) — OmegaCD doesn't.
 
 **Folders OmegaCD didn't create are never synced into.** A work dir like `/opt/services` may already hold other folders. A Sync writes into an Application's folder only if it is missing or empty (or holds only empty directories), if the Agent recorded that it wrote there for that Application, or if a container OmegaCD created for it (`managed-by=omegacd`) runs from it — containers of other tools don't count. An App of Apps' folder may also hold its children's folders. Anything else fails, naming the folder: rename the Application, pick another work dir, or move the folder away. Older versions marked their folders with a `.omegacd` file instead: a folder marked for the Application is still taken, and the Sync deletes the marker; one marked for another Application is refused.
+
+### What an Application may use
+
+An Application gets its own folder, named volumes, host networking and sysctls. Anything more of its Host is its
+Host's choice, not the Control Plane's: the Agent refuses it unless the Host's `omegacd.yaml` allows it, and the
+failed Sync names what and the entry to add:
+
+```yaml
+agent:
+  allow:
+    - apps: [traefik]                # these Applications; ["*"] for every one
+      socket: true                   # the engine's socket (a bind of it, or use_api_socket)
+    - apps: [media]
+      binds: [/srv/media]            # absolute paths, and what's under them
+      devices: [/dev/dri]            # devices; "gpu" for gpus:, "*" for any
+    - apps: [vpn]
+      capabilities: [NET_ADMIN]      # cap_add
+      privileged: true               # privileged, another runtime, a cgroup parent, confinement off
+      hostNamespaces: [pid]          # pid, ipc, uts, userns, cgroup: host
+      containers: true               # another container's namespaces or volumes
+      volumes: [shared-certs]        # volumes outside its project (external:, name:)
+```
+
+Restart the Agent after changing it. Never allowed: the Agent's state dir, its work dirs and other Applications'
+folders, `provider:` services and `models:`. Every file the Agent reads for a project (compose files, `.env`,
+`env_file`, `label_file`, `include`, `extends`, configs' and secrets' `file:`) must be in the Application's folder.
+An Agent in a container checks a bind by its path only, as it can't see the Host's symlinks.
 
 ## Backup and recovery
 
@@ -1097,7 +1124,7 @@ The keys, from the code's own table (`go test ./internal/config` checks this one
 | `cacheRevisions` | `OMEGACD_AGENT_CACHE_REVISIONS` | `10` | Revisions kept per Application for restore and rollback |
 | `secretGroup` | `OMEGACD_AGENT_SECRET_GROUP` | *none, decrypted files 0600* | a group (name or gid) decrypted files belong to, 0640, for containers joining it |
 | `allowRoot` | `OMEGACD_AGENT_ALLOW_ROOT` | `false` | true runs the Agent as root |
-| `allow` | `OMEGACD_AGENT_ALLOW` | *none: only their own folders* | what Applications may use beyond their own folders (README → Security), a list of entries |
+| `allow` | `OMEGACD_AGENT_ALLOW` | *none: only their own folders* | what Applications may use beyond their own folders ([a list of entries](#what-an-application-may-use)) |
 | `import` | `OMEGACD_AGENT_IMPORT` | `false` | true lets omegacd import read this Host's running Compose stacks; remove it once imported |
 | `dockerHost` | `DOCKER_HOST` | *the first engine socket found* | the Docker or Podman socket, e.g. unix:///run/user/1000/podman/podman.sock |
 | `machineIdFile` | `OMEGACD_AGENT_MACHINE_ID_FILE` | `/etc/machine-id` | the machine's ID: one Agent per machine |

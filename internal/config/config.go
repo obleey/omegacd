@@ -99,7 +99,7 @@ var Sections = []Section{
 			Help: "a group (name or gid) decrypted files belong to, 0640, for containers joining it"},
 		{Key: "allowRoot", Env: "OMEGACD_AGENT_ALLOW_ROOT", Default: "false", Help: "true runs the Agent as root"},
 		{Key: "allow", Env: "OMEGACD_AGENT_ALLOW", Unset: "none: only their own folders", Entries: true,
-			Help: "what Applications may use beyond their own folders (README → Security), a list of entries"},
+			Help: "what Applications may use beyond their own folders ([a list of entries](#what-an-application-may-use))"},
 		{Key: "import", Env: "OMEGACD_AGENT_IMPORT", Default: "false",
 			Help: "true lets omegacd import read this Host's running Compose stacks; remove it once imported"},
 		{Key: "dockerHost", Env: "DOCKER_HOST", Unset: "the first engine socket found",
