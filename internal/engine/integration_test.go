@@ -459,7 +459,7 @@ services:
     image: busybox
     command: ["sleep", "3600"]
     env_file: [web.env]
-    volumes: [data:/data, ./site.conf:/etc/site.conf, ./html:/html, /tmp:/host-tmp]
+    volumes: [data:/data, ./site.conf:/etc/site.conf, ./html:/html, /etc:/host-etc:ro] # a Host path: not among its files
     configs: [{source: app, target: /etc/app.yaml}]
     secrets: [pw]
 configs:
