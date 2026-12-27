@@ -87,6 +87,33 @@ func TestWriteRefusesEscapes(t *testing.T) {
 	}
 }
 
+// A link is checked where it resolves, not by its text: links that each stay inside but lead outside together are
+// refused, and nothing is written outside the folder through one.
+func TestWriteRefusesLinksResolvingOutside(t *testing.T) {
+	for name, m := range map[string]map[string]string{
+		"a chain":                     {"a/b": "@..", "c": "@a/b/.."},
+		"a chain, a file through it":  {"a/b": "@..", "c": "@a/b/..", "c/out/x": "x"},
+		"a chain to a folder's place": {"a/b": "@..", "c": "@a/b/../out"},
+		"a loop":                      {"l": "@m", "m": "@l"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			parent := t.TempDir()
+			dest := filepath.Join(parent, "app")
+			err := write(dest, m)
+			if !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "leads outside the app path, or loops") {
+				t.Fatalf("want ErrInvalid, got %v", err)
+			}
+			if entries, _ := os.ReadDir(parent); len(entries) != 1 {
+				t.Fatalf("written outside the folder: %v", entries)
+			}
+		})
+	}
+	// a link resolving inside, or to nothing yet, is a link like any other
+	if err := write(t.TempDir(), map[string]string{"a/b": "@..", "c": "@a/b", "d": "@missing", "a/f": "x"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestClaim(t *testing.T) {
 	root := t.TempDir()
 	mk := func(name string, files map[string]string) string {

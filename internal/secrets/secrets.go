@@ -59,8 +59,13 @@ func (Decryptor) DecryptDir(dir string, identities []string) ([]string, error) {
 	if err := ids.Import(identities...); err != nil {
 		return nil, err
 	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
 	var written []string
-	err := filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
+	err = filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -77,7 +82,8 @@ func (Decryptor) DecryptDir(dir string, identities []string) ([]string, error) {
 		if err != nil {
 			return err
 		}
-		if err := writeInPlace(out, plain); err != nil {
+		outRel, _ := filepath.Rel(dir, out)
+		if err := writeInPlace(root, outRel, plain); err != nil {
 			return err
 		}
 		written = append(written, out)
@@ -219,9 +225,15 @@ func (ageKeys) Encrypt(context.Context, *keyservice.EncryptRequest, ...grpc.Call
 	return nil, errors.New("encryption is not supported")
 }
 
-// writeInPlace truncates and rewrites so the inode survives for existing bind mounts.
-func writeInPlace(path string, data []byte) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+// writeInPlace truncates and rewrites so the inode survives for existing bind mounts; a link at name (one an earlier
+// Revision left) is replaced, and root keeps it all inside the folder.
+func writeInPlace(root *os.Root, name string, data []byte) error {
+	if fi, err := root.Lstat(name); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+		if err := root.Remove(name); err != nil {
+			return err
+		}
+	}
+	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
 	}

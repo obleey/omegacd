@@ -14,7 +14,7 @@ check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fail=1; fi; 
 gitc() { git -C "$REPO" -c user.name=e2e -c user.email=e2e@local "$@"; }
 PIDS=()
 cleanup() {
-  for p in $APP e2e-ownwd e2e-quiet; do
+  for p in $APP e2e-ownwd e2e-quiet e2e-links; do
     docker rm -f $(docker ps -aq --filter label=com.docker.compose.project=$p) >/dev/null 2>&1
     docker network rm ${p}_default >/dev/null 2>&1
   done
@@ -166,6 +166,28 @@ check "a work dir outside them is refused at create, in the Agent's words (Q211)
 "$BIN" app sync e2e-ownwd --wait --no-health --timeout 2m >/dev/null 2>&1
 check "one under an allowed root deploys there (Q57, Q213)" '[ -f "$OWN/apps/e2e-ownwd/compose.yaml" ] && "$BIN" app get e2e-ownwd | grep -q "^Work dir: *$OWN/apps$"'
 "$BIN" app delete e2e-ownwd --yes >/dev/null 2>&1
+
+# links from Git count where they lead: an Encrypted Secret replacing a link of its decrypted name decrypts into the
+# folder, not through the link; links that together lead outside fail the Sync, naming the link
+L=$T/edge/run/omegacd/e2e-links
+mkdir -p "$REPO/links"
+printf 'services:\n  quiet:\n    image: busybox:1.36\n    command: ["sleep", "3600"]\n' > "$REPO/links/compose.yaml"
+echo "conf" > "$REPO/links/conf.txt"; ln -s conf.txt "$REPO/links/.env"
+gitc add -A && gitc commit -qm links1
+"$BIN" app create e2e-links --repo "$REPO" --path links --host edge >/dev/null
+"$BIN" app sync e2e-links --wait --no-health --timeout 2m >/dev/null 2>&1
+check "a link inside the folder syncs as a link" '[ "$(readlink "$L/.env")" = conf.txt ]'
+gitc rm -q links/.env && cp "$REPO/web/.sops.env" "$REPO/links/.sops.env" && gitc add -A && gitc commit -qm links2
+"$BIN" app sync e2e-links --wait --no-health --timeout 2m >/dev/null 2>&1
+check "an Encrypted Secret replacing that link decrypts into the folder, the file it pointed to untouched" \
+  '[ -f "$L/.env" ] && [ ! -L "$L/.env" ] && grep -q only-the-agent-reads-this "$L/.env" && [ "$(cat "$L/conf.txt")" = conf ]'
+mkdir -p "$REPO/links/a"; ln -s .. "$REPO/links/a/b"; ln -s a/b/.. "$REPO/links/data"
+printf '    volumes: [./data:/x]\n' >> "$REPO/links/compose.yaml"
+gitc add -A && gitc commit -qm links3
+out=$("$BIN" app sync e2e-links --wait --no-health --timeout 2m 2>&1); rc=$?
+check "links that together lead outside fail the Sync, naming the link; nothing synced" \
+  '[ $rc -ne 0 ] && echo "$out" | grep -q "symlink data leads outside the app path" && [ ! -e "$L/data" ]'
+"$BIN" app delete e2e-links --yes >/dev/null 2>&1
 
 out=$(env -i PATH="$PATH" ${GOCOVERDIR:+GOCOVERDIR=$GOCOVERDIR} HOME="$T/other" OMEGACD_AGENT_CONTROL_PLANE=http://cp.example.com "$BIN" agent 2>&1); rc=$?
 check "an Agent refuses plain http to another machine (Q95)" '[ $rc -ne 0 ] && echo "$out" | grep -q "https only"'
