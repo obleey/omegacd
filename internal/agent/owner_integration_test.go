@@ -109,6 +109,7 @@ func TestTwoOmegaCDsOneEngine(t *testing.T) {
 func TestAdoptHandStartedStackLabelsEveryContainer(t *testing.T) {
 	ctx := t.Context()
 	ag, src, _ := testAgent(t)
+	ag.AllowAdopt = true // a stack OmegaCD didn't start: only while the Host allows it
 	if err := ag.db.BindControlPlane(ctx, "omegacd-q384"); err != nil {
 		t.Fatal(err)
 	}
