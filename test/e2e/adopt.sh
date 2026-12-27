@@ -54,7 +54,7 @@ cleanup() {
 trap cleanup EXIT
 for _ in $(seq 50); do curl -sf $API/version >/dev/null && break; sleep 0.2; done
 admin_login "$API" "$T/data"
-. "$(dirname "$0")/enroll.sh"; enroll box # the Control Plane's machine, a Host like any other (Q104)
+. "$(dirname "$0")/enroll.sh"; AGENT_IMPORT=true enroll box # the Control Plane's machine, a Host like any other (Q104)
 # import reads the stacks running there through its Agent (M6-05; import.sh does the rest)
 out=$(cd "$T/repo" && "$BIN" import --host box --repo-url https://git.example.com/stacks.git --recipient "$("$BIN" keygen --out - 2>/dev/null | grep -o "age1[a-z0-9]*" | head -1)" --dry-run adopt-a adopt-b 2>&1)
 check "import --dry-run finds both hand-started stacks on the Host" 'echo "$out" | grep -q adopt-a && echo "$out" | grep -q adopt-b'

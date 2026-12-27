@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 
 	"github.com/obleey/omegacd/internal/importer"
@@ -33,10 +34,15 @@ func (ag *Agent) answerImport(ctx context.Context, conn *wire.Conn, id uint64, r
 }
 
 func (ag *Agent) importStacks(ctx context.Context, req *agentv1.ImportRequest, each func(importer.Result) error) error {
+	if !ag.AllowImport { // answerImport logs it
+		return errors.New("this Host's Agent doesn't allow imports: set import: true in the agent: section of its " +
+			"omegacd.yaml (or OMEGACD_AGENT_IMPORT=true), restart it, and remove it once imported")
+	}
 	var r importer.Request
 	if err := json.Unmarshal(req.Request, &r); err != nil {
 		return err
 	}
+	ag.log.InfoContext(ctx, "import asked: secrets encrypted for", "recipients", r.Recipients)
 	if ag.secrets != nil && ag.secrets.group >= 0 { // this Agent's, for a Control Plane's settings (Q438)
 		r.SecretGroup = strconv.Itoa(ag.secrets.group)
 	}
