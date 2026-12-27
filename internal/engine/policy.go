@@ -275,11 +275,17 @@ func through(app domain.Application, p *types.Project, dir string) func(string) 
 // env files of its includes, its containers' env and label files.
 func readFiles(app domain.Application, p *types.Project, dir string) []string {
 	files := []string{filepath.Join(dir, ".env")}
+	var top []string
 	for _, f := range app.ComposeFilesIn(dir) {
-		files = append(files, filepath.Join(dir, f))
+		top = append(top, filepath.Join(dir, f))
 	}
-	envs, walked, _ := infolder.Files(dir, files[1:]) // refused or not: what a writer changed since the load counts
-	files = append(append(files, envs...), walked...)
+	envs, walked, _ := infolder.Files(dir, top) // refused or not: what a writer changed since the load counts
+	files = append(append(append(files, top...), envs...), walked...)
+	if len(app.ComposeFiles) == 0 { // which one compose took depends on which are there: one a writer took away too
+		for _, f := range domain.DefaultComposeFiles {
+			files = append(files, filepath.Join(dir, f))
+		}
+	}
 	for _, s := range p.Services {
 		specs := []types.ContainerSpec{s.ContainerSpec}
 		for _, h := range s.PreStart {

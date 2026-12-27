@@ -505,3 +505,68 @@ func TestVolumesOwnedEngineFails(t *testing.T) {
 		t.Errorf("restart failing: %s", buf.String())
 	}
 }
+
+func throughDir(t *testing.T) string {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.MkdirAll(filepath.Join(dir, "data"), 0o755)
+	return dir
+}
+
+// An included file a writer turns into a link out is still among what the Sync protects.
+func TestThroughIncludeLinkedOut(t *testing.T) {
+	dir := throughDir(t)
+	os.WriteFile(filepath.Join(dir, "data", "inc.yaml"), []byte("services:\n  c:\n    image: x\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("include: [{path: data/inc.yaml, env_file: /dev/null}]\n"), 0o644)
+	app := domain.Application{Name: "web"}
+	p, err := loadProject(t.Context(), app, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(filepath.Join(dir, "data", "inc.yaml"))
+	os.Symlink("/etc/hosts", filepath.Join(dir, "data", "inc.yaml"))
+	if !through(app, p, dir)(filepath.Join(dir, "data")) {
+		t.Error("a writer of ./data not stopped (included file now a link outside)")
+	}
+}
+
+// So is an include's env_file turned into one.
+func TestThroughIncludeEnvLinkedOut(t *testing.T) {
+	dir := throughDir(t)
+	os.MkdirAll(filepath.Join(dir, "sub"), 0o755)
+	os.WriteFile(filepath.Join(dir, "sub", "x.yaml"), []byte("services:\n  c:\n    image: ${IMG}\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "data", "e.env"), []byte("IMG=x\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("include: [{path: sub/x.yaml, env_file: data/e.env}]\n"), 0o644)
+	app := domain.Application{Name: "web"}
+	p, err := loadProject(t.Context(), app, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(filepath.Join(dir, "data", "e.env"))
+	os.Symlink("/etc/hosts", filepath.Join(dir, "data", "e.env"))
+	if !through(app, p, dir)(filepath.Join(dir, "data")) {
+		t.Error("a writer of ./data not stopped (include env_file now a link outside)")
+	}
+}
+
+// So is the compose file compose took, its link's target taken away and another default file there.
+func TestThroughDefaultFileGone(t *testing.T) {
+	dir := throughDir(t)
+	os.WriteFile(filepath.Join(dir, "data", "c.yaml"), []byte("services:\n  c:\n    image: x\n"), 0o644)
+	os.Symlink("data/c.yaml", filepath.Join(dir, "compose.yaml"))
+	os.WriteFile(filepath.Join(dir, "docker-compose.yml"), []byte("services:\n  d:\n    image: y\n"), 0o644)
+	app := domain.Application{Name: "web"}
+	p, err := loadProject(t.Context(), app, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := p.Services["c"]; !ok {
+		t.Fatal("load didn't use compose.yaml")
+	}
+	os.Remove(filepath.Join(dir, "data", "c.yaml"))
+	if !through(app, p, dir)(filepath.Join(dir, "data")) {
+		t.Error("a writer of ./data not stopped (compose.yaml's target removed, docker-compose.yml picked)")
+	}
+}
