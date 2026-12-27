@@ -106,6 +106,12 @@ func TestWriteRefusesLinksResolvingOutside(t *testing.T) {
 			if entries, _ := os.ReadDir(parent); len(entries) != 1 {
 				t.Fatalf("written outside the folder: %v", entries)
 			}
+			filepath.WalkDir(dest, func(p string, d fs.DirEntry, _ error) error {
+				if d != nil && d.Type()&fs.ModeSymlink != 0 {
+					t.Errorf("a link left behind: %s", p)
+				}
+				return nil
+			})
 		})
 	}
 	// a link resolving inside, or to nothing yet, is a link like any other

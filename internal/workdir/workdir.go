@@ -50,6 +50,9 @@ func Write(dest string, files []domain.File, blob func(hash string) ([]byte, err
 	}
 	for _, l := range links { // once all are written: alone each may stay inside, together lead out
 		if _, err := root.Stat(filepath.FromSlash(l.Path)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			for _, l := range links { // none left for a container's next start to follow
+				root.Remove(filepath.FromSlash(l.Path)) // a link just written; the Sync fails either way
+			}
 			return fmt.Errorf("symlink %s leads outside the app path, or loops: %w", l.Path, domain.ErrInvalid)
 		}
 	}

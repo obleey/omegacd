@@ -151,8 +151,8 @@ func newID(t *testing.T) *age.X25519Identity {
 	return id
 }
 
-// A link at a decrypted file's name (one an earlier Revision left) is replaced: the plaintext lands in the folder,
-// never where the link points.
+// A link at a decrypted file's name (one an earlier Revision left), or a pipe a container made there, is replaced: the
+// plaintext lands in the folder, never where the link points.
 func TestDecryptDirReplacesALink(t *testing.T) {
 	id := newID(t)
 	enc, err := Encrypt([]byte("K=v\n"), "db.sops.env", []string{id.Recipient().String()})
@@ -175,6 +175,17 @@ func TestDecryptDirReplacesALink(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "db.env")); string(b) != "K=v\n" {
 		t.Fatalf("db.env: %q", b)
+	}
+	os.Remove(filepath.Join(dir, "db.env"))
+	os.WriteFile(filepath.Join(dir, "db.sops.env"), enc, 0o644)
+	if err := syscall.Mkfifo(filepath.Join(dir, "db.env"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (Decryptor{}).DecryptDir(dir, []string{id.String()}); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(filepath.Join(dir, "db.env")); err != nil || !fi.Mode().IsRegular() {
+		t.Fatalf("db.env over a pipe: %v, %v", fi, err)
 	}
 }
 

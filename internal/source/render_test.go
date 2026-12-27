@@ -93,8 +93,8 @@ func TestRenderRejectsEscapingSymlink(t *testing.T) {
 	}
 }
 
-// D6, B5: links that each stay inside but together lead outside are refused while rendering, a bind mount of one
-// too; nothing outside the render's folder is read through them.
+// Links that each stay inside but together lead outside are refused while rendering, a bind mount of one too; a link
+// to a folder inside mounts like the folder.
 func TestRenderRejectsLinksLeadingOutside(t *testing.T) {
 	f := newFixture(t)
 	os.MkdirAll(filepath.Join(f.dir, "app", "a"), 0o755)
@@ -107,6 +107,16 @@ func TestRenderRejectsLinksLeadingOutside(t *testing.T) {
 	r, err := server(t).Render(context.Background(), domain.RenderSpec{RepoURL: f.dir, Revision: h.String(), Path: "app"})
 	if err != nil || !errors.Is(r.Invalid, domain.ErrInvalid) || !strings.Contains(r.Invalid.Error(), "symlink data leads outside the app path") {
 		t.Errorf("want Invalid, got %v, %v", r.Invalid, err)
+	}
+	os.Remove(filepath.Join(f.dir, "app", "data"))
+	os.MkdirAll(filepath.Join(f.dir, "app", "conf.d"), 0o755)
+	os.WriteFile(filepath.Join(f.dir, "app", "conf.d", "x"), []byte("x"), 0o644)
+	os.Symlink("conf.d", filepath.Join(f.dir, "app", "data"))
+	wt.Add("app")
+	h, _ = wt.Commit("c2", &git.CommitOptions{All: true, Author: &object.Signature{Name: "t", Email: "t@t", When: time.Now()}})
+	r, err = server(t).Render(context.Background(), domain.RenderSpec{RepoURL: f.dir, Revision: h.String(), Path: "app"})
+	if err != nil || r.Invalid != nil {
+		t.Errorf("a link to a folder inside: %v, %v", r.Invalid, err)
 	}
 }
 

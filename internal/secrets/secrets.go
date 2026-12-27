@@ -82,8 +82,7 @@ func (Decryptor) DecryptDir(dir string, identities []string) ([]string, error) {
 		if err != nil {
 			return err
 		}
-		outRel, _ := filepath.Rel(dir, out)
-		if err := writeInPlace(root, outRel, plain); err != nil {
+		if err := writeInPlace(root, filepath.Join(filepath.Dir(rel), filepath.Base(out)), plain); err != nil {
 			return err
 		}
 		written = append(written, out)
@@ -225,10 +224,11 @@ func (ageKeys) Encrypt(context.Context, *keyservice.EncryptRequest, ...grpc.Call
 	return nil, errors.New("encryption is not supported")
 }
 
-// writeInPlace truncates and rewrites so the inode survives for existing bind mounts; a link at name (one an earlier
-// Revision left) is replaced, and root keeps it all inside the folder.
+// writeInPlace truncates and rewrites so the inode survives for existing bind mounts, and root keeps it all inside the
+// folder. What stands at name and is neither a file nor a folder (a link an earlier Revision left, a pipe a container
+// made) is replaced; a folder fails, as it may hold files from Git.
 func writeInPlace(root *os.Root, name string, data []byte) error {
-	if fi, err := root.Lstat(name); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+	if fi, err := root.Lstat(name); err == nil && !fi.Mode().IsRegular() && !fi.IsDir() {
 		if err := root.Remove(name); err != nil {
 			return err
 		}

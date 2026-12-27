@@ -185,7 +185,7 @@ mkdir -p "$REPO/links/a"; ln -s .. "$REPO/links/a/b"; ln -s a/b/.. "$REPO/links/
 printf '    volumes: [./data:/x]\n' >> "$REPO/links/compose.yaml"
 gitc add -A && gitc commit -qm links3
 out=$("$BIN" app sync e2e-links --wait --no-health --timeout 2m 2>&1); rc=$?
-check "links that together lead outside fail the Sync, naming the link; nothing synced" \
+check "links that together lead outside fail the Sync, naming the link; none delivered to the Host" \
   '[ $rc -ne 0 ] && echo "$out" | grep -q "symlink data leads outside the app path" && [ ! -e "$L/data" ]'
 "$BIN" app delete e2e-links --yes >/dev/null 2>&1
 
