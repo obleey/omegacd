@@ -106,6 +106,8 @@ func TestPolicy(t *testing.T) {
 		{"propagation", "    volumes: [{type: bind, source: ./d, target: /d, bind: {propagation: rshared}}]\n", domain.Allow{Binds: []string{h.app + "/d"}}, "binds:\n        - " + h.app + "/d"},
 		{"a volume driver of its own", "    volumes: [vol:/v]\nvolumes:\n  vol: {driver: x}\n", domain.Allow{Volumes: []string{"web_vol"}}, "volumes:\n        - web_vol"},
 		{"a relative device", "    volumes: [vol:/v]\nvolumes:\n  vol:\n    driver_opts: {o: bind, device: srv}\n", domain.Allow{}, "srv, not an absolute path: no setting allows it"},
+		{"a device naming ..", "    volumes: [vol:/v]\nvolumes:\n  vol:\n    driver_opts: {type: none, o: bind, device: " + h.app + "/a/a/../../x}\n", domain.Allow{}, "names ..: no setting allows it"},
+		{"a bind naming ..", "    volumes: [\"" + h.app + "/a/../x:/x\"]\n", domain.Allow{}, "names ..: no setting allows it"},
 		{"a logging driver of the Host's", "    logging: {driver: syslog, options: {syslog-address: \"unixgram:///dev/log\"}}\n", domain.Allow{Privileged: true}, "privileged: true"},
 		{"a bind under a writable bind", "    volumes: [./data:/data]\n  t:\n    image: x\n    volumes: [./data/root:/host]\n", domain.Allow{}, "under the writable bind ./data of service \"s\": no setting allows it"},
 		{"a bind under a volume binding the folder", "    volumes: [vol:/v]\n  t:\n    image: x\n    volumes: [./data/root:/host]\nvolumes:\n  vol:\n    driver_opts: {type: none, o: bind, device: " + h.app + "/data}\n", domain.Allow{}, "under the writable bind ./data of volume \"vol\": no setting allows it"},
@@ -196,6 +198,8 @@ func TestLoadReadsOnlyTheFolder(t *testing.T) {
 		"a job's extends":                {compose: "services:\n  s:\n    image: x\njobs:\n  j:\n    extends: {file: " + secret + ", service: x}\n"},
 		"a pre_start hook's env_file":    {compose: "services:\n  s:\n    image: x\n    pre_start:\n      - image: x\n        env_file: [" + secret + "]\n"},
 		"a pre_start hook's label_file":  {compose: "services:\n  s:\n    image: x\n    pre_start:\n      - image: x\n        label_file: [" + secret + "]\n"},
+		"an env_file naming ..":          {compose: "services:\n  s:\n    image: x\n    env_file: [" + h.app + "/l/../ok.env]\n"},
+		"an include naming ..":           {compose: "include: [l/../inc.yaml]\nservices:\n  s:\n    image: x\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			os.Remove(filepath.Join(h.app, ".env"))

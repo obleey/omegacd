@@ -460,7 +460,8 @@ Restart the Agent after changing it. A `pre_start` hook is checked as a containe
 now. A logging driver other than `json-file`, `local`, `journald` or `none` needs `privileged`: the engine runs it
 with the Host's files and sockets. Never allowed: the Agent's state dir, its work dirs and other Applications' folders,
 `provider:` services and `models:`, a bind (or a config's or secret's file) under a folder of the Application's that a
-container binds writable, and any service setting this OmegaCD doesn't know yet (a newer Compose's): the Sync names
+container binds writable, a path naming `..` (past a link it leads elsewhere than it reads), and any service setting
+this OmegaCD doesn't know yet (a newer Compose's): the Sync names
 it. A container of the last Revision that can write where the new one mounts is stopped before Compose mounts it. Every file
 the Agent reads for a project
 (compose files, `.env`, `env_file`, `label_file`, `include` with its `env_file`, `extends`, configs' and secrets'

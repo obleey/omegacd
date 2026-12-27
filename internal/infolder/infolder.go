@@ -95,6 +95,9 @@ func Files(dir string, files []string) error {
 		if strings.Contains(p, "$") {
 			return fmt.Errorf("%w: %s: named by a variable, a file compose reads may be outside the Application's folder: name it as a path", domain.ErrInvalid, p)
 		}
+		if DotDot(p) {
+			return Check(dir, p)
+		}
 		for _, c := range candidates(p, bases) {
 			if err := Check(dir, c); err != nil {
 				return err
@@ -135,10 +138,18 @@ func strs(v any) []string {
 
 // Check refuses p unless it is in dir once its links are resolved.
 func Check(dir, p string) error {
+	if DotDot(p) {
+		return fmt.Errorf("%w: %s names .., which past a link may lead outside the Application's folder: name it without", domain.ErrInvalid, p)
+	}
 	if !Within(Physical(p), Physical(dir)) {
 		return fmt.Errorf("%w: %s is outside the Application's folder, which is all OmegaCD reads", domain.ErrInvalid, p)
 	}
 	return nil
+}
+
+// DotDot is whether p names "..": the kernel takes it after the link before it, a Clean before any link.
+func DotDot(p string) bool {
+	return slices.Contains(strings.Split(p, string(filepath.Separator)), "..")
 }
 
 // Physical is p with its links resolved, as far as it exists: a bind's source may not, yet.

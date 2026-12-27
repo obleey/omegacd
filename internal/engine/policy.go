@@ -419,6 +419,10 @@ func (c *policy) device(who, what, v string) {
 
 // bind checks a bind of src; one in the Application's folder is its own, unless it propagates mounts to the Host.
 func (c *policy) bind(who, src string, propagates bool) {
+	if infolder.DotDot(src) { // the engine may take it after a link: what it reads is not what it mounts
+		c.never = append(c.never, who+": "+src+" names ..: no setting allows it; name it without")
+		return
+	}
 	src = infolder.Physical(src)
 	state, sock := c.e.cfg.StateDir, c.e.socket()
 	overlaps := func(r string) bool {

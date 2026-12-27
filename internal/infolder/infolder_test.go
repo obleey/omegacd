@@ -7,6 +7,29 @@ import (
 	"testing"
 )
 
+func TestFiles(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(filepath.Dir(dir), "outside.yaml")
+	for name, body := range map[string]string{
+		"compose.yaml": "include:\n  - path: [c.yaml, c.yaml, a.yaml]\n    env_file: [x.env, 1]\n",
+		"a.yaml":       "include: [b.yaml, bad.yaml]\n",
+		"c.yaml":       "services: {}\n",
+		"b.yaml":       "include: [" + out + "]\n",
+		"bad.yaml":     "services: [\n",
+	} {
+		os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644)
+	}
+	if err := Files(dir, []string{filepath.Join(dir, "compose.yaml")}); err == nil {
+		t.Error("an include's include outside the folder: want a refusal")
+	}
+	if err := Files(dir, []string{filepath.Join(dir, "bad.yaml")}); err == nil {
+		t.Error("YAML that doesn't parse: want an error")
+	}
+}
+
 func TestDirs(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
