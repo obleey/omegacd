@@ -549,7 +549,7 @@ func (e *Engine) Sync(ctx context.Context, app domain.Application, dir string, o
 	return redacted(dir, e.sync(ctx, app, dir, opts))
 }
 
-func (e *Engine) sync(ctx context.Context, app domain.Application, dir string, opts domain.SyncOptions) error {
+func (e *Engine) sync(ctx context.Context, app domain.Application, dir string, opts domain.SyncOptions) (err error) {
 	hc := e.hc
 	p, err := e.load(ctx, app, dir)
 	if err != nil {
@@ -609,7 +609,13 @@ func (e *Engine) sync(ctx context.Context, app domain.Application, dir string, o
 	// the one-shots others wait for (migrations) run first, with what they need: only once they completed is the rest
 	// touched. Compose's up recreates every changed container before it starts any, so a failing migration would leave
 	// the app's new container created but never started, and its old one gone (M2-11)
-	if err := e.stopWriters(ctx, p); err != nil {
+	stopped, err := e.stopWriters(ctx, app.Name, p, dir)
+	defer func() {
+		if err != nil && len(stopped) > 0 { // M2-11: a Sync that fails leaves the app as it ran
+			e.restart(ctx, stopped)
+		}
+	}()
+	if err != nil {
 		return err
 	}
 	up := p

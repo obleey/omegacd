@@ -178,8 +178,8 @@ type policy struct {
 
 // bindUse is a bind a container of the project makes: who, of what, whether it can write there.
 type bindUse struct {
-	who, src string
-	rw       bool
+	who, src, raw string // raw: the path as Compose names it, before links
+	rw            bool
 }
 
 // nested refuses a bind, or a config's or secret's file, under a folder of the Application's that a container can
@@ -206,15 +206,26 @@ func (c *policy) at(p string) string {
 }
 
 // stopWriters stops, before Compose mounts p's paths, every running container of the project that can write a folder
-// holding one: one left from the last Revision could otherwise swap a link in after the policy checked it. Compose
-// replaces or settles each of them anyway. It refuses the Sync if a path leads elsewhere once they stopped.
-func (e *Engine) stopWriters(ctx context.Context, p *types.Project) error {
+// one passes through: one left from the last Revision could otherwise swap a link in after the policy checked it.
+// Which folders a path passes through it judges from each parent's own resolution, which only a writer above that
+// parent could change. Once they stopped it checks p again, now that nothing changes it. It returns what it stopped,
+// for a Sync that fails to start again: Compose replaces or settles each of them when it doesn't.
+func (e *Engine) stopWriters(ctx context.Context, app string, p *types.Project, dir string) ([]string, error) {
 	cl := e.hc.cli.Client()
 	ctrs, err := cl.ContainerList(ctx, client.ContainerListOptions{Filters: projectFilter(p.Name)}) // running, paused, restarting
 	if err != nil {
-		return fmt.Errorf("list containers: %w", err)
+		return nil, fmt.Errorf("list containers: %w", err)
 	}
-	checked := projectPaths(p)
+	var through []string // every folder a path of p's passes through, resolved
+	for _, b := range projectPaths(p) {
+		for d := filepath.Dir(b.raw); ; d = filepath.Dir(d) {
+			through = append(through, infolder.Physical(d))
+			if d == filepath.Dir(d) {
+				break
+			}
+		}
+	}
+	var stopped []string
 	for _, ct := range ctrs.Items {
 		for _, m := range ct.Mounts {
 			if !m.RW {
@@ -224,7 +235,7 @@ func (e *Engine) stopWriters(ctx context.Context, p *types.Project) error {
 			if string(m.Type) == "volume" { // a volume binding a folder is told by its mount point, not the folder
 				res, err := cl.VolumeInspect(ctx, m.Name, client.VolumeInspectOptions{})
 				if err != nil {
-					return fmt.Errorf("inspect volume %s: %w", m.Name, err)
+					return stopped, fmt.Errorf("inspect volume %s: %w", m.Name, err)
 				}
 				if !slices.ContainsFunc(strings.Split(res.Volume.Options["o"], ","), func(o string) bool { return o == "bind" || o == "rbind" }) {
 					continue
@@ -234,23 +245,34 @@ func (e *Engine) stopWriters(ctx context.Context, p *types.Project) error {
 				continue
 			}
 			w := infolder.Physical(src)
-			if !slices.ContainsFunc(checked, func(b bindUse) bool { return b.src != w && infolder.Within(b.src, w) }) {
+			if !slices.ContainsFunc(through, func(d string) bool { return infolder.Within(d, w) }) {
 				continue
 			}
 			e.cfg.Log.InfoContext(ctx, "stop a container that can write where the Revision mounts, before Compose mounts it",
 				"project", p.Name, "container", canonicalName(ct), "writes", w)
 			if _, err := cl.ContainerStop(ctx, ct.ID, client.ContainerStopOptions{}); err != nil {
-				return fmt.Errorf("stop container %s: %w", canonicalName(ct), err)
+				return stopped, fmt.Errorf("stop container %s: %w", canonicalName(ct), err)
 			}
+			stopped = append(stopped, ct.ID)
 			break
 		}
 	}
-	if !slices.Equal(projectPaths(p), checked) {
-		return fmt.Errorf("%w: a path the Application mounts leads elsewhere than when its Agent checked it: a container of "+
-			"its last Revision changed it", domain.ErrInvalid)
+	if len(stopped) == 0 {
+		e.cfg.Log.DebugContext(ctx, "no container of the project writes where the Revision mounts", "project", p.Name)
+		return nil, nil
 	}
-	e.cfg.Log.DebugContext(ctx, "the Revision's paths lead where its Agent checked them", "project", p.Name)
-	return nil
+	return stopped, redacted(dir, e.checkPolicy(ctx, app, p, dir))
+}
+
+// restart starts again the containers stopWriters stopped for a Sync that failed: the app runs as it did.
+func (e *Engine) restart(ctx context.Context, ids []string) {
+	for _, id := range ids {
+		if _, err := e.hc.cli.Client().ContainerStart(ctx, id, client.ContainerStartOptions{}); err != nil {
+			e.cfg.Log.WarnContext(ctx, "start again a container stopped for a Sync that failed", "container", id, "err", err)
+			continue
+		}
+		e.cfg.Log.InfoContext(ctx, "started again a container stopped for a Sync that failed", "container", id)
+	}
 }
 
 // projectPaths is every path of the Host's p mounts: its containers' binds, its volumes binding a folder, its configs'
@@ -266,24 +288,24 @@ func projectPaths(p *types.Project) []bindUse {
 		for _, sp := range specs {
 			for _, v := range sp.Volumes {
 				if v.Type == types.VolumeTypeBind {
-					paths = append(paths, bindUse{fmt.Sprintf("service %q", name), infolder.Physical(v.Source), !v.ReadOnly})
+					paths = append(paths, bindUse{fmt.Sprintf("service %q", name), infolder.Physical(v.Source), filepath.Clean(v.Source), !v.ReadOnly})
 				}
 			}
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(p.Volumes)) {
 		if dev := p.Volumes[name].DriverOpts["device"]; filepath.IsAbs(dev) {
-			paths = append(paths, bindUse{fmt.Sprintf("volume %q", name), infolder.Physical(dev), true})
+			paths = append(paths, bindUse{fmt.Sprintf("volume %q", name), infolder.Physical(dev), filepath.Clean(dev), true})
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(p.Configs)) {
 		if f := p.Configs[name].File; f != "" {
-			paths = append(paths, bindUse{fmt.Sprintf("config %q", name), infolder.Physical(f), false})
+			paths = append(paths, bindUse{fmt.Sprintf("config %q", name), infolder.Physical(f), filepath.Clean(f), false})
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(p.Secrets)) {
 		if f := p.Secrets[name].File; f != "" {
-			paths = append(paths, bindUse{fmt.Sprintf("secret %q", name), infolder.Physical(f), false})
+			paths = append(paths, bindUse{fmt.Sprintf("secret %q", name), infolder.Physical(f), filepath.Clean(f), false})
 		}
 	}
 	return paths

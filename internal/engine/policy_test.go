@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"bytes"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -366,8 +368,15 @@ func TestVolumesOwnedEngineFails(t *testing.T) {
 		`[{"Id":"c1","Names":["/web-s-1"],"Mounts":[{"Type":"bind","Source":"` + dir + `","RW":true}]}]`: "stop container web-s-1",
 	} {
 		list = l
-		if err := e.stopWriters(t.Context(), p); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := e.stopWriters(t.Context(), "web", p, dir); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("want %q, got %v", want, err)
 		}
+	}
+	// a container that doesn't start again is logged, the Sync's own error told
+	var buf bytes.Buffer
+	e.cfg.Log = slog.New(slog.NewTextHandler(&buf, nil))
+	e.restart(t.Context(), []string{"c1"})
+	if !strings.Contains(buf.String(), "start again a container stopped for a Sync that failed") || !strings.Contains(buf.String(), "container=c1") {
+		t.Errorf("restart failing: %s", buf.String())
 	}
 }

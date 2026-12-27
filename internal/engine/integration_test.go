@@ -1015,30 +1015,82 @@ func TestVolumeOfAnother(t *testing.T) {
 }
 
 // Q568: a container still running from the last Revision could swap a link in where the new one mounts, after the
-// policy checked it: the Sync stops it before Compose mounts anything, and refuses if a path moved meanwhile.
+// policy checked it: the Sync stops it before Compose mounts anything, checks again, and starts it again if it fails.
 func TestNestedUnderRunning(t *testing.T) {
 	ctx := context.Background()
-	e := newTestEngine(t)
-	app := testApp(t, e)
-	dir := enginetest.TempDir(t)
-	os.MkdirAll(filepath.Join(dir, "data", "x"), 0o755)
-	// it plants the link as it is stopped, through a volume binding the folder
-	write(t, dir, "compose.yaml", "services:\n  a:\n    image: busybox\n"+
-		"    command: [\"sh\", \"-c\", \"trap 'rm -rf /data/x; ln -s / /data/x; exit 0' TERM; while true; do sleep 1; done\"]\n"+
-		"    volumes: [\"vd:/data\"]\nvolumes:\n  vd:\n    driver_opts: {type: none, o: bind, device: "+dir+"/data}\n")
-	if err := e.Sync(ctx, app, dir, domain.SyncOptions{}); err != nil {
+	strict, err := New(Config{}) // the Host allows nothing beyond the folder
+	if err != nil {
 		t.Fatal(err)
 	}
-	write(t, dir, "compose.yaml", "services:\n  b:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    volumes: [\"./data/x:/host\"]\n")
-	err := e.Sync(ctx, app, dir, domain.SyncOptions{})
-	if !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "leads elsewhere than when its Agent checked it") {
-		t.Fatalf("want a refusal: a path moved: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "data", "x", "etc")); err == nil {
-		if ctrs, _ := e.local().cli.Client().ContainerList(ctx, client.ContainerListOptions{Filters: projectFilter(app.Name).Add("label", api.ServiceLabel+"=b")}); len(ctrs.Items) > 0 {
+	t.Cleanup(func() { strict.Close() })
+	noB := func(app domain.Application) {
+		t.Helper()
+		if ctrs, _ := strict.local().cli.Client().ContainerList(ctx, client.ContainerListOptions{All: true, Filters: projectFilter(app.Name).Add("label", api.ServiceLabel+"=b")}); len(ctrs.Items) > 0 {
 			t.Fatal("b was created on the link")
 		}
 	}
+	running := func(app domain.Application, svc string) bool {
+		ctrs, _ := strict.local().cli.Client().ContainerList(ctx, client.ContainerListOptions{Filters: projectFilter(app.Name).Add("label", api.ServiceLabel+"="+svc)})
+		return len(ctrs.Items) == 1
+	}
+	rev2 := "services:\n  b:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    volumes: [\"./data/x:/host\"]\n"
+
+	// it plants the link as it is stopped, through a volume binding the folder: refused, and it runs again
+	app := testApp(t, strict)
+	dir := enginetest.TempDir(t)
+	os.MkdirAll(filepath.Join(dir, "data", "x"), 0o755)
+	write(t, dir, "compose.yaml", "services:\n  a:\n    image: busybox\n"+
+		"    command: [\"sh\", \"-c\", \"trap 'rm -rf /data/x; ln -s / /data/x; exit 0' TERM; while true; do sleep 1; done\"]\n"+
+		"    volumes: [\"vd:/data\"]\nvolumes:\n  vd:\n    driver_opts: {type: none, o: bind, device: "+dir+"/data}\n")
+	if err := strict.Sync(ctx, app, dir, domain.SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, "compose.yaml", rev2)
+	err = strict.Sync(ctx, app, dir, domain.SyncOptions{})
+	if !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "doesn't allow it") {
+		t.Fatalf("want a refusal of the link: %v", err)
+	}
+	noB(app)
+	if !running(app, "a") {
+		t.Error("a refused Sync left the app stopped")
+	}
+
+	// it plants the link after the policy checked the Revision, before the Sync looks for writers
+	app = testApp(t, strict)
+	dir = enginetest.TempDir(t)
+	os.MkdirAll(filepath.Join(dir, "data", "x"), 0o755)
+	write(t, dir, "compose.yaml", "services:\n  a:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    volumes: [\"./data:/data\"]\n")
+	if err := strict.Sync(ctx, app, dir, domain.SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, "compose.yaml", rev2)
+	err = strict.Sync(ctx, app, dir, domain.SyncOptions{Auth: func(context.Context, []string) ([]domain.RegistryCredential, error) {
+		os.Remove(filepath.Join(dir, "data", "x"))
+		return nil, os.Symlink("/", filepath.Join(dir, "data", "x"))
+	}})
+	if !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "doesn't allow it") {
+		t.Fatalf("want a refusal of the link: %v", err)
+	}
+	noB(app)
+
+	// a Sync that fails after it stopped one starts it again (M2-11)
+	app = testApp(t, strict)
+	dir = enginetest.TempDir(t)
+	os.MkdirAll(filepath.Join(dir, "data", "x"), 0o755)
+	write(t, dir, "compose.yaml", "services:\n  a:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    volumes: [\"./data:/data\"]\n")
+	if err := strict.Sync(ctx, app, dir, domain.SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, "compose.yaml", "services:\n  m:\n    image: busybox\n    command: [\"false\"]\n"+
+		"  a:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    volumes: [\"./data/x:/x\"]\n"+
+		"    depends_on: {m: {condition: service_completed_successfully}}\n")
+	if err := strict.Sync(ctx, app, dir, domain.SyncOptions{}); err == nil {
+		t.Fatal("want the migration's failure")
+	}
+	if !running(app, "a") {
+		t.Error("a failed Sync left the app stopped")
+	}
+	e := newTestEngine(t)
 
 	// a service that bound its whole folder writable binds one file of it now: its old container stops first
 	app = testApp(t, e)
