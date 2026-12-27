@@ -155,3 +155,18 @@ func TestConfigWorkDirAllow(t *testing.T) {
 		}
 	}
 }
+
+// Q568: what Applications may use beyond their folders, from the Host's own settings; an entry naming no Application,
+// or a bind root that isn't absolute, is refused at start.
+func TestConfigAllow(t *testing.T) {
+	c, err := LoadConfig(env(map[string]string{"HOME": "/h", "OMEGACD_AGENT_ALLOW": `[{"apps":["traefik"],"socket":true},{"apps":["*"],"binds":["/srv/"]}]`}), 1000, false)
+	if err != nil || len(c.Allow) != 2 || !c.Allow[0].Socket || c.Allow[1].Apps[0] != "*" || c.Allow[1].Binds[0] != "/srv" {
+		t.Fatalf("got %+v, %v", c.Allow, err)
+	}
+	for _, bad := range []string{`{`, `[{"socket":true}]`, `[{"apps":["web"],"binds":["srv"]}]`} {
+		if _, err := LoadConfig(env(map[string]string{"HOME": "/h", "OMEGACD_AGENT_ALLOW": bad}), 1000, false); err == nil ||
+			!strings.Contains(err.Error(), "agent.allow") {
+			t.Errorf("%q accepted: %v", bad, err)
+		}
+	}
+}

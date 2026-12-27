@@ -268,6 +268,9 @@ func TestImport(t *testing.T) {
 		"secret   web.env → web.sops.env", "moved    web: DB_PASSWORD", "builder uses build:", "secret   tls/server.pem → tls/server.sops.pem", "secret   config.yaml → config.sops.yaml", "id_ed25519 holds secrets but has no file extension",
 		"takeover recreates its containers once", "managed: already managed by OmegaCD, skipped",
 		"after the takeover /opt/stacks/shop is used only for the data folders above", // Q440
+		// Q568: its data folders are binds outside its folder, which its Host's Agent allows only by name
+		"its Host's Agent binds its data folders only once its omegacd.yaml allows them (Q568):\n" +
+			"      agent:\n        allow:\n          - apps: [shop]\n            binds: [/opt/stacks/shared, /opt/stacks/shop/cache, /opt/stacks/shop/dump.sql, /opt/stacks/shop/uploads]",
 		// M7-04 finding 75 (Q496): the originals of what is now encrypted, and the compose file a secret moved out of
 		"! after the takeover these still hold in plain text what is now encrypted in Git, remove them: rm /opt/stacks/shop/.env " +
 			"/opt/stacks/shop/compose.yaml /opt/stacks/shop/config.yaml /opt/stacks/shop/db_pass.txt /opt/stacks/shop/tls/server.pem /opt/stacks/shop/web.env",

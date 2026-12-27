@@ -453,7 +453,7 @@ func runAgent(log *slog.Logger) error {
 		return listCached(ctx, os.Stdout, agent.New(db, cache, work, secrets, nil, log.With("component", "agent")), db, args[1:])
 	}
 	if rollback {
-		eng, err := engine.New(engine.Config{Log: log.With("component", "engine")})
+		eng, err := engine.New(engineConfig(cfg, log))
 		if err != nil { // coverage: unreachable, engine.New only builds clients, which can't fail
 			return err
 		}
@@ -485,7 +485,7 @@ func runAgent(log *slog.Logger) error {
 		log.Info("container engine", "engine", detected.Name, "version", detected.Version, "rootless", detected.Rootless,
 			"os", detected.OS, "arch", detected.Arch)
 	}
-	eng, err := engine.New(engine.Config{Log: log.With("component", "engine")})
+	eng, err := engine.New(engineConfig(cfg, log))
 	if err != nil { // coverage: unreachable, engine.New only builds clients, which can't fail
 		return err
 	}
@@ -705,4 +705,10 @@ func stopOnSignal(log *slog.Logger) (context.Context, context.CancelFunc) {
 		close(logged)
 	}()
 	return ctx, func() { cancel(); <-logged }
+}
+
+// engineConfig is the Agent's engine with what its Host allows Applications beyond their folders (Q568).
+func engineConfig(cfg agent.Config, log *slog.Logger) engine.Config {
+	return engine.Config{Log: log.With("component", "engine"), Allow: cfg.Allow, StateDir: cfg.StateDir,
+		WorkRoots: append([]string{cfg.WorkDir}, cfg.WorkDirAllow...)}
 }

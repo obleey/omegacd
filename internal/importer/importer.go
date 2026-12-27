@@ -317,6 +317,15 @@ func (r Report) print(w io.Writer, dryRun bool) {
 	for _, x := range r.Warnings {
 		fmt.Fprintf(w, "    ! %s\n", x)
 	}
+	if len(r.Data) > 0 { // a bind outside the Application's folder; what else the Agent refuses, the first Sync names
+		var roots []string
+		for _, d := range r.Data {
+			_, abs, _ := strings.Cut(d, " → ")
+			roots = append(roots, abs)
+		}
+		fmt.Fprintf(w, "    its Host's Agent binds its data folders only once its omegacd.yaml allows them (Q568):\n"+
+			"      agent:\n        allow:\n          - apps: [%s]\n            binds: [%s]\n", name, strings.Join(roots, ", "))
+	}
 	// every takeover recreates the containers once, so each carries this OmegaCD's label (Q384)
 	if r.Recreate {
 		fmt.Fprintln(w, "    takeover recreates its containers once: they mount files that now come from Git, and get this OmegaCD's label")

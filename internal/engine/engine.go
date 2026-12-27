@@ -13,6 +13,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -45,6 +46,12 @@ var _ domain.Engine = (*Engine)(nil)
 
 type Config struct {
 	Log *slog.Logger // nil: nothing logged
+	// What the Host's own settings let Applications use beyond their folders (Q568), and the paths no Application may
+	// bind: the Agent's state dir and its work dirs (another Application's folder is in one).
+	Allow     []domain.Allow
+	StateDir  string
+	WorkRoots []string
+	Socket    string // the engine's socket, as the policy knows it; "": the one connected to
 }
 
 // hostConn is a Docker CLI and Compose service bound to this machine's engine.
@@ -89,8 +96,11 @@ func newCompose(c command.Cli, progress func(domain.ProgressEvent)) (api.Compose
 }
 
 func (e *Engine) load(ctx context.Context, app domain.Application, dir string) (*types.Project, error) {
-	p, err := loadProject(ctx, app, dir, true)
+	p, err := loadProject(ctx, app, dir)
 	if err != nil {
+		return nil, err
+	}
+	if err := e.checkPolicy(app.Name, p, dir); err != nil {
 		return nil, err
 	}
 	// Same labels compose's own LoadProject sets, plus ours. CustomLabels are not hashed.
@@ -132,11 +142,17 @@ func (e *Engine) load(ctx context.Context, app domain.Application, dir string) (
 	return p, nil
 }
 
-func loadProject(ctx context.Context, app domain.Application, dir string, resolvePaths bool) (*types.Project, error) {
+func loadProject(ctx context.Context, app domain.Application, dir string) (*types.Project, error) {
 	files := app.ComposeFilesIn(dir)
 	paths := make([]string, len(files))
 	for i, f := range files {
 		paths[i] = filepath.Join(dir, f)
+	}
+	// Q556: every file read for the project is in its folder; these are read before anything else, .env with the options
+	for _, p := range append(slices.Clone(paths), filepath.Join(dir, ".env")) {
+		if err := inFolder(dir, p); err != nil {
+			return nil, err
+		}
 	}
 	// Interpolation sees dir/.env only, never omegacd's process env (unlike compose's
 	// default WithOsEnv): the Desired State must come from Git alone, and our env holds secrets.
@@ -146,17 +162,92 @@ func loadProject(ctx context.Context, app domain.Application, dir string, resolv
 		cli.WithDotEnv,
 		cli.WithProfiles(app.Profiles),
 		cli.WithName(app.Name),
-		cli.WithResolvedPaths(resolvePaths),
-		// unresolved env_file paths would be read relative to omegacd's own cwd; that read only needs paths
-		cli.WithLoadOptions(func(o *loader.Options) { o.SkipResolveEnvironment = !resolvePaths }))
+		cli.WithResolvedPaths(true),
+		// env_file and label_file are read once their paths are checked, below; include and extends only from the folder
+		cli.WithLoadOptions(func(o *loader.Options) {
+			o.SkipResolveEnvironment, o.SkipResolveLabels = true, true
+			o.ResourceLoaders = append([]loader.ResourceLoader{folderOnly{dir}}, o.ResourceLoaders...)
+		}))
 	if err != nil {
-		return nil, err
+		return nil, unquoted(dir, err)
 	}
 	p, err := opts.LoadProject(ctx)
 	if err != nil {
 		return nil, err
 	}
+	for _, s := range p.Services {
+		for _, f := range s.EnvFiles {
+			if err := inFolder(dir, f.Path); err != nil {
+				return nil, err
+			}
+		}
+		for _, f := range s.LabelFiles {
+			if err := inFolder(dir, f); err != nil {
+				return nil, err
+			}
+		}
+	}
+	var objFiles []string
+	for _, o := range p.Configs {
+		objFiles = append(objFiles, o.File)
+	}
+	for _, o := range p.Secrets {
+		objFiles = append(objFiles, o.File)
+	}
+	for _, f := range objFiles {
+		if f != "" {
+			if err := inFolder(dir, f); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if p, err = p.WithServicesEnvironmentResolved(false); err != nil {
+		return nil, unquoted(dir, err)
+	}
+	if p, err = p.WithServicesLabelsResolved(false); err != nil {
+		return nil, unquoted(dir, err)
+	}
 	return p.WithoutUnnecessaryResources(), nil
+}
+
+// inFolder refuses p unless it is in dir once its links are resolved (Q556).
+func inFolder(dir, p string) error {
+	if !within(physical(p), physical(dir)) {
+		return fmt.Errorf("%w: %s is outside the Application's folder, which is all the Agent reads", domain.ErrInvalid, p)
+	}
+	return nil
+}
+
+// folderOnly is the first loader compose asks for an include or an extends' file: it takes only a path outside the
+// folder, and refuses it before it is read; every other path stays with compose's own loader. A relative path is
+// resolved by compose against the file naming it, inside the folder; one climbing out isn't let through.
+type folderOnly struct{ dir string }
+
+func (f folderOnly) Accept(p string) bool {
+	if filepath.IsAbs(p) {
+		return inFolder(f.dir, p) != nil
+	}
+	return !filepath.IsLocal(p)
+}
+
+func (folderOnly) Load(_ context.Context, p string) (string, error) {
+	return "", fmt.Errorf("%w: %s is outside the Application's folder, which is all the Agent reads", domain.ErrInvalid, p)
+}
+
+func (folderOnly) Dir(p string) string { return filepath.Dir(p) } // coverage: unreachable, compose asks it only of a path Load returned
+
+// dotenvLine is how compose tells a .env or env_file it can't parse: the file, the line, then the line's content.
+var dotenvLine = regexp.MustCompile(`failed to read (.+?): line (\d+)`)
+
+// unquoted is err without what compose quotes of a .env or env_file (C4): the file may be decrypted, so only its name
+// and line go to the Control Plane, and nowhere else.
+func unquoted(dir string, err error) error {
+	m := dotenvLine.FindStringSubmatch(err.Error())
+	if m == nil {
+		return err
+	}
+	name, _ := filepath.Rel(dir, m[1]) // inside: what the Agent reads is checked first
+	return fmt.Errorf("%w: %s doesn't parse as KEY=value (line %s)", domain.ErrInvalid, name, m[2])
 }
 
 // contentHashLabel carries a hash of the files a service reads but compose does not hash:
@@ -233,7 +324,9 @@ func (e *Engine) remember(app domain.Application, p *types.Project) {
 // Validate loads the project as Sync would: the final render, with secrets decrypted. What can be refused
 // without them, the Source Server's Render refuses.
 func (e *Engine) Validate(ctx context.Context, app domain.Application, dir string) error {
-	if _, err := e.load(ctx, app, dir); err != nil {
+	if _, err := e.load(ctx, app, dir); errors.Is(err, domain.ErrInvalid) {
+		return err
+	} else if err != nil {
 		return fmt.Errorf("%w: %v", domain.ErrInvalid, err)
 	}
 	return nil

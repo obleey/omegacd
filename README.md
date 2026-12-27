@@ -1097,6 +1097,7 @@ The keys, from the code's own table (`go test ./internal/config` checks this one
 | `cacheRevisions` | `OMEGACD_AGENT_CACHE_REVISIONS` | `10` | Revisions kept per Application for restore and rollback |
 | `secretGroup` | `OMEGACD_AGENT_SECRET_GROUP` | *none, decrypted files 0600* | a group (name or gid) decrypted files belong to, 0640, for containers joining it |
 | `allowRoot` | `OMEGACD_AGENT_ALLOW_ROOT` | `false` | true runs the Agent as root |
+| `allow` | `OMEGACD_AGENT_ALLOW` | *none: only their own folders* | what Applications may use beyond their own folders (README → Security), a list of entries |
 | `import` | `OMEGACD_AGENT_IMPORT` | `false` | true lets omegacd import read this Host's running Compose stacks; remove it once imported |
 | `dockerHost` | `DOCKER_HOST` | *the first engine socket found* | the Docker or Podman socket, e.g. unix:///run/user/1000/podman/podman.sock |
 | `machineIdFile` | `OMEGACD_AGENT_MACHINE_ID_FILE` | `/etc/machine-id` | the machine's ID: one Agent per machine |

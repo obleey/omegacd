@@ -3,6 +3,7 @@ package agent
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/netip"
@@ -13,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/obleey/omegacd/internal/config"
+	"github.com/obleey/omegacd/internal/domain"
 )
 
 type Config struct {
@@ -26,7 +28,8 @@ type Config struct {
 	CacheRevisions int      // per Application, besides the deployed one
 	SecretGroup    int      // gid decrypted files belong to (mode 0640); -1: none, they are 0600
 	AllowRoot      bool
-	Import         bool // the Control Plane may import this Host's running stacks (omegacd import, Q557)
+	Import         bool           // the Control Plane may import this Host's running stacks (omegacd import, Q557)
+	Allow          []domain.Allow // what Applications may use beyond their folders (agent.allow, Q568)
 }
 
 // Usage documents every setting.
@@ -122,6 +125,23 @@ func LoadConfig(getenv func(string) string, euid int, rootlessContainer bool) (C
 			return c, fmt.Errorf("OMEGACD_AGENT_WORKDIR_ALLOW: %q must be an absolute path, not /", r)
 		}
 		c.WorkDirAllow = append(c.WorkDirAllow, filepath.Clean(r))
+	}
+
+	if v := getenv("OMEGACD_AGENT_ALLOW"); v != "" {
+		if err := json.Unmarshal([]byte(v), &c.Allow); err != nil {
+			return c, fmt.Errorf("agent.allow (OMEGACD_AGENT_ALLOW): %w", err)
+		}
+		for i, a := range c.Allow {
+			if len(a.Apps) == 0 {
+				return c, fmt.Errorf("agent.allow: entry %d names no Application: apps: [NAME], or [\"*\"] for every one", i+1)
+			}
+			for j, r := range a.Binds {
+				if !filepath.IsAbs(r) {
+					return c, fmt.Errorf("agent.allow: entry %d: binds: %q must be an absolute path", i+1, r)
+				}
+				c.Allow[i].Binds[j] = filepath.Clean(r)
+			}
+		}
 	}
 
 	c.CacheRevisions = 10
