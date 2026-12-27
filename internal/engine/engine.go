@@ -609,6 +609,9 @@ func (e *Engine) sync(ctx context.Context, app domain.Application, dir string, o
 	// the one-shots others wait for (migrations) run first, with what they need: only once they completed is the rest
 	// touched. Compose's up recreates every changed container before it starts any, so a failing migration would leave
 	// the app's new container created but never started, and its old one gone (M2-11)
+	if err := e.stopWriters(ctx, p); err != nil {
+		return err
+	}
 	up := p
 	if inits := initServices(p); len(inits) > 0 {
 		if err := e.runInits(ctx, svc, hc.cli.Client(), p, inits, create, opts.Registries); err != nil {

@@ -160,27 +160,7 @@ func (e *Engine) owned(ctx context.Context, app string, p *types.Project, dir st
 				func(a domain.Allow) bool { return slices.Contains(a.Networks, n.Name) }, c.add(&c.need.Networks, n.Name))
 		}
 	}
-	// a container still running from the last Revision writes what it binds until Compose replaces it, maybe after the
-	// engine mounts the new Revision's binds
-	ctrs, err := cl.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: projectFilter(p.Name)})
-	if err != nil {
-		return fmt.Errorf("list containers: %w", err)
-	}
-	for _, ct := range ctrs.Items {
-		for _, m := range ct.Mounts {
-			if string(m.Type) != "bind" || !m.RW {
-				continue
-			}
-			w := infolder.Physical(m.Source)
-			for _, b := range projectPaths(p) {
-				if b.src != w && infolder.Within(b.src, w) {
-					c.never = append(c.never, fmt.Sprintf("%s: %s is under %s, which container %s can write: no setting allows it; "+
-						"deploy a Revision without the bind first, or stop that container", b.who, b.src, c.at(w), canonicalName(ct)))
-				}
-			}
-		}
-	}
-	if len(c.uses)+len(c.never) == 0 {
+	if len(c.uses) == 0 {
 		e.cfg.Log.DebugContext(ctx, "the project's volumes and networks are its own, or allowed", "app", app, "allowed", c.allowed)
 		return nil
 	}
@@ -220,9 +200,57 @@ func (c *policy) nested(p *types.Project) {
 // at is p as the Application's folder names it, ./x, or as it is when it's elsewhere.
 func (c *policy) at(p string) string {
 	if rel, err := filepath.Rel(c.dir, p); err == nil && filepath.IsLocal(rel) {
-		return "./" + rel
+		return "./" + strings.TrimPrefix(rel, ".")
 	}
 	return p
+}
+
+// stopWriters stops, before Compose mounts p's paths, every running container of the project that can write a folder
+// holding one: one left from the last Revision could otherwise swap a link in after the policy checked it. Compose
+// replaces or settles each of them anyway. It refuses the Sync if a path leads elsewhere once they stopped.
+func (e *Engine) stopWriters(ctx context.Context, p *types.Project) error {
+	cl := e.hc.cli.Client()
+	ctrs, err := cl.ContainerList(ctx, client.ContainerListOptions{Filters: projectFilter(p.Name)}) // running, paused, restarting
+	if err != nil {
+		return fmt.Errorf("list containers: %w", err)
+	}
+	checked := projectPaths(p)
+	for _, ct := range ctrs.Items {
+		for _, m := range ct.Mounts {
+			if !m.RW {
+				continue
+			}
+			src := m.Source
+			if string(m.Type) == "volume" { // a volume binding a folder is told by its mount point, not the folder
+				res, err := cl.VolumeInspect(ctx, m.Name, client.VolumeInspectOptions{})
+				if err != nil {
+					return fmt.Errorf("inspect volume %s: %w", m.Name, err)
+				}
+				if !slices.ContainsFunc(strings.Split(res.Volume.Options["o"], ","), func(o string) bool { return o == "bind" || o == "rbind" }) {
+					continue
+				}
+				src = res.Volume.Options["device"]
+			} else if string(m.Type) != "bind" {
+				continue
+			}
+			w := infolder.Physical(src)
+			if !slices.ContainsFunc(checked, func(b bindUse) bool { return b.src != w && infolder.Within(b.src, w) }) {
+				continue
+			}
+			e.cfg.Log.InfoContext(ctx, "stop a container that can write where the Revision mounts, before Compose mounts it",
+				"project", p.Name, "container", canonicalName(ct), "writes", w)
+			if _, err := cl.ContainerStop(ctx, ct.ID, client.ContainerStopOptions{}); err != nil {
+				return fmt.Errorf("stop container %s: %w", canonicalName(ct), err)
+			}
+			break
+		}
+	}
+	if !slices.Equal(projectPaths(p), checked) {
+		return fmt.Errorf("%w: a path the Application mounts leads elsewhere than when its Agent checked it: a container of "+
+			"its last Revision changed it", domain.ErrInvalid)
+	}
+	e.cfg.Log.DebugContext(ctx, "the Revision's paths lead where its Agent checked them", "project", p.Name)
+	return nil
 }
 
 // projectPaths is every path of the Host's p mounts: its containers' binds, its volumes binding a folder, its configs'

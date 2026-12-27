@@ -1014,22 +1014,47 @@ func TestVolumeOfAnother(t *testing.T) {
 	}
 }
 
-// Q568: a container still running from the last Revision keeps writing a folder the new one binds a part of, so
-// what is there when the engine mounts it is that container's to choose: Sync refuses, naming it.
+// Q568: a container still running from the last Revision could swap a link in where the new one mounts, after the
+// policy checked it: the Sync stops it before Compose mounts anything, and refuses if a path moved meanwhile.
 func TestNestedUnderRunning(t *testing.T) {
 	ctx := context.Background()
 	e := newTestEngine(t)
 	app := testApp(t, e)
 	dir := enginetest.TempDir(t)
 	os.MkdirAll(filepath.Join(dir, "data", "x"), 0o755)
-	write(t, dir, "compose.yaml", "services:\n  a:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    volumes: [\"./data:/data\"]\n")
+	// it plants the link as it is stopped, through a volume binding the folder
+	write(t, dir, "compose.yaml", "services:\n  a:\n    image: busybox\n"+
+		"    command: [\"sh\", \"-c\", \"trap 'rm -rf /data/x; ln -s / /data/x; exit 0' TERM; while true; do sleep 1; done\"]\n"+
+		"    volumes: [\"vd:/data\"]\nvolumes:\n  vd:\n    driver_opts: {type: none, o: bind, device: "+dir+"/data}\n")
 	if err := e.Sync(ctx, app, dir, domain.SyncOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	write(t, dir, "compose.yaml", "services:\n  b:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    volumes: [\"./data/x:/host\"]\n")
 	err := e.Sync(ctx, app, dir, domain.SyncOptions{})
-	if !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "under ./data, which container "+app.Name+"-a-1 can write") {
-		t.Fatalf("want a refusal naming the running container: %v", err)
+	if !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "leads elsewhere than when its Agent checked it") {
+		t.Fatalf("want a refusal: a path moved: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "data", "x", "etc")); err == nil {
+		if ctrs, _ := e.local().cli.Client().ContainerList(ctx, client.ContainerListOptions{Filters: projectFilter(app.Name).Add("label", api.ServiceLabel+"=b")}); len(ctrs.Items) > 0 {
+			t.Fatal("b was created on the link")
+		}
+	}
+
+	// a service that bound its whole folder writable binds one file of it now: its old container stops first
+	app = testApp(t, e)
+	dir = enginetest.TempDir(t)
+	write(t, dir, "config.yaml", "a: 1\n")
+	// a container that writes elsewhere, or nothing of the Host's, is left running
+	keep := "  c:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n" +
+		"    volumes: [\"" + enginetest.TempDir(t) + ":/o\", \"/etc/hosts:/h:ro\", \"cache:/c\", {type: tmpfs, target: /t}]\nvolumes:\n  cache: {}\n"
+	write(t, dir, "compose.yaml", "services:\n  a:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n"+
+		"    volumes: [\"./:/app\"]\n"+keep)
+	if err := e.Sync(ctx, app, dir, domain.SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, "compose.yaml", "services:\n  a:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    volumes: [\"./config.yaml:/app/config.yaml:ro\"]\n"+keep)
+	if err := e.Sync(ctx, app, dir, domain.SyncOptions{}); err != nil {
+		t.Fatalf("a redeploy binding less of its folder: %v", err)
 	}
 }
 
