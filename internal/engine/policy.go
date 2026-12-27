@@ -52,13 +52,14 @@ func (e *Engine) checkPolicy(ctx context.Context, app string, p *types.Project, 
 		opts := v.DriverOpts
 		mount := c.add(&c.need.Volumes, v.Name)
 		switch o := strings.Split(opts["o"], ","); {
-		case len(opts) == 0 || opts["type"] == "tmpfs" && opts["device"] == "tmpfs":
-		case slices.Contains(o, "bind") || slices.Contains(o, "rbind"):
+		case len(opts) == 0:
+		case slices.Contains(o, "bind") || slices.Contains(o, "rbind"): // before tmpfs: with it, the device is a path
 			if dev := opts["device"]; !filepath.IsAbs(dev) {
 				c.never = append(c.never, who+": "+dev+", not an absolute path: no setting allows it")
 			} else {
 				c.bind(who, dev, false)
 			}
+		case opts["type"] == "tmpfs" && opts["device"] == "tmpfs":
 		default: // a disk, a network share or an overlay of the Host's: by the volume's name
 			c.use(who, "the volume "+v.Name+", mounting "+cmp.Or(opts["device"], opts["type"]),
 				func(a domain.Allow) bool { return slices.Contains(a.Volumes, v.Name) }, mount)

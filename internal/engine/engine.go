@@ -256,14 +256,17 @@ func scrubber(app domain.Application, dir string) func(string) string {
 		paths = append(paths, filepath.Join(dir, f))
 	}
 	envs, _ := infolder.Files(dir, paths) // one refused: the load said so; its files aren't read
-	env := map[string]string{}
+	type pair struct{ k, v string }
+	var env []pair // every file's, a name in two told by each value
 	for _, f := range append([]string{filepath.Join(dir, ".env")}, envs...) {
-		maps.Copy(env, readEnv(dir, f))
+		for k, v := range readEnv(dir, f) {
+			env = append(env, pair{k, v})
+		}
 	}
-	keys := slices.SortedFunc(maps.Keys(env), func(a, b string) int { return len(env[b]) - len(env[a]) })
+	slices.SortFunc(env, func(a, b pair) int { return cmp.Or(len(b.v)-len(a.v), strings.Compare(a.k, b.k)) })
 	return func(msg string) string {
-		for _, k := range keys {
-			v := env[k]
+		for _, e := range env {
+			k, v := e.k, e.v
 			if len(v) < 3 { // shorter ones would garble the message more than they tell
 				continue
 			}

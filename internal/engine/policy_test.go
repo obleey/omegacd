@@ -108,6 +108,7 @@ func TestPolicy(t *testing.T) {
 		{"propagation", "    volumes: [{type: bind, source: ./d, target: /d, bind: {propagation: rshared}}]\n", domain.Allow{Binds: []string{h.app + "/d"}}, "binds:\n        - " + h.app + "/d"},
 		{"a volume driver of its own", "    volumes: [vol:/v]\nvolumes:\n  vol: {driver: x}\n", domain.Allow{Volumes: []string{"web_vol"}}, "volumes:\n        - web_vol"},
 		{"a relative device", "    volumes: [vol:/v]\nvolumes:\n  vol:\n    driver_opts: {o: bind, device: srv}\n", domain.Allow{}, "srv, not an absolute path: no setting allows it"},
+		{"a tmpfs bound", "    volumes: [vol:/v]\nvolumes:\n  vol:\n    driver_opts: {type: tmpfs, device: tmpfs, o: bind}\n", domain.Allow{}, "tmpfs, not an absolute path: no setting allows it"},
 		{"a device naming ..", "    volumes: [vol:/v]\nvolumes:\n  vol:\n    driver_opts: {type: none, o: bind, device: " + h.app + "/a/a/../../x}\n", domain.Allow{}, "names ..: no setting allows it"},
 		{"a bind naming ..", "    volumes: [\"" + h.app + "/a/../x:/x\"]\n", domain.Allow{}, "names ..: no setting allows it"},
 		{"a logging driver of the Host's", "    logging: {driver: syslog, options: {syslog-address: \"unixgram:///dev/log\"}}\n", domain.Allow{Privileged: true}, "privileged: true"},
@@ -336,6 +337,15 @@ func TestLoadTellsNoValue(t *testing.T) {
 		t.Errorf("a container's .env read: %v", err)
 	}
 	os.RemoveAll(filepath.Join(h.app, "data"))
+	// a name an env file of an include shares with .env hides neither value
+	os.WriteFile(filepath.Join(h.app, ".env"), []byte("SECRET=hunter2-topsecret\n"), 0o600)
+	os.WriteFile(filepath.Join(h.app, "plain.env"), []byte("SECRET=decoy-value\n"), 0o644)
+	os.WriteFile(filepath.Join(h.app, "compose.yaml"), []byte("include: [{path: ./inc.yaml, env_file: plain.env}]\nservices:\n  s:\n    image: x\n    ports: [\"${SECRET}\"]\n"), 0o644)
+	if err := e.Validate(t.Context(), domain.Application{Name: "web"}, h.app); err == nil || strings.Contains(err.Error(), "hunter2") {
+		t.Errorf("a .env value hidden by a name shared: %v", err)
+	}
+	os.Remove(filepath.Join(h.app, ".env"))
+	os.Remove(filepath.Join(h.app, "plain.env"))
 }
 
 // The scrubber reads a .env only as a regular file in the folder, through no link out of it, never blocking: a
