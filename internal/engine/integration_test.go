@@ -952,3 +952,42 @@ func TestWatchReconnects(t *testing.T) {
 		t.Fatalf("logs:\n%s", logs.String())
 	}
 }
+
+// Q568: a volume of the project's own name that already exists for another project, or that a container of
+// another's uses, isn't the Application's: Sync refuses it unless the Host allows that volume by name.
+func TestVolumeOfAnother(t *testing.T) {
+	ctx := context.Background()
+	e := newTestEngine(t)
+	app := testApp(t, e)
+	other := app.Name + "_x" // its volume data is app's x_data
+	if out, err := dockerCmd("volume", "create", "--label", "com.docker.compose.project="+other, other+"_data"); err != nil {
+		t.Fatal(out)
+	}
+	t.Cleanup(func() { dockerCmd("volume", "rm", "-f", other+"_data") })
+	dir := enginetest.TempDir(t)
+	write(t, dir, "compose.yaml", "services:\n  web:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    volumes: [\"x_data:/d\"]\nvolumes:\n  x_data: {}\n")
+	err := e.Sync(ctx, app, dir, domain.SyncOptions{})
+	if !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "volume "+other+"_data exists for another project") ||
+		!strings.Contains(err.Error(), "volumes:\n        - "+other+"_data") {
+		t.Fatalf("want a refusal naming the volume and its entry: %v", err)
+	}
+	e.cfg.Allow = append(e.cfg.Allow, domain.Allow{Apps: []string{app.Name}, Volumes: []string{other + "_data"}})
+	if err := e.Sync(ctx, app, dir, domain.SyncOptions{}); err != nil {
+		t.Fatalf("allowed by name: %v", err)
+	}
+	e.Remove(ctx, app, false)
+
+	// its own project's label, but a container of another's uses it
+	own := app.Name + "_own"
+	if out, err := dockerCmd("volume", "create", "--label", "com.docker.compose.project="+app.Name, own); err != nil {
+		t.Fatal(out)
+	}
+	if out, err := dockerCmd("run", "-d", "--name", own, "-v", own+":/o", "busybox", "sleep", "3600"); err != nil {
+		t.Fatal(out)
+	}
+	t.Cleanup(func() { dockerCmd("rm", "-f", own); dockerCmd("volume", "rm", "-f", own) })
+	write(t, dir, "compose.yaml", "services:\n  web:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    volumes: [\"own:/d\"]\nvolumes:\n  own: {}\n")
+	if err := e.Sync(ctx, app, dir, domain.SyncOptions{}); !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "volume "+own+" is used by container "+own) {
+		t.Fatalf("want a refusal naming the container: %v", err)
+	}
+}

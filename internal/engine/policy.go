@@ -2,12 +2,20 @@ package engine
 
 import (
 	"bytes"
+	"cmp"
+	"context"
 	"fmt"
 	"maps"
+	"path/filepath"
+	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/compose-spec/compose-go/v2/types"
+	cerrdefs "github.com/containerd/errdefs"
+	"github.com/docker/compose/v5/pkg/api"
+	"github.com/moby/moby/client"
 	"gopkg.in/yaml.v3"
 
 	"github.com/obleey/omegacd/internal/domain"
@@ -17,138 +25,293 @@ import (
 // checkPolicy refuses what p uses beyond app's folder dir unless the Host's own settings allow it for app (Q552, Q556,
 // Q568): a Control Plane, or whoever can push to an Application's repository, gets no more of the Host than that.
 // The refusal names every use and the entry that would allow them all; some things no entry allows.
-func (e *Engine) checkPolicy(app string, p *types.Project, dir string) error {
-	have := domain.Allow{}
-	for _, a := range e.cfg.Allow {
-		if slices.Contains(a.Apps, app) || slices.Contains(a.Apps, "*") {
-			have.Socket, have.Privileged, have.Containers = have.Socket || a.Socket, have.Privileged || a.Privileged, have.Containers || a.Containers
-			have.Capabilities = append(have.Capabilities, a.Capabilities...)
-			have.Devices = append(have.Devices, a.Devices...)
-			have.HostNamespaces = append(have.HostNamespaces, a.HostNamespaces...)
-			have.Binds = append(have.Binds, a.Binds...)
-			have.Volumes = append(have.Volumes, a.Volumes...)
-		}
-	}
-	need := domain.Allow{Apps: []string{app}}
-	var uses, never []string
-	use := func(who, what string, ok bool, add func()) {
-		if !ok {
-			add()
-			uses = append(uses, who+": "+what)
-		}
-	}
-	add := func(list *[]string, v string) func() {
-		return func() {
-			if !slices.Contains(*list, v) {
-				*list = append(*list, v)
-			}
-		}
-	}
-	appDir := physical(dir)
-	bind := func(who, src string) {
-		src = physical(src)
-		switch {
-		case within(src, appDir):
-		case e.cfg.StateDir != "" && (within(src, physical(e.cfg.StateDir)) || within(physical(e.cfg.StateDir), src)):
-			never = append(never, who+": "+src+", the Agent's state dir: no setting allows it")
-		case slices.ContainsFunc(e.cfg.WorkRoots, func(r string) bool { return within(src, physical(r)) || within(physical(r), src) }):
-			never = append(never, who+": "+src+", the work dir or another Application's folder: no setting allows it")
-		case src == e.socket():
-			use(who, "the engine's socket", have.Socket, func() { need.Socket = true })
-		default:
-			if e.socket() != "" && within(e.socket(), src) {
-				use(who, src+", holding the engine's socket", have.Socket, func() { need.Socket = true })
-			}
-			use(who, src, slices.ContainsFunc(have.Binds, func(r string) bool { return within(src, physical(r)) }), add(&need.Binds, src))
-		}
-	}
+func (e *Engine) checkPolicy(ctx context.Context, app string, p *types.Project, dir string) error {
+	c := e.newPolicy(app, infolder.Physical(dir))
 	for _, name := range slices.Sorted(maps.Keys(p.Services)) {
 		s, who := p.Services[name], fmt.Sprintf("service %q", name)
+		c.unknown(who, reflect.ValueOf(s))
 		if s.Provider != nil {
-			never = append(never, who+": provider: no setting allows it")
+			c.never = append(c.never, who+": provider: no setting allows it")
 		}
-		if len(s.Models) > 0 {
-			never = append(never, who+": models: no setting allows it")
+		if slices.ContainsFunc(append(slices.Clone(s.PostStart), s.PreStop...), func(h types.ServiceHook) bool { return h.Privileged }) {
+			c.use(who, "a privileged hook", func(a domain.Allow) bool { return a.Privileged }, func() { c.need.Privileged = true })
 		}
-		privileged := s.Privileged || s.Runtime != "" || s.CgroupParent != "" ||
-			slices.ContainsFunc(append(slices.Clone(s.PostStart), s.PreStop...), func(h types.ServiceHook) bool { return h.Privileged }) ||
-			slices.ContainsFunc(s.SecurityOpt, func(o string) bool {
-				return strings.Contains(o, "unconfined") || o == "label=disable" || o == "label:disable"
-			})
-		use(who, "privileged, another runtime or cgroup parent, or confinement off", !privileged || have.Privileged, func() { need.Privileged = true })
-		for _, c := range s.CapAdd {
-			c = strings.ToUpper(strings.TrimPrefix(strings.ToUpper(c), "CAP_"))
-			use(who, "cap_add "+c, slices.ContainsFunc(have.Capabilities, func(h string) bool { return strings.EqualFold(h, c) }), add(&need.Capabilities, c))
+		c.spec(who, s.ContainerSpec)
+		for i, h := range s.PreStart { // a container of its own
+			c.spec(fmt.Sprintf("%s pre_start %d", who, i+1), h.ContainerSpec)
 		}
-		device := func(what, v string) {
-			use(who, what, slices.Contains(have.Devices, v) || slices.Contains(have.Devices, "*"), add(&need.Devices, v))
-		}
-		for _, d := range s.Devices {
-			device("device "+d.Source, d.Source)
-		}
-		if len(s.DeviceCgroupRules) > 0 {
-			device("device_cgroup_rules", "*")
-		}
-		if len(s.Gpus) > 0 || s.Deploy != nil && s.Deploy.Resources.Reservations != nil && len(s.Deploy.Resources.Reservations.Devices) > 0 {
-			device("gpus", "gpu")
-		}
-		for ns, mode := range map[string]string{"pid": s.Pid, "ipc": s.Ipc, "uts": s.Uts, "userns": s.UserNSMode, "cgroup": s.Cgroup} {
-			if mode == "host" {
-				use(who, "the host's "+ns+" namespace", slices.Contains(have.HostNamespaces, ns), add(&need.HostNamespaces, ns))
-			}
-		}
-		if slices.ContainsFunc([]string{s.NetworkMode, s.Pid, s.Ipc}, func(m string) bool { return strings.HasPrefix(m, "container:") }) ||
-			slices.ContainsFunc(s.VolumesFrom, func(v string) bool { return strings.HasPrefix(v, "container:") }) {
-			use(who, "another container's namespaces or volumes", have.Containers, func() { need.Containers = true })
-		}
-		if s.UseAPISocket {
-			use(who, "use_api_socket", have.Socket, func() { need.Socket = true })
-		}
-		for _, v := range s.Volumes {
-			if v.Type == types.VolumeTypeBind {
-				bind(who, v.Source)
-			}
+		if s.Deploy != nil && s.Deploy.Resources.Reservations != nil && len(s.Deploy.Resources.Reservations.Devices) > 0 {
+			c.device(who, "gpus", "gpu")
 		}
 	}
 	if len(p.Models) > 0 {
-		never = append(never, "models: no setting allows it")
+		c.never = append(c.never, "models: no setting allows it")
 	}
 	for _, name := range slices.Sorted(maps.Keys(p.Volumes)) {
 		v, who := p.Volumes[name], fmt.Sprintf("volume %q", name)
-		if dev := v.DriverOpts["device"]; dev != "" {
-			bind(who, dev)
+		if dev := v.DriverOpts["device"]; slices.Contains(strings.Split(v.DriverOpts["o"], ","), "bind") {
+			if !filepath.IsAbs(dev) {
+				c.never = append(c.never, who+": "+dev+", not an absolute path: no setting allows it")
+			} else {
+				c.bind(who, dev, false)
+			}
 		}
-		if bool(v.External) || v.Name != p.Name+"_"+name {
-			use(who, "the volume "+v.Name+", outside the project", slices.Contains(have.Volumes, v.Name), add(&need.Volumes, v.Name))
+		if bool(v.External) || v.Name != p.Name+"_"+name || v.Driver != "" && v.Driver != "local" {
+			c.use(who, "the volume "+v.Name+", outside the project or of driver "+cmp.Or(v.Driver, "local"),
+				func(a domain.Allow) bool { return slices.Contains(a.Volumes, v.Name) }, c.add(&c.need.Volumes, v.Name))
 		}
 	}
-	if len(uses)+len(never) == 0 {
+	if len(c.uses)+len(c.never) == 0 {
+		e.cfg.Log.DebugContext(ctx, "the Host's policy allows the project", "app", app, "allowed", c.allowed)
 		return nil
 	}
+	return c.refusal()
+}
+
+// refusal names every use no entry allows and the entry that would allow them all.
+func (c *policy) refusal() error {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Application %s uses what this Host's Agent doesn't allow it (Q568):", app)
-	for _, u := range append(never, uses...) {
+	fmt.Fprintf(&b, "Application %s uses what this Host's Agent doesn't allow it (Q568):", c.app)
+	for _, u := range append(c.never, c.uses...) {
 		b.WriteString("\n  " + u)
 	}
-	if len(uses) > 0 {
+	if len(c.uses) > 0 {
 		var y bytes.Buffer
 		enc := yaml.NewEncoder(&y)
 		enc.SetIndent(2)
-		enc.Encode(map[string]any{"agent": map[string]any{"allow": []domain.Allow{need}}}) // coverage: unreachable, a struct of strings and bools always encodes
+		enc.Encode(map[string]any{"agent": map[string]any{"allow": []domain.Allow{c.need}}}) // coverage: unreachable, a struct of strings and bools always encodes
 		b.WriteString("\nto allow it, add to the Agent's omegacd.yaml and restart the Agent:\n" + y.String())
 	}
 	return fmt.Errorf("%w: %s", domain.ErrInvalid, strings.TrimRight(b.String(), "\n"))
 }
 
+// volumesOwned refuses, before Compose uses them, p's volumes that exist already and aren't app's (Q568): another
+// project's by Compose's label, or used by a container that isn't app's. Names can meet (app web's x_data is app
+// web_x's data), so the engine's record decides, not the name; the Host may allow one by its name.
+func (e *Engine) volumesOwned(ctx context.Context, app string, p *types.Project) error {
+	c := e.newPolicy(app, "")
+	cl := e.hc.cli.Client()
+	for _, name := range slices.Sorted(maps.Keys(p.Volumes)) {
+		v := p.Volumes[name]
+		if bool(v.External) { // checkPolicy refuses it unless allowed by name
+			continue
+		}
+		res, err := cl.VolumeInspect(ctx, v.Name, client.VolumeInspectOptions{})
+		if cerrdefs.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("inspect volume %s: %w", v.Name, err)
+		}
+		why := ""
+		if proj := res.Volume.Labels[api.ProjectLabel]; proj != p.Name {
+			why = "exists for another project (" + cmp.Or(proj, "none") + ")"
+		} else {
+			ctrs, err := cl.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: make(client.Filters).Add("volume", v.Name)})
+			if err != nil {
+				return fmt.Errorf("list containers: %w", err)
+			}
+			for _, ct := range ctrs.Items {
+				if ct.Labels[domain.ManagedLabel] != app {
+					why = "is used by container " + canonicalName(ct)
+					break
+				}
+			}
+		}
+		if why != "" {
+			c.use(fmt.Sprintf("volume %q", name), "volume "+v.Name+" "+why, func(a domain.Allow) bool { return slices.Contains(a.Volumes, v.Name) },
+				c.add(&c.need.Volumes, v.Name))
+		}
+	}
+	if len(c.uses) == 0 {
+		e.cfg.Log.DebugContext(ctx, "the project's volumes are its own, or allowed", "app", app, "allowed", c.allowed)
+		return nil
+	}
+	return c.refusal()
+}
+
+// policy is one project's check: what its Host allows app, what it uses beyond that, and what no entry allows.
+type policy struct {
+	e                    *Engine
+	app, dir             string
+	have                 []domain.Allow
+	need                 domain.Allow
+	uses, never, allowed []string
+}
+
+func (e *Engine) newPolicy(app, dir string) *policy {
+	c := &policy{e: e, app: app, dir: dir, need: domain.Allow{Apps: []string{app}}}
+	for _, a := range e.cfg.Allow {
+		if slices.Contains(a.Apps, app) || slices.Contains(a.Apps, "*") {
+			c.have = append(c.have, a)
+		}
+	}
+	return c
+}
+
+// use records who using what: allowed when an entry of the Host's says so, else the refusal names it and add puts it
+// in the entry that would allow it.
+func (c *policy) use(who, what string, ok func(domain.Allow) bool, add func()) {
+	if slices.ContainsFunc(c.have, ok) {
+		c.allowed = append(c.allowed, who+": "+what)
+		return
+	}
+	add()
+	c.uses = append(c.uses, who+": "+what)
+}
+
+func (c *policy) add(list *[]string, v string) func() {
+	return func() {
+		if !slices.Contains(*list, v) {
+			*list = append(*list, v)
+		}
+	}
+}
+
+// safeOpt is the security_opt that keeps a container confined: anything else (another SELinux type, user or role,
+// seccomp or AppArmor off or a profile of the project's, masked paths or cgroups opened) is privileged's to allow.
+var safeOpt = regexp.MustCompile(`^(no-new-privileges([:=]true)?|label[:=]level:.*|apparmor[:=].+)$`)
+
+// spec checks a container's specification: a service's, or a pre_start hook's.
+func (c *policy) spec(who string, s types.ContainerSpec) {
+	privileged := func(a domain.Allow) bool { return a.Privileged }
+	if s.Privileged || s.Runtime != "" || s.CgroupParent != "" || slices.ContainsFunc(s.SecurityOpt, func(o string) bool {
+		return !safeOpt.MatchString(o) || strings.Contains(o, "unconfined")
+	}) {
+		c.use(who, "privileged, another runtime or cgroup parent, or confinement off", privileged, func() { c.need.Privileged = true })
+	}
+	for _, o := range s.SecurityOpt {
+		if f, ok := strings.CutPrefix(strings.Replace(o, ":", "=", 1), "seccomp="); ok && f != "unconfined" {
+			if !filepath.IsAbs(f) {
+				f = filepath.Join(c.dir, f)
+			}
+			if err := infolder.Check(c.dir, f); err != nil { // compose reads the profile on the Host
+				c.never = append(c.never, who+": "+err.Error())
+			}
+		}
+	}
+	for _, cp := range s.CapAdd {
+		cp = capName(cp)
+		c.use(who, "cap_add "+cp, func(a domain.Allow) bool {
+			return slices.ContainsFunc(a.Capabilities, func(h string) bool { return capName(h) == cp })
+		}, c.add(&c.need.Capabilities, cp))
+	}
+	for _, d := range s.Devices {
+		c.device(who, "device "+d.Source, d.Source)
+	}
+	if len(s.DeviceCgroupRules) > 0 {
+		c.device(who, "device_cgroup_rules", "*")
+	}
+	if len(s.Gpus) > 0 {
+		c.device(who, "gpus", "gpu")
+	}
+	for _, ns := range [][2]string{{"pid", s.Pid}, {"ipc", s.Ipc}, {"uts", s.Uts}, {"userns", s.UserNSMode}, {"cgroup", s.Cgroup}} {
+		if ns[1] == "host" {
+			c.use(who, "the host's "+ns[0]+" namespace", func(a domain.Allow) bool { return slices.Contains(a.HostNamespaces, ns[0]) },
+				c.add(&c.need.HostNamespaces, ns[0]))
+		}
+	}
+	if slices.ContainsFunc([]string{s.NetworkMode, s.Pid, s.Ipc}, func(m string) bool { return strings.HasPrefix(m, "container:") }) ||
+		slices.ContainsFunc(s.VolumesFrom, func(v string) bool { return strings.HasPrefix(v, "container:") }) {
+		c.use(who, "another container's namespaces or volumes", func(a domain.Allow) bool { return a.Containers }, func() { c.need.Containers = true })
+	}
+	if s.UseAPISocket {
+		c.use(who, "use_api_socket", func(a domain.Allow) bool { return a.Socket }, func() { c.need.Socket = true })
+	}
+	if len(s.Models) > 0 {
+		c.never = append(c.never, who+": models: no setting allows it")
+	}
+	for _, v := range s.Volumes {
+		switch v.Type {
+		case types.VolumeTypeBind:
+			c.bind(who, v.Source, v.Bind != nil && !slices.Contains([]string{"", "private", "rprivate"}, v.Bind.Propagation))
+		case types.VolumeTypeVolume, types.VolumeTypeTmpfs, types.VolumeTypeImage:
+		default:
+			c.never = append(c.never, fmt.Sprintf("%s: a %s mount: no setting allows it", who, v.Type))
+		}
+	}
+}
+
+func (c *policy) device(who, what, v string) {
+	c.use(who, what, func(a domain.Allow) bool { return slices.Contains(a.Devices, v) || slices.Contains(a.Devices, "*") }, c.add(&c.need.Devices, v))
+}
+
+// bind checks a bind of src; one in the Application's folder is its own, unless it propagates mounts to the Host.
+func (c *policy) bind(who, src string, propagates bool) {
+	src = infolder.Physical(src)
+	state, sock := c.e.cfg.StateDir, c.e.socket()
+	overlaps := func(r string) bool {
+		r = infolder.Physical(r)
+		return infolder.Within(src, r) || infolder.Within(r, src)
+	}
+	switch {
+	case infolder.Within(src, c.dir) && !propagates:
+	case state != "" && overlaps(state):
+		c.never = append(c.never, who+": "+src+", the Agent's state dir: no setting allows it")
+	case !infolder.Within(src, c.dir) && slices.ContainsFunc(c.e.cfg.WorkRoots, overlaps):
+		c.never = append(c.never, who+": "+src+", the work dir or another Application's folder: no setting allows it")
+	default:
+		if sock != "" && infolder.Within(sock, src) {
+			c.use(who, src+", the engine's socket or a folder holding it", func(a domain.Allow) bool { return a.Socket }, func() { c.need.Socket = true })
+			if src == sock {
+				return
+			}
+		}
+		what := src
+		if propagates {
+			what += ", propagating mounts"
+		}
+		c.use(who, what, func(a domain.Allow) bool {
+			return slices.ContainsFunc(a.Binds, func(r string) bool { return infolder.Within(src, infolder.Physical(r)) })
+		}, c.add(&c.need.Binds, src))
+	}
+}
+
+// capName is a capability as the engine knows it, whichever way it is written.
+func capName(c string) string { return strings.TrimPrefix(strings.ToUpper(c), "CAP_") }
+
+// reviewed are the compose fields this policy has looked at: checked above, or giving nothing of the Host. One it
+// doesn't know (a later compose's) is refused until it is reviewed, rather than let through unseen.
+var reviewed = map[string]bool{}
+
+func init() {
+	for _, f := range strings.Fields(`blkio_config cap_add cap_drop cgroup_parent cgroup cpu_count cpu_percent cpu_period
+		cpu_quota cpu_rt_period cpu_rt_runtime cpus cpuset cpu_shares command configs device_cgroup_rules devices dns dns_opt
+		dns_search domainname entrypoint environment env_file extra_hosts group_add gpus hostname image init ipc isolation
+		labels label_file logging log_driver log_opt mem_limit mem_reservation memswap_limit mem_swappiness mac_address
+		models network_mode networks oom_kill_disable oom_score_adj pid pids_limit platform privileged pull_policy
+		pull_refresh_after read_only runtime secrets security_opt shm_size stop_grace_period stop_signal storage_opt sysctls
+		tmpfs ulimits umask use_api_socket user userns_mode uts volumes volumes_from working_dir
+		build depends_on dockerfile expose healthcheck ports stdin_open tty
+		name profiles deploy develop restart scale attach container_name provider extends pre_start post_start pre_stop
+		per_replica`) {
+		reviewed[f] = true
+	}
+}
+
+// unknown refuses every field of v, a service or a pre_start hook, that is set and not reviewed.
+func (c *policy) unknown(who string, v reflect.Value) {
+	for i := range v.NumField() {
+		f, tag := v.Type().Field(i), strings.Split(v.Type().Field(i).Tag.Get("yaml"), ",")
+		switch {
+		case f.Anonymous:
+			c.unknown(who, v.Field(i))
+		case tag[0] == "-" || strings.HasPrefix(tag[0], "#") || v.Field(i).IsZero() || reviewed[tag[0]]:
+		default:
+			c.never = append(c.never, who+": "+tag[0]+": the Agent's policy doesn't know it: no setting allows it")
+		}
+	}
+	if s, ok := v.Interface().(types.ServiceConfig); ok {
+		for i, h := range s.PreStart {
+			c.unknown(fmt.Sprintf("%s pre_start %d", who, i+1), reflect.ValueOf(h))
+		}
+	}
+}
+
 // socket is the engine's socket on this machine, "" when it isn't one.
 func (e *Engine) socket() string {
-	if e.cfg.Socket != "" {
-		return physical(e.cfg.Socket)
-	}
 	if h, ok := strings.CutPrefix(e.hc.cli.DockerEndpoint().Host, "unix://"); ok {
-		return physical(h)
+		return infolder.Physical(h)
 	}
 	return ""
 }
-
-var physical, within = infolder.Physical, infolder.Within

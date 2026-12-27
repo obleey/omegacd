@@ -2,6 +2,9 @@ package engine
 
 import (
 	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,7 +21,10 @@ func newPolicyHost(t *testing.T) policyHost {
 	t.Helper()
 	base, _ := filepath.EvalSymlinks(t.TempDir())
 	h := policyHost{state: filepath.Join(base, "state"), work: filepath.Join(base, "work"), srv: filepath.Join(base, "srv")}
-	h.app, h.other, h.socket = filepath.Join(h.work, "web"), filepath.Join(h.work, "other"), filepath.Join(base, "run", "e.sock")
+	h.app, h.other = filepath.Join(h.work, "web"), filepath.Join(h.work, "other")
+	run, _ := os.MkdirTemp("/tmp", "pol") // a socket's path is short
+	t.Cleanup(func() { os.RemoveAll(run) })
+	h.socket = filepath.Join(run, "e.sock")
 	for _, d := range []string{h.state, h.app, h.other, filepath.Join(h.srv, "media"), filepath.Dir(h.socket)} {
 		os.MkdirAll(d, 0o755)
 	}
@@ -29,7 +35,8 @@ func newPolicyHost(t *testing.T) policyHost {
 
 func (h policyHost) engine(t *testing.T, allow ...domain.Allow) *Engine {
 	t.Helper()
-	e, err := New(Config{Allow: allow, StateDir: h.state, WorkRoots: []string{h.work}, Socket: h.socket})
+	t.Setenv("DOCKER_HOST", "unix://"+h.socket) // the engine's socket is known by its path
+	e, err := New(Config{Allow: allow, StateDir: h.state, WorkRoots: []string{h.work}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,13 +68,14 @@ func TestPolicy(t *testing.T) {
 		{"a device", "    devices: [/dev/net/tun]\n", domain.Allow{Devices: []string{"/dev/net/tun"}}, "devices:\n        - /dev/net/tun"},
 		{"device rules", "    device_cgroup_rules: ['c 1:3 mr']\n", domain.Allow{Devices: []string{"*"}}, "devices:\n        - '*'"},
 		{"a gpu", "    gpus: all\n", domain.Allow{Devices: []string{"gpu"}}, "devices:\n        - gpu"},
+		{"a reserved gpu", "    deploy: {resources: {reservations: {devices: [{capabilities: [gpu]}]}}}\n", domain.Allow{Devices: []string{"gpu"}}, "devices:\n        - gpu"},
 		{"the host's pid", "    pid: host\n", domain.Allow{HostNamespaces: []string{"pid"}}, "hostNamespaces:\n        - pid"},
 		{"the host's userns", "    userns_mode: host\n", domain.Allow{HostNamespaces: []string{"userns"}}, "hostNamespaces:\n        - userns"},
 		{"another container's network", "    network_mode: container:db\n", domain.Allow{Containers: true}, "containers: true"},
 		{"another container's volumes", "    volumes_from: [container:db]\n", domain.Allow{Containers: true}, "containers: true"},
 		{"the engine's socket", "    volumes: [" + h.socket + ":/s]\n", domain.Allow{Socket: true}, "socket: true"},
 		{"the API socket", "    use_api_socket: true\n", domain.Allow{Socket: true}, "socket: true"},
-		{"a folder holding the socket", "    volumes: [" + filepath.Dir(h.socket) + ":/r]\n", domain.Allow{Socket: true, Binds: []string{filepath.Dir(h.socket)}}, "holding the engine's socket"},
+		{"a folder holding the socket", "    volumes: [" + filepath.Dir(h.socket) + ":/r]\n", domain.Allow{Socket: true, Binds: []string{filepath.Dir(h.socket)}}, "the engine's socket or a folder holding it"},
 		{"a folder of the Host", "    volumes: [" + h.srv + "/media:/m]\n", domain.Allow{Binds: []string{h.srv}}, "binds:\n        - " + h.srv + "/media"},
 		{"an external volume", "    volumes: [vol:/v]\nvolumes:\n  vol:\n    external: true\n", domain.Allow{Volumes: []string{"vol"}}, "volumes:\n        - vol"},
 		{"a volume binding a folder", "    volumes: [vol:/v]\nvolumes:\n  vol:\n    driver_opts: {type: none, o: bind, device: " + h.srv + "/media}\n", domain.Allow{Binds: []string{h.srv}}, "binds:\n        - " + h.srv + "/media"},
@@ -77,6 +85,22 @@ func TestPolicy(t *testing.T) {
 		{"a folder holding the state dir", "    volumes: [" + filepath.Dir(h.state) + ":/s]\n", domain.Allow{}, "the Agent's state dir: no setting allows it"},
 		{"the work dir", "    volumes: [" + h.work + ":/w]\n", domain.Allow{}, "the work dir or another Application's folder: no setting allows it"},
 		{"another Application's folder", "    volumes: [" + h.other + ":/o]\n", domain.Allow{}, "the work dir or another Application's folder: no setting allows it"},
+		// a pre_start hook is a container of its own
+		{"a privileged pre_start hook", "    pre_start: [{command: id, privileged: true}]\n", domain.Allow{Privileged: true}, "service \"s\" pre_start 1: privileged"},
+		{"a pre_start hook's bind", "    pre_start: [{command: id, volumes: [\"" + h.state + ":/s\"]}]\n", domain.Allow{}, "the Agent's state dir: no setting allows it"},
+		{"a pre_start hook's pid", "    pre_start: [{command: id, pid: host}]\n", domain.Allow{HostNamespaces: []string{"pid"}}, "hostNamespaces:\n        - pid"},
+		// confinement: only what keeps it on passes
+		{"an SELinux type", "    security_opt: [\"label=type:spc_t\"]\n", domain.Allow{Privileged: true}, "privileged: true"},
+		{"masked paths off", "    security_opt: [unmask=ALL]\n", domain.Allow{Privileged: true}, "privileged: true"},
+		{"writable cgroups", "    security_opt: [writable-cgroups=true]\n", domain.Allow{Privileged: true}, "privileged: true"},
+		{"a seccomp profile", "    security_opt: [seccomp=./p.json]\n", domain.Allow{Privileged: true}, "privileged: true"},
+		// what the policy doesn't know is refused, so a new compose feature isn't let through unseen
+		{"annotations", "    annotations: {a: b}\n", domain.Allow{}, "annotations: the Agent's policy doesn't know it: no setting allows it"},
+		{"a mount type", "    volumes: [{type: npipe, source: x, target: /x}]\n", domain.Allow{}, "a npipe mount: no setting allows it"},
+		// a bind in its folder that propagates mounts to the Host
+		{"propagation", "    volumes: [{type: bind, source: ./d, target: /d, bind: {propagation: rshared}}]\n", domain.Allow{Binds: []string{h.app + "/d"}}, "binds:\n        - " + h.app + "/d"},
+		{"a volume driver of its own", "    volumes: [vol:/v]\nvolumes:\n  vol: {driver: x}\n", domain.Allow{Volumes: []string{"web_vol"}}, "volumes:\n        - web_vol"},
+		{"a relative device", "    volumes: [vol:/v]\nvolumes:\n  vol:\n    driver_opts: {o: bind, device: srv}\n", domain.Allow{}, "srv, not an absolute path: no setting allows it"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := h.validate(t, h.engine(t), tc.service)
@@ -98,10 +122,24 @@ func TestPolicy(t *testing.T) {
 			}
 		})
 	}
-	// what stays allowed without an entry: its own folder, named volumes, host networking, sysctls
+	// what stays allowed without an entry: its own folder, named volumes, host networking, sysctls, confinement kept
 	os.MkdirAll(filepath.Join(h.app, "data"), 0o755)
-	if err := h.validate(t, h.engine(t), "    volumes: [./data:/d, vol:/v]\n    network_mode: host\n    sysctls: {net.core.somaxconn: 1024}\nvolumes:\n  vol: {}\n"); err != nil {
+	if err := h.validate(t, h.engine(t), "    volumes: [./data:/d, vol:/v, tmp:/t]\n    network_mode: host\n    sysctls: {net.core.somaxconn: 1024}\n"+
+		"    security_opt: [\"no-new-privileges:true\", \"label=level:s0:c1\", apparmor=docker-default]\n    cap_drop: [ALL]\n"+
+		"volumes:\n  vol: {}\n  tmp:\n    driver_opts: {type: tmpfs, device: tmpfs}\n"); err != nil {
 		t.Fatalf("its own folder, a named volume, host networking, sysctls: %v", err)
+	}
+	// a capability named either way
+	if err := h.validate(t, h.engine(t, domain.Allow{Apps: []string{"web"}, Capabilities: []string{"CAP_NET_ADMIN"}}), "    cap_add: [net_admin]\n"); err != nil {
+		t.Fatalf("CAP_NET_ADMIN allows net_admin: %v", err)
+	}
+	// the same refusal every time
+	ns := "    pid: host\n    ipc: host\n    uts: host\n    cgroup: host\n    userns_mode: host\n"
+	first := h.validate(t, h.engine(t), ns)
+	for range 10 {
+		if err := h.validate(t, h.engine(t), ns); err == nil || err.Error() != first.Error() {
+			t.Fatalf("a refusal in another order:\n%v\n%v", first, err)
+		}
 	}
 	// an entry for every Application, and the whole refusal at once
 	err := h.validate(t, h.engine(t), "    privileged: true\n    cap_add: [SYS_ADMIN]\n")
@@ -121,17 +159,24 @@ func TestLoadReadsOnlyTheFolder(t *testing.T) {
 	secret := filepath.Join(h.srv, "secret.env")
 	os.WriteFile(secret, []byte("TOKEN=hush\nservices: {}\n"), 0o644)
 	os.WriteFile(filepath.Join(h.app, "ok.env"), []byte("A=1\n"), 0o644)
+	os.WriteFile(filepath.Join(h.app, "inc.yaml"), []byte("services:\n  i:\n    image: x\n    environment: {T: \"${TOKEN:-}\"}\n"), 0o644)
+	os.WriteFile(filepath.Join(h.app, "inc2.yaml"), []byte("include: [{path: ./inc.yaml, env_file: "+secret+"}]\nservices: {}\n"), 0o644)
 	for name, tc := range map[string]struct{ compose, link string }{
-		"an env_file":                {compose: "services:\n  s:\n    image: x\n    env_file: [" + secret + "]\n"},
-		"an env_file climbing":       {compose: "services:\n  s:\n    image: x\n    env_file: [../../srv/secret.env]\n"},
-		"a label_file":               {compose: "services:\n  s:\n    image: x\n    label_file: [" + secret + "]\n"},
-		"an include":                 {compose: "include: [" + secret + "]\nservices:\n  s:\n    image: x\n"},
-		"an include climbing":        {compose: "include: [../../srv/secret.env]\nservices:\n  s:\n    image: x\n"},
-		"an extends":                 {compose: "services:\n  s:\n    extends: {file: " + secret + ", service: x}\n"},
-		"a config's file":            {compose: "services:\n  s:\n    image: x\n    configs: [c]\nconfigs:\n  c:\n    file: " + secret + "\n"},
-		"a secret's file":            {compose: "services:\n  s:\n    image: x\n    secrets: [c]\nsecrets:\n  c:\n    file: " + secret + "\n"},
-		"a .env through a link":      {compose: "services:\n  s:\n    image: x\n", link: ".env"},
-		"an env_file through a link": {compose: "services:\n  s:\n    image: x\n    env_file: [l.env]\n", link: "l.env"},
+		"an env_file":                    {compose: "services:\n  s:\n    image: x\n    env_file: [" + secret + "]\n"},
+		"an env_file climbing":           {compose: "services:\n  s:\n    image: x\n    env_file: [../../srv/secret.env]\n"},
+		"a label_file":                   {compose: "services:\n  s:\n    image: x\n    label_file: [" + secret + "]\n"},
+		"an include":                     {compose: "include: [" + secret + "]\nservices:\n  s:\n    image: x\n"},
+		"an include climbing":            {compose: "include: [../../srv/secret.env]\nservices:\n  s:\n    image: x\n"},
+		"an extends":                     {compose: "services:\n  s:\n    extends: {file: " + secret + ", service: x}\n"},
+		"a config's file":                {compose: "services:\n  s:\n    image: x\n    configs: [c]\nconfigs:\n  c:\n    file: " + secret + "\n"},
+		"a secret's file":                {compose: "services:\n  s:\n    image: x\n    secrets: [c]\nsecrets:\n  c:\n    file: " + secret + "\n"},
+		"a .env through a link":          {compose: "services:\n  s:\n    image: x\n", link: ".env"},
+		"an env_file through a link":     {compose: "services:\n  s:\n    image: x\n    env_file: [l.env]\n", link: "l.env"},
+		"an include's env_file":          {compose: "include: [{path: ./inc.yaml, env_file: " + secret + "}]\nservices:\n  s:\n    image: x\n"},
+		"an include's project_directory": {compose: "include: [{path: ./inc.yaml, project_directory: " + h.srv + "}]\nservices:\n  s:\n    image: x\n"},
+		"an included file's include":     {compose: "include: [./inc2.yaml]\nservices:\n  s:\n    image: x\n"},
+		"an include named by a variable": {compose: "include: [\"${X:-" + secret + "}\"]\nservices:\n  s:\n    image: x\n"},
+		"a seccomp profile":              {compose: "services:\n  s:\n    image: x\n    security_opt: [\"seccomp=" + secret + "\"]\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			os.Remove(filepath.Join(h.app, ".env"))
@@ -180,11 +225,17 @@ func TestLoadTellsNoValue(t *testing.T) {
 			}
 		})
 	}
+	os.Remove(filepath.Join(h.app, ".env"))
 	os.WriteFile(filepath.Join(h.app, "db.env"), []byte("B=2\n"), 0o600)
 	os.WriteFile(filepath.Join(h.app, "l.env"), []byte("a=1\nPASS WORD=hunter2\n"), 0o600)
 	os.WriteFile(filepath.Join(h.app, "compose.yaml"), []byte("services:\n  s:\n    image: x\n    label_file: [l.env]\n"), 0o644)
 	if err := e.Validate(t.Context(), domain.Application{Name: "web"}, h.app); err == nil || !strings.Contains(err.Error(), "l.env doesn't parse as KEY=value (line 2)") || strings.Contains(err.Error(), "hunter2") {
 		t.Fatalf("a label_file: %v", err)
+	}
+	os.WriteFile(filepath.Join(h.app, "inc.yaml"), []byte("services: {i: {image: x}}\n"), 0o644)
+	os.WriteFile(filepath.Join(h.app, "compose.yaml"), []byte("include: [{path: ./inc.yaml, env_file: l.env}]\nservices:\n  s:\n    image: x\n"), 0o644)
+	if err := e.Validate(t.Context(), domain.Application{Name: "web"}, h.app); err == nil || !strings.Contains(err.Error(), "l.env doesn't parse as KEY=value (line 2)") || strings.Contains(err.Error(), "hunter2") || strings.Contains(err.Error(), "WORD") {
+		t.Fatalf("an include's env_file: %v", err)
 	}
 	os.WriteFile(filepath.Join(h.app, "compose.yaml"), []byte("services:\n  s:\n    image: x\n    env_file: [missing.env]\n"), 0o644)
 	if err := e.Validate(t.Context(), domain.Application{Name: "web"}, h.app); err == nil || !strings.Contains(err.Error(), "missing.env") {
@@ -204,5 +255,40 @@ func TestEngineSocket(t *testing.T) {
 			t.Errorf("%s: %q, want %q", host, got, want)
 		}
 		e.Close()
+	}
+}
+
+// An engine that fails while Sync checks whose volumes are whose fails the Sync, naming the call.
+func TestVolumesOwnedEngineFails(t *testing.T) {
+	run, _ := os.MkdirTemp("/tmp", "pol")
+	t.Cleanup(func() { os.RemoveAll(run) })
+	ln, err := net.Listen("unix", filepath.Join(run, "e.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/_ping"):
+			w.Header().Set("Api-Version", "1.47")
+		case strings.HasSuffix(r.URL.Path, "/volumes/web_ok"):
+			w.Write([]byte(`{"Name":"web_ok","Labels":{"com.docker.compose.project":"web"}}`))
+		default:
+			http.Error(w, `{"message":"engine down"}`, http.StatusInternalServerError)
+		}
+	}))
+	srv.Listener = ln
+	srv.Start()
+	t.Cleanup(srv.Close)
+	t.Setenv("DOCKER_HOST", "unix://"+ln.Addr().String())
+	e, err := New(Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { e.Close() })
+	for vol, want := range map[string]string{"ok": "list containers", "bad": "inspect volume web_bad"} {
+		dir := project(t, map[string]string{"compose.yaml": "services:\n  s:\n    image: x\n    volumes: [" + vol + ":/v]\nvolumes:\n  " + vol + ": {}\n"})
+		if err := e.Sync(t.Context(), domain.Application{Name: "web"}, dir, domain.SyncOptions{}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: want %q, got %v", vol, want, err)
+		}
 	}
 }

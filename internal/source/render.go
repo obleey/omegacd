@@ -195,6 +195,9 @@ func validate(ctx context.Context, log *slog.Logger, a domain.Application, dir s
 			return err
 		}
 	}
+	if err := infolder.Files(dir, paths); err != nil {
+		return err
+	}
 	// interpolation sees dir/.env only (a plain one from Git), never omegacd's process env; paths as written, to
 	// tell ./data from /data
 	opts, err := cli.NewProjectOptions(paths,
@@ -206,14 +209,10 @@ func validate(ctx context.Context, log *slog.Logger, a domain.Application, dir s
 		cli.WithResolvedPaths(false),
 		cli.WithLoadOptions(func(o *loader.Options) {
 			o.SkipResolveEnvironment, o.SkipResolveLabels = true, true
-			o.ResourceLoaders = append([]loader.ResourceLoader{infolder.Loader(dir)}, o.ResourceLoaders...)
 		}))
 	var p *types.Project
 	if err == nil {
 		p, err = opts.LoadProject(ctx)
-	}
-	if errors.Is(err, domain.ErrInvalid) {
-		return err
 	}
 	if err != nil {
 		log.DebugContext(ctx, "not validated on the Source Server: the compose files don't load without their secrets; the Host's render checks them",

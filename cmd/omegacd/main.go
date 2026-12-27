@@ -492,7 +492,7 @@ func runAgent(log *slog.Logger) error {
 	defer eng.Close()
 	log.Info("omegacd agent", "state", cfg.StateDir, "workdir", cfg.WorkDir, "controlPlane", cfg.ControlPlane,
 		"cacheRevisions", cfg.CacheRevisions, "apps", len(apps), "hostKey", hostKey.Recipient().String(),
-		"fingerprint", domain.Fingerprint(signingKey.Public().(ed25519.PublicKey)))
+		"fingerprint", domain.Fingerprint(signingKey.Public().(ed25519.PublicKey)), "allow", cfg.Allow)
 	log.Info("omegacd agent running")
 	ag := agent.New(db, cache, work, secrets, eng, log.With("component", "agent"))
 	ag.AllowImport = cfg.Import

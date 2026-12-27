@@ -7,7 +7,7 @@ set -u # no pipefail: grep -q closing the pipe early must not fail a check
 BIN=${OMEGACD_BIN:-$(cd "$(dirname "$0")/../.." && pwd)/bin/omegacd}
 T=$(mktemp -d "${TMPDIR:-/tmp}/omegacd-e2ep.XXXX")
 REPO=$T/repo API=http://127.0.0.1:18080/api APP=e2e-policy
-mkdir -p "$REPO/evil" "$T/data"
+mkdir -p "$REPO/web" "$T/data"
 fail=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fail=1; fi; }
 gitc() { git -C "$REPO" -c user.name=e2e -c user.email=e2e@local "$@"; }
@@ -36,12 +36,12 @@ restart() {
   for _ in $(seq 100); do grep -q "connected to the Control Plane, approved" "$AGENT_LOG" && break; sleep 0.1; done
 }
 
-printf 'services:\n  web:\n    image: busybox:1.36\n    command: ["sleep", "3600"]\n' > "$REPO/evil/compose.yaml"
+printf 'services:\n  web:\n    image: busybox:1.36\n    command: ["sleep", "3600"]\n' > "$REPO/web/compose.yaml"
 gitc init -q -b main && gitc add -A && gitc commit -qm ok
-"$BIN" app create $APP --repo "$REPO" --path evil --host box >/dev/null
+"$BIN" app create $APP --repo "$REPO" --path web --host box >/dev/null
 # deploy SERVICE_LINES [TOP_LEVEL]: the Application's compose file with them, synced; OUT and RC are the Sync's
 deploy() {
-  printf 'services:\n  web:\n    image: busybox:1.36\n    command: ["sleep", "3600"]\n%b%b' "$1" "${2:-}" > "$REPO/evil/compose.yaml"
+  printf 'services:\n  web:\n    image: busybox:1.36\n    command: ["sleep", "3600"]\n%b%b' "$1" "${2:-}" > "$REPO/web/compose.yaml"
   gitc add -A && gitc commit -qm "$RANDOM" && "$BIN" app refresh $APP >/dev/null 2>&1
   OUT=$("$BIN" app sync $APP --wait --no-health --timeout 2m 2>&1); RC=$?
 }
@@ -58,16 +58,29 @@ check "use_api_socket is refused" 'refused "use_api_socket"'
 deploy "    provider: {type: e2e-none}\n"
 check "a provider: service is refused, no setting allowing it" 'refused "provider: no setting allows it"'
 deploy "    env_file: [\"$STATE/signing.key\"]\n"
-check "an env_file of the Agent's signing.key is refused before it is read, nothing of it told" \
+check "an env_file outside the folder is refused before it is read, nothing of it told" \
   'refused "outside the Application'"'"'s folder" && ! echo "$OUT" | grep -q "PRIVATE KEY"'
 echo 'services: {other: {image: busybox:1.36}}' > "$T/outside.yaml"
 deploy "" "include: [\"$T/outside.yaml\"]\n"
 check "an include from outside the folder is refused" 'refused "outside the Application'"'"'s folder"'
-printf 'A=1\nPASS WORD=e2e-hush-value\n' > "$REPO/evil/.env"
+printf 'services: {i: {image: busybox:1.36}}\n' > "$REPO/web/inc.yaml"
+deploy "" "include: [{path: ./inc.yaml, env_file: \"$STATE/signing.key\"}]\n"
+check "an include's env_file outside the folder is refused" 'refused "outside the Application'"'"'s folder"'
+rm "$REPO/web/inc.yaml"
+deploy "    pre_start: [{command: [\"true\"], privileged: true}]\n"
+check "a privileged pre_start hook is refused" 'refused "pre_start 1: privileged"'
+deploy "    security_opt: [\"label=type:spc_t\"]\n"
+check "an option turning confinement off is refused" 'refused "confinement off"'
+ln -s b "$REPO/web/a"; ln -s "$STATE" "$REPO/web/b"
+deploy "    volumes: [\"./a:/a\"]\n"
+check "a bind of a link chain leading out of the folder is refused" \
+  'refused "the Agent'"'"'s state dir: no setting allows it" || refused "outside the app path"'
+rm "$REPO/web/a" "$REPO/web/b"
+printf 'A=1\nPASS WORD=e2e-hush-value\n' > "$REPO/web/.env"
 deploy ""
 check "a .env that doesn't parse is named with its line, its content told nowhere (C4)" \
   'refused ".env doesn'"'"'t parse as KEY=value (line 2)" && ! grep -qF e2e-hush-value "$T/server.log" "$AGENT_LOG" && ! echo "$OUT" | grep -qF e2e-hush-value'
-rm "$REPO/evil/.env"
+rm "$REPO/web/.env"
 
 # allowed by its entry; what no entry allows stays refused with every one
 restart OMEGACD_AGENT_ALLOW='[{"apps":["'$APP'"],"privileged":true},{"apps":["*"],"binds":["/"],"socket":true}]'

@@ -52,7 +52,6 @@ type Config struct {
 	Allow     []domain.Allow
 	StateDir  string
 	WorkRoots []string
-	Socket    string // the engine's socket, as the policy knows it; "": the one connected to
 }
 
 // hostConn is a Docker CLI and Compose service bound to this machine's engine.
@@ -101,7 +100,7 @@ func (e *Engine) load(ctx context.Context, app domain.Application, dir string) (
 	if err != nil {
 		return nil, err
 	}
-	if err := e.checkPolicy(app.Name, p, dir); err != nil {
+	if err := e.checkPolicy(ctx, app.Name, p, dir); err != nil {
 		return nil, err
 	}
 	// Same labels compose's own LoadProject sets, plus ours. CustomLabels are not hashed.
@@ -151,9 +150,12 @@ func loadProject(ctx context.Context, app domain.Application, dir string) (*type
 	}
 	// Q556: every file read for the project is in its folder; these are read before anything else, .env with the options
 	for _, p := range append(slices.Clone(paths), filepath.Join(dir, ".env")) {
-		if err := inFolder(dir, p); err != nil {
+		if err := infolder.Check(dir, p); err != nil {
 			return nil, err
 		}
+	}
+	if err := infolder.Files(dir, paths); err != nil {
+		return nil, err
 	}
 	// Interpolation sees dir/.env only, never omegacd's process env (unlike compose's
 	// default WithOsEnv): the Desired State must come from Git alone, and our env holds secrets.
@@ -164,26 +166,25 @@ func loadProject(ctx context.Context, app domain.Application, dir string) (*type
 		cli.WithProfiles(app.Profiles),
 		cli.WithName(app.Name),
 		cli.WithResolvedPaths(true),
-		// env_file and label_file are read once their paths are checked, below; include and extends only from the folder
+		// env_file and label_file are read once their paths are checked, below; include and extends are checked above
 		cli.WithLoadOptions(func(o *loader.Options) {
 			o.SkipResolveEnvironment, o.SkipResolveLabels = true, true
-			o.ResourceLoaders = append([]loader.ResourceLoader{infolder.Loader(dir)}, o.ResourceLoaders...)
 		}))
 	if err != nil {
 		return nil, unquoted(dir, err)
 	}
 	p, err := opts.LoadProject(ctx)
 	if err != nil {
-		return nil, err
+		return nil, unquoted(dir, err)
 	}
 	for _, s := range p.Services {
 		for _, f := range s.EnvFiles {
-			if err := inFolder(dir, f.Path); err != nil {
+			if err := infolder.Check(dir, f.Path); err != nil {
 				return nil, err
 			}
 		}
 		for _, f := range s.LabelFiles {
-			if err := inFolder(dir, f); err != nil {
+			if err := infolder.Check(dir, f); err != nil {
 				return nil, err
 			}
 		}
@@ -197,7 +198,7 @@ func loadProject(ctx context.Context, app domain.Application, dir string) (*type
 	}
 	for _, f := range objFiles {
 		if f != "" {
-			if err := inFolder(dir, f); err != nil {
+			if err := infolder.Check(dir, f); err != nil {
 				return nil, err
 			}
 		}
@@ -210,9 +211,6 @@ func loadProject(ctx context.Context, app domain.Application, dir string) (*type
 	}
 	return p.WithoutUnnecessaryResources(), nil
 }
-
-// inFolder refuses p unless it is in dir once its links are resolved (Q556).
-func inFolder(dir, p string) error { return infolder.Check(dir, p) }
 
 // dotenvLine is how compose tells a .env or env_file it can't parse: the file, the line, then the line's content.
 var dotenvLine = regexp.MustCompile(`failed to read (.+?): line (\d+)`)
@@ -496,6 +494,9 @@ func (e *Engine) Sync(ctx context.Context, app domain.Application, dir string, o
 		return fmt.Errorf("load compose project: %w", err)
 	}
 	if err := checkNoBuild(p); err != nil {
+		return err
+	}
+	if err := e.volumesOwned(ctx, app.Name, p); err != nil {
 		return err
 	}
 	e.remember(app, p)

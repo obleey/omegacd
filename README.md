@@ -445,16 +445,21 @@ agent:
       devices: [/dev/dri]            # devices; "gpu" for gpus:, "*" for any
     - apps: [vpn]
       capabilities: [NET_ADMIN]      # cap_add
-      privileged: true               # privileged, another runtime, a cgroup parent, confinement off
+      privileged: true               # privileged, another runtime, a cgroup parent, a security_opt other than
+                                     # no-new-privileges, label=level:… or a named AppArmor profile
       hostNamespaces: [pid]          # pid, ipc, uts, userns, cgroup: host
       containers: true               # another container's namespaces or volumes
-      volumes: [shared-certs]        # volumes outside its project (external:, name:)
+      volumes: [shared-certs]        # volumes outside its project (external:, name:, another driver), or one that
+                                     # exists for another project or that another's container uses
 ```
 
-Restart the Agent after changing it. Never allowed: the Agent's state dir, its work dirs and other Applications'
-folders, `provider:` services and `models:`. Every file the Agent reads for a project (compose files, `.env`,
-`env_file`, `label_file`, `include`, `extends`, configs' and secrets' `file:`) must be in the Application's folder.
-An Agent in a container checks a bind by its path only, as it can't see the Host's symlinks.
+Restart the Agent after changing it. A `pre_start` hook is checked as a container of its own. Never allowed: the
+Agent's state dir, its work dirs and other Applications' folders, `provider:` services and `models:`, and any service
+setting this OmegaCD doesn't know yet (a newer Compose's): the Sync names it. Every file the Agent reads for a project
+(compose files, `.env`, `env_file`, `label_file`, `include` with its `env_file`, `extends`, configs' and secrets'
+`file:`, a seccomp profile) must be in the Application's folder, and an `include` or `extends` names its file as a
+path, not through a variable. An Agent in a container checks a bind by its path only, as it can't see the Host's
+symlinks. An entry trusts whatever arrives under the Application's name: allow only what that Application needs.
 
 ## Backup and recovery
 

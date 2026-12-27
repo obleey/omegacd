@@ -128,7 +128,9 @@ func LoadConfig(getenv func(string) string, euid int, rootlessContainer bool) (C
 	}
 
 	if v := getenv("OMEGACD_AGENT_ALLOW"); v != "" {
-		if err := json.Unmarshal([]byte(v), &c.Allow); err != nil {
+		dec := json.NewDecoder(strings.NewReader(v))
+		dec.DisallowUnknownFields() // a misspelt key would allow less than meant without a word
+		if err := dec.Decode(&c.Allow); err != nil {
 			return c, fmt.Errorf("agent.allow (OMEGACD_AGENT_ALLOW): %w", err)
 		}
 		for i, a := range c.Allow {
