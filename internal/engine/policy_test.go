@@ -268,6 +268,13 @@ func TestThroughIncluded(t *testing.T) {
 			t.Errorf("a writer of ./%s, where compose read an included or extended file: not stopped", d)
 		}
 	}
+	// or changed into one naming a file outside, or one that doesn't parse
+	for _, body := range []string{"include: [/etc/hosts]\n", "services: [\n"} {
+		os.WriteFile(filepath.Join(dir, "data", "inc.yaml"), []byte(body), 0o644)
+		if !through(app, p, dir)(filepath.Join(dir, "data")) {
+			t.Errorf("a writer of ./data, its included file now %q: not stopped", body)
+		}
+	}
 }
 
 // A path whose links pass through a folder a container writes is refused, wherever they end (Q568).

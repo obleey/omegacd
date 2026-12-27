@@ -26,6 +26,10 @@ import (
 // secrets; and every compose file compose may read for them, there or not.
 func Files(dir string, files []string) (envs, read []string, err error) {
 	bases, named, envNamed, seen, walked := []string{dir}, []string{}, []string{}, map[string]bool{}, map[string]bool{}
+	compose := func() []string { // what it walked, also when it refuses: a writer may have changed what compose read
+		maps.Copy(walked, seen)
+		return slices.Sorted(maps.Keys(walked))
+	}
 	var walk func(f string) error
 	walk = func(f string) error {
 		if seen[f] {
@@ -105,19 +109,19 @@ func Files(dir string, files []string) (envs, read []string, err error) {
 	}
 	for _, f := range files {
 		if err := walk(f); err != nil {
-			return nil, nil, err
+			return nil, compose(), err
 		}
 	}
 	for _, p := range named { // once every base is known
 		if strings.Contains(p, "$") {
-			return nil, nil, fmt.Errorf("%w: %s: named by a variable, a file compose reads may be outside the Application's folder: name it as a path", domain.ErrInvalid, p)
+			return nil, compose(), fmt.Errorf("%w: %s: named by a variable, a file compose reads may be outside the Application's folder: name it as a path", domain.ErrInvalid, p)
 		}
 		if DotDot(p) {
-			return nil, nil, Check(dir, p)
+			return nil, compose(), Check(dir, p)
 		}
 		for _, c := range candidates(p, bases) {
 			if err := Check(dir, c); err != nil {
-				return nil, nil, err
+				return nil, compose(), err
 			}
 		}
 	}
@@ -125,8 +129,7 @@ func Files(dir string, files []string) (envs, read []string, err error) {
 	for _, e := range envNamed {
 		envs = append(envs, candidates(e, bases)...)
 	}
-	maps.Copy(walked, seen)
-	return envs, slices.Sorted(maps.Keys(walked)), nil
+	return envs, compose(), nil
 }
 
 // candidates is p resolved against each base, or p when it is absolute.

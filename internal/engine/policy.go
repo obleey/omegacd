@@ -278,7 +278,7 @@ func readFiles(app domain.Application, p *types.Project, dir string) []string {
 	for _, f := range app.ComposeFilesIn(dir) {
 		files = append(files, filepath.Join(dir, f))
 	}
-	envs, walked, _ := infolder.Files(dir, files[1:]) // loaded, so checked
+	envs, walked, _ := infolder.Files(dir, files[1:]) // refused or not: what a writer changed since the load counts
 	files = append(append(files, envs...), walked...)
 	for _, s := range p.Services {
 		specs := []types.ContainerSpec{s.ContainerSpec}
