@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"maps"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -12,6 +11,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/obleey/omegacd/internal/domain"
+	"github.com/obleey/omegacd/internal/infolder"
 )
 
 // checkPolicy refuses what p uses beyond app's folder dir unless the Host's own settings allow it for app (Q552, Q556,
@@ -151,21 +151,4 @@ func (e *Engine) socket() string {
 	return ""
 }
 
-// physical is p with its links resolved, as far as it exists: a bind's source may not, yet.
-func physical(p string) string {
-	p = filepath.Clean(p)
-	for q := p; ; q = filepath.Dir(q) {
-		if r, err := filepath.EvalSymlinks(q); err == nil {
-			rest, _ := filepath.Rel(q, p)
-			return filepath.Join(r, rest)
-		}
-		if q == filepath.Dir(q) {
-			return p // coverage: unreachable, / always exists
-		}
-	}
-}
-
-// within is whether p is root or under it.
-func within(p, root string) bool {
-	return p == root || root == "/" || strings.HasPrefix(p, root+string(filepath.Separator))
-}
+var physical, within = infolder.Physical, infolder.Within

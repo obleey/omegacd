@@ -39,6 +39,7 @@ import (
 	"github.com/moby/moby/client"
 
 	"github.com/obleey/omegacd/internal/domain"
+	"github.com/obleey/omegacd/internal/infolder"
 	"github.com/obleey/omegacd/internal/logging"
 )
 
@@ -166,7 +167,7 @@ func loadProject(ctx context.Context, app domain.Application, dir string) (*type
 		// env_file and label_file are read once their paths are checked, below; include and extends only from the folder
 		cli.WithLoadOptions(func(o *loader.Options) {
 			o.SkipResolveEnvironment, o.SkipResolveLabels = true, true
-			o.ResourceLoaders = append([]loader.ResourceLoader{folderOnly{dir}}, o.ResourceLoaders...)
+			o.ResourceLoaders = append([]loader.ResourceLoader{infolder.Loader(dir)}, o.ResourceLoaders...)
 		}))
 	if err != nil {
 		return nil, unquoted(dir, err)
@@ -211,30 +212,7 @@ func loadProject(ctx context.Context, app domain.Application, dir string) (*type
 }
 
 // inFolder refuses p unless it is in dir once its links are resolved (Q556).
-func inFolder(dir, p string) error {
-	if !within(physical(p), physical(dir)) {
-		return fmt.Errorf("%w: %s is outside the Application's folder, which is all the Agent reads", domain.ErrInvalid, p)
-	}
-	return nil
-}
-
-// folderOnly is the first loader compose asks for an include or an extends' file: it takes only a path outside the
-// folder, and refuses it before it is read; every other path stays with compose's own loader. A relative path is
-// resolved by compose against the file naming it, inside the folder; one climbing out isn't let through.
-type folderOnly struct{ dir string }
-
-func (f folderOnly) Accept(p string) bool {
-	if filepath.IsAbs(p) {
-		return inFolder(f.dir, p) != nil
-	}
-	return !filepath.IsLocal(p)
-}
-
-func (folderOnly) Load(_ context.Context, p string) (string, error) {
-	return "", fmt.Errorf("%w: %s is outside the Application's folder, which is all the Agent reads", domain.ErrInvalid, p)
-}
-
-func (folderOnly) Dir(p string) string { return filepath.Dir(p) } // coverage: unreachable, compose asks it only of a path Load returned
+func inFolder(dir, p string) error { return infolder.Check(dir, p) }
 
 // dotenvLine is how compose tells a .env or env_file it can't parse: the file, the line, then the line's content.
 var dotenvLine = regexp.MustCompile(`failed to read (.+?): line (\d+)`)
