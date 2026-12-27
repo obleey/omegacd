@@ -234,7 +234,7 @@ func write(o Options, r Result) error {
 		}
 		// and with a data key of its own: the Agent's passed through the Control Plane
 		if files[rel], err = secrets.Rotate(r.Files[rel], rel, o.Recipients, func(plain []byte) string { return encryptedRegex(rel, plain) }); err != nil {
-			if o.HostOnly {
+			if o.HostOnly && len(o.Recipients) == 1 { // the Host's key alone, no person's to open it with
 				// the Agent's file as it came: as the Agent makes them, or nothing of the stack
 				allowed := []string{""}
 				if path.Base(secrets.DecryptedName(rel)) == "omegacd.yaml" {

@@ -272,41 +272,47 @@ func TestWriteRefusesOtherKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	ours, _ := secrets.Encrypt([]byte("A=1\n"), "app.sops.env", []string{keys[1], keys[0]})
+	hostFile, _ := secrets.Encrypt([]byte("A=1\n"), "app.sops.env", keys[:1]) // the Host's key alone
 	for name, tc := range map[string]struct {
 		file     []byte
 		key      string // the person's, where sops reads it
-		hostOnly bool
+		hostOnly bool   // and the Host's key alone, but where a person's is among the keys
 		want     string
 	}{
-		"another key":         {theirs, ids[0].String(), false, "app.sops.env came back encrypted for " + keys[2] + ", not the keys you accepted: nothing of x written"},
-		"not sops":            {[]byte("A=1\n"), ids[0].String(), false, "read the keys app.sops.env"},
-		"no key of yours":     {ours, ids[2].String(), false, "your key must be where sops reads it"},
-		"no key, --host-only": {ours, ids[2].String(), true, "apps/x/app.sops.env keeps the data key the Agent made"},
-		"the keys":            {ours, ids[0].String(), false, ""},
+		"another key":                            {theirs, ids[0].String(), false, "app.sops.env came back encrypted for " + keys[2] + ", not the keys you accepted: nothing of x written"},
+		"not sops":                               {[]byte("A=1\n"), ids[0].String(), false, "read the keys app.sops.env"},
+		"no key of yours":                        {ours, ids[2].String(), false, "your key must be where sops reads it"},
+		"no key, --host-only":                    {hostFile, ids[2].String(), true, "apps/x/app.sops.env keeps the data key the Agent made"},
+		"--host-only, a person's key among them": {ours, ids[2].String(), true, "your key must be where sops reads it"},
+		"the keys":                               {ours, ids[0].String(), false, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("SOPS_AGE_KEY", tc.key)
 			t.Setenv("SOPS_AGE_KEY_FILE", "")
 			repo := t.TempDir()
 			var out bytes.Buffer
-			err := Write(Options{Repo: repo, AppsDir: "apps", Definitions: "platform/apps.yaml", Out: &out, Recipients: keys[:2], HostOnly: tc.hostOnly},
+			rcpt := keys[:2]
+			if bytes.Equal(tc.file, hostFile) {
+				rcpt = keys[:1]
+			}
+			err := Write(Options{Repo: repo, AppsDir: "apps", Definitions: "platform/apps.yaml", Out: &out, Recipients: rcpt, HostOnly: tc.hostOnly},
 				[]Result{{Name: "x", Files: map[string][]byte{"compose.yaml": []byte("services: {}\n"), "app.sops.env": tc.file}, Definition: definition("x", "apps/x")}})
 			written, statErr := os.ReadFile(filepath.Join(repo, "apps/x/app.sops.env"))
 			switch {
-			case tc.hostOnly:
-				if err != nil || !bytes.Equal(written, ours) || !strings.Contains(out.String(), tc.want) {
+			case tc.hostOnly && len(rcpt) == 1:
+				if err != nil || !bytes.Equal(written, hostFile) || !strings.Contains(out.String(), tc.want) {
 					t.Fatalf("%v\n%s", err, out.String())
 				}
 				// kept only as the Agent makes them: one encrypting less refused; settings their secret keys only kept
-				settings, _ := secrets.EncryptKeys([]byte("webhookSecret: x\npollInterval: 1m\n"), "omegacd.sops.yaml", keys[:2], config.SecretKeys)
+				settings, _ := secrets.EncryptKeys([]byte("webhookSecret: x\npollInterval: 1m\n"), "omegacd.sops.yaml", keys[:1], config.SecretKeys)
 				out.Reset()
-				if err := Write(Options{Repo: repo, AppsDir: "apps", Definitions: "platform/apps.yaml", Out: &out, Recipients: keys[:2], HostOnly: true, Force: true},
+				if err := Write(Options{Repo: repo, AppsDir: "apps", Definitions: "platform/apps.yaml", Out: &out, Recipients: keys[:1], HostOnly: true, Force: true},
 					[]Result{{Name: "x", Files: map[string][]byte{"compose.yaml": []byte("services: {}\n"), "omegacd.sops.yaml": settings}, Definition: definition("x", "apps/x")}}); err != nil {
 					t.Fatalf("%v\n%s", err, out.String())
 				}
-				little, _ := secrets.EncryptKeys([]byte("DB_PASSWORD=hunter2-topsecret\n"), "app.sops.env", keys[:2], "^NOMATCH$")
+				little, _ := secrets.EncryptKeys([]byte("DB_PASSWORD=hunter2-topsecret\n"), "app.sops.env", keys[:1], "^NOMATCH$")
 				out.Reset()
-				err := Write(Options{Repo: repo, AppsDir: "apps", Definitions: "platform/apps.yaml", Out: &out, Recipients: keys[:2], HostOnly: true, Force: true},
+				err := Write(Options{Repo: repo, AppsDir: "apps", Definitions: "platform/apps.yaml", Out: &out, Recipients: keys[:1], HostOnly: true, Force: true},
 					[]Result{{Name: "x", Files: map[string][]byte{"compose.yaml": []byte("services: {}\n"), "app.sops.env": little}, Definition: definition("x", "apps/x")}})
 				if b, _ := os.ReadFile(filepath.Join(repo, "apps/x/app.sops.env")); err == nil || bytes.Contains(b, []byte("hunter2")) ||
 					!strings.Contains(out.String(), "app.sops.env doesn't encrypt what the Agent does") {
