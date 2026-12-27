@@ -58,6 +58,7 @@ func (e *Engine) checkPolicy(ctx context.Context, app string, p *types.Project, 
 				c.never = append(c.never, who+": "+dev+", not an absolute path: no setting allows it")
 			} else {
 				c.bind(who, dev, false)
+				c.binds = append(c.binds, bindUse{who, infolder.Physical(dev), true}) // whoever mounts it may write it
 			}
 		default: // a disk, a network share or an overlay of the Host's: by the volume's name
 			c.use(who, "the volume "+v.Name+", mounting "+cmp.Or(opts["device"], opts["type"]),
@@ -195,9 +196,12 @@ func (c *policy) nested(p *types.Project) {
 	}
 	for _, b := range paths {
 		for _, w := range c.binds {
-			if w.rw && b.src != w.src && infolder.Within(w.src, c.dir) && infolder.Within(b.src, w.src) {
-				rel, _ := filepath.Rel(c.dir, w.src)
-				c.never = append(c.never, fmt.Sprintf("%s: %s is under the writable bind ./%s of %s: no setting allows it", b.who, b.src, rel, w.who))
+			if w.rw && b.src != w.src && infolder.Within(b.src, w.src) { // a link there may lead anywhere, an allowed root's too
+				at := w.src
+				if rel, err := filepath.Rel(c.dir, w.src); err == nil && filepath.IsLocal(rel) {
+					at = "./" + rel
+				}
+				c.never = append(c.never, fmt.Sprintf("%s: %s is under the writable bind %s of %s: no setting allows it", b.who, b.src, at, w.who))
 				break
 			}
 		}

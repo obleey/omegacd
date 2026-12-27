@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -99,7 +100,7 @@ func newCompose(c command.Cli, progress func(domain.ProgressEvent)) (api.Compose
 func (e *Engine) load(ctx context.Context, app domain.Application, dir string) (*types.Project, error) {
 	p, err := loadProject(ctx, app, dir)
 	if err != nil {
-		return nil, err
+		return nil, redacted(dir, err) // a path refused, interpolated
 	}
 	if err := e.checkPolicy(ctx, app.Name, p, dir); err != nil {
 		return nil, redacted(dir, err) // the refusal quotes what it refuses, interpolated
@@ -242,8 +243,13 @@ func redacted(dir string, err error) error {
 	env, _ := dotenv.Read(filepath.Join(dir, ".env")) // none, or one that doesn't parse: unquoted told that
 	msg := err.Error()
 	for _, k := range slices.SortedFunc(maps.Keys(env), func(a, b string) int { return len(env[b]) - len(env[a]) }) {
-		if len(env[k]) >= 3 { // shorter ones would garble the message more than they tell
-			msg = strings.ReplaceAll(msg, env[k], "${"+k+"}")
+		v := env[k]
+		if len(v) < 3 { // shorter ones would garble the message more than they tell
+			continue
+		}
+		q, _ := json.Marshal(v)
+		for _, form := range []string{v, strconv.Quote(v)[1 : len(strconv.Quote(v))-1], string(q[1 : len(q)-1]), strings.ReplaceAll(v, "'", "''")} {
+			msg = strings.ReplaceAll(msg, form, "${"+k+"}") // as is, and as Go, JSON and YAML quote it
 		}
 	}
 	if msg == err.Error() {
