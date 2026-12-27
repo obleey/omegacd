@@ -224,10 +224,10 @@ func TestRekeyErrors(t *testing.T) {
 	if _, err := (SOPS{}).Rekey(dir); err == nil || !strings.Contains(err.Error(), "mac.sops.env") {
 		t.Errorf("a file its MAC doesn't match: %v", err)
 	}
-	if _, err := Rotate(tampered, "mac.sops.env"); err == nil {
+	if _, err := Rotate(tampered, "mac.sops.env", []string{person.Recipient().String()}, nil); err == nil {
 		t.Error("rotate: a file its MAC doesn't match")
 	}
-	if _, err := Rotate([]byte("not sops"), "x.sops.env"); err == nil || !strings.Contains(err.Error(), "x.sops.env") {
+	if _, err := Rotate([]byte("not sops"), "x.sops.env", nil, nil); err == nil || !strings.Contains(err.Error(), "x.sops.env") {
 		t.Errorf("rotate: a file that isn't SOPS: %v", err)
 	}
 	must(t, os.Remove(filepath.Join(dir, "mac.sops.env")))

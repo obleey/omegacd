@@ -222,7 +222,7 @@ func write(o Options, r Result) error {
 				"your OmegaCD may be compromised: turn import off on that Host", rel, strings.Join(have, ","), r.Name)
 		}
 		// and with a data key of its own: the Agent's passed through the Control Plane
-		if files[rel], err = secrets.Rotate(r.Files[rel], rel); err != nil {
+		if files[rel], err = secrets.Rotate(r.Files[rel], rel, o.Recipients, func(plain []byte) string { return encryptedRegex(rel, plain) }); err != nil {
 			if o.HostOnly {
 				files[rel] = r.Files[rel]
 				fmt.Fprintf(o.Out, "    note     %s keeps the data key the Agent made: no key of yours opens it (--host-only)\n", path.Join(dir, rel))
@@ -599,10 +599,7 @@ func planStack(ctx context.Context, h Host, req Request, s Stack, storage map[st
 			recipients = req.Recipients
 			r.RecipientsShort = short(recipients)
 		}
-		only := "" // a Control Plane's settings: its secrets alone, the rest readable in Git (Q394); another file whole
-		if path.Base(rel) == "omegacd.yaml" && settings(out[rel]) {
-			only = config.SecretKeys
-		}
+		only := encryptedRegex(rel, out[rel])
 		b, err := secrets.EncryptKeys(out[rel], enc, recipients, only)
 		if err != nil {
 			return err
@@ -986,6 +983,16 @@ func setEnv(text, key, value string) string {
 		b.WriteString(key + "=" + value + "\n")
 	}
 	return b.String()
+}
+
+// encryptedRegex is what of the plain file rel the Agent encrypts, as SOPS's encrypted_regex: a Control Plane's
+// settings its secrets alone, the rest readable in Git (Q394); another file whole (""). The CLI encrypts by it again,
+// not by what the file the Control Plane relayed says (Q569).
+func encryptedRegex(rel string, plain []byte) string {
+	if path.Base(secrets.DecryptedName(rel)) == "omegacd.yaml" && settings(plain) {
+		return config.SecretKeys
+	}
+	return ""
 }
 
 // settings is whether b is OmegaCD's omegacd.yaml, keys known: only its secret keys are encrypted then.

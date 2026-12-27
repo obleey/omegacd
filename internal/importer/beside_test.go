@@ -306,6 +306,15 @@ func TestWriteRefusesOtherKeys(t *testing.T) {
 				if dk(t, written, ids[1]) == dk(t, ours, ids[1]) {
 					t.Fatal("written with the data key the Agent made")
 				}
+				// what is encrypted is the Agent's choice, not the relayed file's: all of it
+				chosen, _ := secrets.EncryptKeys([]byte("DB_PASSWORD=hunter2-topsecret\n"), "app.sops.env", keys[:2], "^NOMATCH$")
+				if err := Write(Options{Repo: repo, AppsDir: "apps", Definitions: "platform/apps.yaml", Out: &out, Recipients: keys[:2], Force: true},
+					[]Result{{Name: "x", Files: map[string][]byte{"app.sops.env": chosen}, Definition: definition("x", "apps/x")}}); err != nil {
+					t.Fatal(err)
+				}
+				if b, _ := os.ReadFile(filepath.Join(repo, "apps/x/app.sops.env")); bytes.Contains(b, []byte("hunter2")) || bytes.Contains(b, []byte("encrypted_regex")) {
+					t.Fatalf("a value left plain as the relayed file chose:\n%s", b)
+				}
 			default:
 				if err == nil || !strings.Contains(out.String(), tc.want) || statErr == nil {
 					t.Fatalf("%v %v\n%s", err, statErr, out.String())

@@ -105,13 +105,9 @@ func EncryptKeys(plain []byte, name string, recipients []string, encryptedRegex 
 	if len(recipients) == 0 {
 		return nil, errors.New("encrypt: no age recipient")
 	}
-	keys, err := sopsage.MasterKeysFromRecipients(strings.Join(recipients, ","))
+	group, err := ageGroup(recipients)
 	if err != nil {
 		return nil, fmt.Errorf("encrypt: %w", err)
-	}
-	group := make(sops.KeyGroup, len(keys))
-	for i, k := range keys {
-		group[i] = k
 	}
 	store := common.StoreForFormat(formatFor(DecryptedName(name)), config.NewStoresConfig())
 	branches, err := store.LoadPlainFile(plain)
@@ -128,6 +124,19 @@ func EncryptKeys(plain []byte, name string, recipients []string, encryptedRegex 
 		return nil, fmt.Errorf("encrypt %s: %w", name, err)
 	}
 	return store.EmitEncryptedFile(tree)
+}
+
+// ageGroup is one SOPS key group of age recipients.
+func ageGroup(recipients []string) (sops.KeyGroup, error) {
+	keys, err := sopsage.MasterKeysFromRecipients(strings.Join(recipients, ","))
+	if err != nil {
+		return nil, err
+	}
+	group := make(sops.KeyGroup, len(keys))
+	for i, k := range keys {
+		group[i] = k
+	}
+	return group, nil
 }
 
 // Keys lists the key names of an encrypted SOPS file, never a value (Q208): SOPS encrypts values only, so the names

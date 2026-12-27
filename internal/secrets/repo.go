@@ -211,7 +211,7 @@ func (SOPS) Rekey(dir string) (Rekeyed, error) {
 			out.CantOpen = append(out.CantOpen, rel)
 			return nil
 		}
-		b, err := reencrypt(store, &tree, rule.KeyGroups)
+		b, err := reencrypt(store, &tree, rule.KeyGroups, nil)
 		if err != nil {
 			return fmt.Errorf("%s: %w", rel, err)
 		}
@@ -225,11 +225,19 @@ func (SOPS) Rekey(dir string) (Rekeyed, error) {
 }
 
 // reencrypt is tree, opened with the person's key, encrypted again for groups with a new data key: one a key removed
-// or a Control Plane once learned opens nothing written after (C3).
-func reencrypt(store common.Store, tree *sops.Tree, groups []sops.KeyGroup) ([]byte, error) {
+// or a Control Plane once learned opens nothing written after (C3). With only set, what is encrypted is only's
+// encrypted_regex for the plain file, every other choice the file made dropped: the whole file but what only names.
+func reencrypt(store common.Store, tree *sops.Tree, groups []sops.KeyGroup, only func(plain []byte) string) ([]byte, error) {
 	svcs := []keyservice.KeyServiceClient{keyservice.NewLocalClient()}
 	if _, err := common.DecryptTree(common.DecryptTreeOpts{Tree: tree, KeyServices: svcs, Cipher: aes.NewCipher()}); err != nil {
 		return nil, err
+	}
+	if only != nil {
+		plain, err := store.EmitPlainFile(tree.Branches)
+		if err != nil { // coverage: unreachable, branches the same store just loaded and decrypted
+			return nil, err
+		}
+		tree.Metadata = sops.Metadata{Version: tree.Metadata.Version, EncryptedRegex: only(plain)}
 	}
 	tree.Metadata.KeyGroups = groups
 	key, errs := tree.GenerateDataKeyWithKeyServices(svcs)
@@ -242,15 +250,20 @@ func reencrypt(store common.Store, tree *sops.Tree, groups []sops.KeyGroup) ([]b
 	return store.EmitEncryptedFile(*tree)
 }
 
-// Rotate is the SOPS file encrypted again for the same keys with a new data key, opened with the person's key where
-// sops reads it: what omegacd import wrote, the Agent's data key passed through the Control Plane (Q569).
-func Rotate(encrypted []byte, name string) ([]byte, error) {
+// Rotate is the SOPS file encrypted again for recipients alone with a new data key, opened with the person's key
+// where sops reads it: what omegacd import wrote, the Agent's data key and its choices passed through the Control
+// Plane (Q569). only(plain) is its encrypted_regex: what the Agent encrypts, not what the file says.
+func Rotate(encrypted []byte, name string, recipients []string, only func(plain []byte) string) ([]byte, error) {
 	store := common.StoreForFormat(formatFor(DecryptedName(name)), config.NewStoresConfig())
 	tree, err := store.LoadEncryptedFile(encrypted)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
-	b, err := reencrypt(store, &tree, tree.Metadata.KeyGroups)
+	keys, err := ageGroup(recipients)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	b, err := reencrypt(store, &tree, []sops.KeyGroup{keys}, only)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
