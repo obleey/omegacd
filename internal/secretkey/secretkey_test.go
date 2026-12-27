@@ -15,9 +15,13 @@ func TestPlain(t *testing.T) {
 		{"SESSION_SECRET", ""}:                  false,
 		{"DB_NAME", "wordpress"}:                false, // not a secret name
 		{"dataStoreEncryptionKey", "c2VjcmV0"}:  true,
+		{"API_TOKEN", "a$$b"}:                   false, // a template the app may fill in
 	} {
 		if got := Plain(kv[0], kv[1]); got != want {
 			t.Errorf("%s=%s: %v, want %v", kv[0], kv[1], got, want)
 		}
+	}
+	if !Literal("API_TOKEN", "a$b") || Literal("DB_NAME", "x$y") { // read from an env file: a $ left is the value's own
+		t.Error("Literal")
 	}
 }

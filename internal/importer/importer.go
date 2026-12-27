@@ -939,7 +939,7 @@ func hasSecrets(dotenvText string) (bool, error) {
 		return true, err
 	}
 	for k, v := range m {
-		if secretkey.Plain(k, v) {
+		if secretkey.Literal(k, v) { // read: a $ left is one written as such
 			return true, nil
 		}
 	}
@@ -982,7 +982,12 @@ func secretContent(b []byte) bool {
 		return true
 	}
 	for line := range strings.Lines(s) {
-		if m := secretLine.FindStringSubmatch(line); m != nil && secretkey.Plain(m[1], strings.Trim(m[2], `"'`)) {
+		m := secretLine.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		if v, quoted := strings.CutPrefix(m[2], "'"); quoted && secretkey.Literal(m[1], strings.TrimSuffix(v, "'")) ||
+			!quoted && secretkey.Plain(m[1], strings.Trim(m[2], `"`)) { // single quotes fill nothing in
 			return true
 		}
 	}
@@ -1050,42 +1055,59 @@ func exposed(r Result, composeFiles []string) error {
 		if _, ok := r.Files[f]; !ok {
 			return why("its definition names %s, which isn't among the files that came back", f)
 		}
-		var doc struct {
-			Services map[string]struct {
-				Environment any `yaml:"environment"`
-			} `yaml:"services"`
-			Secrets map[string]struct {
-				File string `yaml:"file"`
-			} `yaml:"secrets"`
-		}
-		if err := yaml.Unmarshal(r.Files[f], &doc); err != nil {
-			return why("%s: %v", f, err)
-		}
-		for _, name := range slices.Sorted(maps.Keys(doc.Services)) {
-			env := map[string]string{} // what rewrite moves into .env
-			switch e := doc.Services[name].Environment.(type) {
-			case map[string]any:
-				for k, v := range e {
-					env[k] = fmt.Sprint(v)
-				}
-			case []any:
-				for _, item := range e {
-					if k, v, ok := strings.Cut(fmt.Sprint(item), "="); ok {
-						env[k] = v
-					}
-				}
-			}
-			for _, k := range slices.Sorted(maps.Keys(env)) {
-				if secretkey.Plain(k, env[k]) {
-					return why("%s: service %s sets %s in plain text", f, name, k)
-				}
+	}
+	// every YAML file read as a compose file: compose may include or extend one it doesn't name
+	for _, f := range slices.Sorted(maps.Keys(r.Files)) {
+		if ext := path.Ext(f); slices.Contains(composeFiles, f) || !secrets.Encrypted(path.Base(f)) && (ext == ".yaml" || ext == ".yml") {
+			if err := composeExposed(f, r.Files, slices.Contains(composeFiles, f)); err != nil {
+				return why("%v", err)
 			}
 		}
-		for _, name := range slices.Sorted(maps.Keys(doc.Secrets)) {
-			if file := doc.Secrets[name].File; file != "" {
-				if _, plain := r.Files[path.Clean(strings.TrimPrefix(file, "./"))]; plain {
-					return why("%s: secret %s's file came back in plain text", f, name)
+	}
+	return nil
+}
+
+// composeExposed is a secret written in plain text in compose file f's environment, or a Compose secret's file sent
+// in plain text. A YAML file the definition doesn't name that isn't a compose file is none of that.
+func composeExposed(f string, files map[string][]byte, named bool) error {
+	var doc struct {
+		Services map[string]struct {
+			Environment any `yaml:"environment"`
+		} `yaml:"services"`
+		Secrets map[string]struct {
+			File string `yaml:"file"`
+		} `yaml:"secrets"`
+	}
+	if err := yaml.Unmarshal(files[f], &doc); err != nil {
+		if !named {
+			return nil
+		}
+		return fmt.Errorf("%s: %w", f, err)
+	}
+	for _, name := range slices.Sorted(maps.Keys(doc.Services)) {
+		env := map[string]string{} // what rewrite moves into .env
+		switch e := doc.Services[name].Environment.(type) {
+		case map[string]any:
+			for k, v := range e {
+				env[k] = fmt.Sprint(v)
+			}
+		case []any:
+			for _, item := range e {
+				if k, v, ok := strings.Cut(fmt.Sprint(item), "="); ok {
+					env[k] = v
 				}
+			}
+		}
+		for _, k := range slices.Sorted(maps.Keys(env)) {
+			if secretkey.Plain(k, env[k]) {
+				return fmt.Errorf("%s: service %s sets %s in plain text", f, name, k)
+			}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(doc.Secrets)) {
+		if file := doc.Secrets[name].File; file != "" {
+			if _, plain := files[path.Join(path.Dir(f), file)]; plain {
+				return fmt.Errorf("%s: secret %s's file came back in plain text", f, name)
 			}
 		}
 	}

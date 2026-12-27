@@ -374,6 +374,9 @@ func TestWriteRefusesPlainSecrets(t *testing.T) {
 			"compose.yaml: secret pw's file came back in plain text"},
 		"a compose file not YAML": {compose("services: [\n"), "compose.yaml: yaml"},
 		"export in .env":          {with(compose("services: {web: {image: x}}\n"), ".env", "export DB_PASSWORD=hunter2-topsecret\n"), ".env came back in plain text"},
+		"single-quoted, a $ kept": {with(compose("services: {web: {image: x, env_file: [app.env]}}\n"), "app.env", "DB_PASSWORD='hunter2$'\n"), "app.env came back in plain text"},
+		"an included file": {with(compose("include: [inc.yaml]\n"), "inc.yaml", "services: {web: {image: x, environment: {DB_PASSWORD: hunter2-topsecret}}}\n"),
+			"inc.yaml: service web sets DB_PASSWORD in plain text"},
 		"a compose file not sent": {compose("services: {web: {image: x}}\n"), "its definition names other.yaml, which isn't among the files"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -396,6 +399,7 @@ func TestWriteRefusesPlainSecrets(t *testing.T) {
 	var out bytes.Buffer
 	files := with(compose("services:\n  web:\n    image: x\n    environment:\n      - DB_PASSWORD=${DB_PASSWORD}\n      - MODE=prod\n    secrets: [pw]\nsecrets:\n  pw: {file: ./pw.txt}\n"),
 		"site.conf", "server {}\n")
+	files["list.yaml"] = []byte("- a\n- b\n") // YAML, not a compose file: none of its concern
 	if err := Write(Options{Repo: repo, AppsDir: "apps", Definitions: "platform/apps.yaml", Out: &out},
 		[]Result{{Name: "x", Files: files, Definition: definition("x", "apps/x")}}); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
