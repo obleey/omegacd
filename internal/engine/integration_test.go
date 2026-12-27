@@ -1013,3 +1013,40 @@ func TestVolumeOfAnother(t *testing.T) {
 		t.Fatalf("want a refusal naming the network and its entry: %v", err)
 	}
 }
+
+// Q568: a container still running from the last Revision keeps writing a folder the new one binds a part of, so
+// what is there when the engine mounts it is that container's to choose: Sync refuses, naming it.
+func TestNestedUnderRunning(t *testing.T) {
+	ctx := context.Background()
+	e := newTestEngine(t)
+	app := testApp(t, e)
+	dir := enginetest.TempDir(t)
+	os.MkdirAll(filepath.Join(dir, "data", "x"), 0o755)
+	write(t, dir, "compose.yaml", "services:\n  a:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    volumes: [\"./data:/data\"]\n")
+	if err := e.Sync(ctx, app, dir, domain.SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, "compose.yaml", "services:\n  b:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    volumes: [\"./data/x:/host\"]\n")
+	err := e.Sync(ctx, app, dir, domain.SyncOptions{})
+	if !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "under ./data, which container "+app.Name+"-a-1 can write") {
+		t.Fatalf("want a refusal naming the running container: %v", err)
+	}
+}
+
+// C4: what Compose streams while it deploys tells no value of .env, as the Sync's error doesn't.
+func TestProgressRedacted(t *testing.T) {
+	ctx := context.Background()
+	e := newTestEngine(t)
+	app := testApp(t, e)
+	dir := enginetest.TempDir(t)
+	write(t, dir, ".env", "IMG=omegacd-it-hunter2-none\n")
+	write(t, dir, "compose.yaml", "services:\n  web:\n    image: ${IMG}\n")
+	var events []string
+	err := e.Sync(ctx, app, dir, domain.SyncOptions{Progress: func(ev domain.ProgressEvent) {
+		events = append(events, ev.Resource+" "+ev.Status+" "+ev.Text)
+	}})
+	all := strings.Join(events, "\n")
+	if err == nil || strings.Contains(err.Error(), "hunter2") || strings.Contains(all, "hunter2") || !strings.Contains(all, "${IMG}") {
+		t.Fatalf("a .env value told: %v\n%s", err, all)
+	}
+}

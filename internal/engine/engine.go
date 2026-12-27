@@ -240,22 +240,30 @@ func redacted(dir string, err error) error {
 	if err == nil {
 		return nil
 	}
+	if msg := scrubber(dir)(err.Error()); msg != err.Error() {
+		return redactedError{msg, err}
+	}
+	return err
+}
+
+// scrubber tells a text without dir's .env values, as they are written or as Go, JSON and YAML quote them; a value
+// Compose or the engine changes first (an image told without its tag) it doesn't know.
+func scrubber(dir string) func(string) string {
 	env, _ := dotenv.Read(filepath.Join(dir, ".env")) // none, or one that doesn't parse: unquoted told that
-	msg := err.Error()
-	for _, k := range slices.SortedFunc(maps.Keys(env), func(a, b string) int { return len(env[b]) - len(env[a]) }) {
-		v := env[k]
-		if len(v) < 3 { // shorter ones would garble the message more than they tell
-			continue
+	keys := slices.SortedFunc(maps.Keys(env), func(a, b string) int { return len(env[b]) - len(env[a]) })
+	return func(msg string) string {
+		for _, k := range keys {
+			v := env[k]
+			if len(v) < 3 { // shorter ones would garble the message more than they tell
+				continue
+			}
+			q, _ := json.Marshal(v)
+			for _, form := range []string{v, strconv.Quote(v)[1 : len(strconv.Quote(v))-1], string(q[1 : len(q)-1]), strings.ReplaceAll(v, "'", "''")} {
+				msg = strings.ReplaceAll(msg, form, "${"+k+"}")
+			}
 		}
-		q, _ := json.Marshal(v)
-		for _, form := range []string{v, strconv.Quote(v)[1 : len(strconv.Quote(v))-1], string(q[1 : len(q)-1]), strings.ReplaceAll(v, "'", "''")} {
-			msg = strings.ReplaceAll(msg, form, "${"+k+"}") // as is, and as Go, JSON and YAML quote it
-		}
+		return msg
 	}
-	if msg == err.Error() {
-		return err
-	}
-	return redactedError{msg, err}
 }
 
 // redactedError is an error told without .env's values, still what it was for errors.Is.
@@ -528,8 +536,16 @@ func canonicalName(c container.Summary) string {
 	return strings.TrimPrefix(c.Names[0], "/")
 }
 
-// Sync deploys app from dir; its error, which goes to the Control Plane, tells no value of dir's .env (C4).
+// Sync deploys app from dir; its error and what it streams on the way, which go to the Control Plane, tell no value of
+// dir's .env (C4).
 func (e *Engine) Sync(ctx context.Context, app domain.Application, dir string, opts domain.SyncOptions) error {
+	if progress := opts.Progress; progress != nil {
+		scrub := scrubber(dir)
+		opts.Progress = func(ev domain.ProgressEvent) {
+			ev.Resource, ev.Status, ev.Text = scrub(ev.Resource), scrub(ev.Status), scrub(ev.Text)
+			progress(ev)
+		}
+	}
 	return redacted(dir, e.sync(ctx, app, dir, opts))
 }
 
@@ -542,7 +558,7 @@ func (e *Engine) sync(ctx context.Context, app domain.Application, dir string, o
 	if err := checkNoBuild(p); err != nil {
 		return err
 	}
-	if err := e.owned(ctx, app.Name, p); err != nil {
+	if err := e.owned(ctx, app.Name, p, dir); err != nil {
 		return err
 	}
 	e.remember(app, p)

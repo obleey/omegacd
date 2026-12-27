@@ -347,4 +347,8 @@ func TestVolumesOwnedEngineFails(t *testing.T) {
 	if err := e.Sync(t.Context(), domain.Application{Name: "web"}, dir, domain.SyncOptions{}); err == nil || !strings.Contains(err.Error(), "inspect network web_n") {
 		t.Errorf("a network: %v", err)
 	}
+	dir = project(t, map[string]string{"compose.yaml": "services:\n  s:\n    image: x\n    network_mode: none\n"})
+	if err := e.Sync(t.Context(), domain.Application{Name: "web"}, dir, domain.SyncOptions{}); err == nil || !strings.Contains(err.Error(), "list containers") {
+		t.Errorf("the project's containers: %v", err)
+	}
 }

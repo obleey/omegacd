@@ -58,7 +58,6 @@ func (e *Engine) checkPolicy(ctx context.Context, app string, p *types.Project, 
 				c.never = append(c.never, who+": "+dev+", not an absolute path: no setting allows it")
 			} else {
 				c.bind(who, dev, false)
-				c.binds = append(c.binds, bindUse{who, infolder.Physical(dev), true}) // whoever mounts it may write it
 			}
 		default: // a disk, a network share or an overlay of the Host's: by the volume's name
 			c.use(who, "the volume "+v.Name+", mounting "+cmp.Or(opts["device"], opts["type"]),
@@ -109,8 +108,8 @@ func (c *policy) refusal() error {
 // owned refuses, before Compose uses them, p's volumes and networks that exist already and aren't app's (Q568):
 // another project's by Compose's label, or a volume a container of another project uses. Names can meet (app web's x_data is
 // app web_x's data), so the engine's record decides, not the name; the Host may allow one by its name.
-func (e *Engine) owned(ctx context.Context, app string, p *types.Project) error {
-	c := e.newPolicy(app, "")
+func (e *Engine) owned(ctx context.Context, app string, p *types.Project, dir string) error {
+	c := e.newPolicy(app, infolder.Physical(dir))
 	cl := e.hc.cli.Client()
 	for _, name := range slices.Sorted(maps.Keys(p.Volumes)) {
 		v := p.Volumes[name]
@@ -161,7 +160,27 @@ func (e *Engine) owned(ctx context.Context, app string, p *types.Project) error 
 				func(a domain.Allow) bool { return slices.Contains(a.Networks, n.Name) }, c.add(&c.need.Networks, n.Name))
 		}
 	}
-	if len(c.uses) == 0 {
+	// a container still running from the last Revision writes what it binds until Compose replaces it, maybe after the
+	// engine mounts the new Revision's binds
+	ctrs, err := cl.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: projectFilter(p.Name)})
+	if err != nil {
+		return fmt.Errorf("list containers: %w", err)
+	}
+	for _, ct := range ctrs.Items {
+		for _, m := range ct.Mounts {
+			if string(m.Type) != "bind" || !m.RW {
+				continue
+			}
+			w := infolder.Physical(m.Source)
+			for _, b := range projectPaths(p) {
+				if b.src != w && infolder.Within(b.src, w) {
+					c.never = append(c.never, fmt.Sprintf("%s: %s is under %s, which container %s can write: no setting allows it; "+
+						"deploy a Revision without the bind first, or stop that container", b.who, b.src, c.at(w), canonicalName(ct)))
+				}
+			}
+		}
+	}
+	if len(c.uses)+len(c.never) == 0 {
 		e.cfg.Log.DebugContext(ctx, "the project's volumes and networks are its own, or allowed", "app", app, "allowed", c.allowed)
 		return nil
 	}
@@ -175,7 +194,6 @@ type policy struct {
 	have                 []domain.Allow
 	need                 domain.Allow
 	uses, never, allowed []string
-	binds                []bindUse // every container's binds, for those that nest
 }
 
 // bindUse is a bind a container of the project makes: who, of what, whether it can write there.
@@ -187,25 +205,60 @@ type bindUse struct {
 // nested refuses a bind, or a config's or secret's file, under a folder of the Application's that a container can
 // write: what is there when the engine mounts it, a link to anywhere among it, is the container's to choose.
 func (c *policy) nested(p *types.Project) {
-	paths := slices.Clone(c.binds)
-	for _, name := range slices.Sorted(maps.Keys(p.Configs)) {
-		paths = append(paths, bindUse{fmt.Sprintf("config %q", name), infolder.Physical(p.Configs[name].File), false})
-	}
-	for _, name := range slices.Sorted(maps.Keys(p.Secrets)) {
-		paths = append(paths, bindUse{fmt.Sprintf("secret %q", name), infolder.Physical(p.Secrets[name].File), false})
-	}
+	paths := projectPaths(p)
 	for _, b := range paths {
-		for _, w := range c.binds {
+		for _, w := range paths {
 			if w.rw && b.src != w.src && infolder.Within(b.src, w.src) { // a link there may lead anywhere, an allowed root's too
-				at := w.src
-				if rel, err := filepath.Rel(c.dir, w.src); err == nil && filepath.IsLocal(rel) {
-					at = "./" + rel
-				}
-				c.never = append(c.never, fmt.Sprintf("%s: %s is under the writable bind %s of %s: no setting allows it", b.who, b.src, at, w.who))
+				c.never = append(c.never, fmt.Sprintf("%s: %s is under the writable bind %s of %s: no setting allows it; bind the "+
+					"outer folder alone, or that bind read-only", b.who, b.src, c.at(w.src), w.who))
 				break
 			}
 		}
 	}
+}
+
+// at is p as the Application's folder names it, ./x, or as it is when it's elsewhere.
+func (c *policy) at(p string) string {
+	if rel, err := filepath.Rel(c.dir, p); err == nil && filepath.IsLocal(rel) {
+		return "./" + rel
+	}
+	return p
+}
+
+// projectPaths is every path of the Host's p mounts: its containers' binds, its volumes binding a folder, its configs'
+// and secrets' files.
+func projectPaths(p *types.Project) []bindUse {
+	var paths []bindUse
+	for _, name := range slices.Sorted(maps.Keys(p.Services)) {
+		s := p.Services[name]
+		specs := []types.ContainerSpec{s.ContainerSpec}
+		for _, h := range s.PreStart {
+			specs = append(specs, h.ContainerSpec)
+		}
+		for _, sp := range specs {
+			for _, v := range sp.Volumes {
+				if v.Type == types.VolumeTypeBind {
+					paths = append(paths, bindUse{fmt.Sprintf("service %q", name), infolder.Physical(v.Source), !v.ReadOnly})
+				}
+			}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(p.Volumes)) {
+		if dev := p.Volumes[name].DriverOpts["device"]; filepath.IsAbs(dev) {
+			paths = append(paths, bindUse{fmt.Sprintf("volume %q", name), infolder.Physical(dev), true})
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(p.Configs)) {
+		if f := p.Configs[name].File; f != "" {
+			paths = append(paths, bindUse{fmt.Sprintf("config %q", name), infolder.Physical(f), false})
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(p.Secrets)) {
+		if f := p.Secrets[name].File; f != "" {
+			paths = append(paths, bindUse{fmt.Sprintf("secret %q", name), infolder.Physical(f), false})
+		}
+	}
+	return paths
 }
 
 func (e *Engine) newPolicy(app, dir string) *policy {
@@ -301,7 +354,6 @@ func (c *policy) spec(who string, s types.ContainerSpec) {
 		switch v.Type {
 		case types.VolumeTypeBind:
 			c.bind(who, v.Source, v.Bind != nil && !slices.Contains([]string{"", "private", "rprivate"}, v.Bind.Propagation))
-			c.binds = append(c.binds, bindUse{who, infolder.Physical(v.Source), !v.ReadOnly})
 		case types.VolumeTypeVolume, types.VolumeTypeTmpfs, types.VolumeTypeImage:
 		default:
 			c.never = append(c.never, fmt.Sprintf("%s: a %s mount: no setting allows it", who, v.Type))
