@@ -244,6 +244,30 @@ func TestLoadReadsOnlyTheFolder(t *testing.T) {
 	}
 }
 
+// A running writer of a folder whose compose file the project includes or extends is one the Sync stops (Q568).
+func TestThroughIncluded(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.MkdirAll(filepath.Join(dir, "data"), 0o755)
+	os.MkdirAll(filepath.Join(dir, "ext"), 0o755)
+	os.WriteFile(filepath.Join(dir, "data", "inc.yaml"), []byte("services:\n  c:\n    image: x\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "ext", "base.yaml"), []byte("services:\n  base:\n    image: x\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("include: [{path: data/inc.yaml, env_file: /dev/null}]\nservices:\n  b:\n    extends: {file: ext/base.yaml, service: base}\n"), 0o644)
+	app := domain.Application{Name: "web"}
+	p, err := loadProject(t.Context(), app, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := through(app, p, dir)
+	for _, d := range []string{"data", "ext"} {
+		if !w(filepath.Join(dir, d)) {
+			t.Errorf("a writer of ./%s, where compose read an included or extended file: not stopped", d)
+		}
+	}
+}
+
 // A path whose links pass through a folder a container writes is refused, wherever they end (Q568).
 func TestNestedThroughALink(t *testing.T) {
 	h := newPolicyHost(t)

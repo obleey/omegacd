@@ -157,7 +157,7 @@ func loadProject(ctx context.Context, app domain.Application, dir string) (*type
 			return nil, err
 		}
 	}
-	if _, err := infolder.Files(dir, paths); err != nil {
+	if _, _, err := infolder.Files(dir, paths); err != nil {
 		return nil, err
 	}
 	// Interpolation sees dir/.env only, never omegacd's process env (unlike compose's
@@ -255,7 +255,7 @@ func scrubber(app domain.Application, dir string) func(string) string {
 	for _, f := range app.ComposeFilesIn(dir) {
 		paths = append(paths, filepath.Join(dir, f))
 	}
-	envs, _ := infolder.Files(dir, paths) // one refused: the load said so; its files aren't read
+	envs, _, _ := infolder.Files(dir, paths) // one refused: the load said so; its files aren't read
 	type pair struct{ k, v string }
 	var env []pair // every file's, a name in two told by each value
 	for _, f := range append([]string{filepath.Join(dir, ".env")}, envs...) {

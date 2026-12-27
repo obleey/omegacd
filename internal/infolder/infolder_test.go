@@ -22,18 +22,18 @@ func TestFiles(t *testing.T) {
 	} {
 		os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644)
 	}
-	if _, err := Files(dir, []string{filepath.Join(dir, "compose.yaml")}); err == nil {
+	if _, _, err := Files(dir, []string{filepath.Join(dir, "compose.yaml")}); err == nil {
 		t.Error("an include's include outside the folder: want a refusal")
 	}
-	if _, err := Files(dir, []string{filepath.Join(dir, "bad.yaml")}); err == nil {
+	if _, _, err := Files(dir, []string{filepath.Join(dir, "bad.yaml")}); err == nil {
 		t.Error("YAML that doesn't parse: want an error")
 	}
-	if _, err := Files(dir, []string{filepath.Join(dir, "none.yaml")}); err == nil {
+	if _, _, err := Files(dir, []string{filepath.Join(dir, "none.yaml")}); err == nil {
 		t.Error("a compose file that isn't there: want an error")
 	}
 	// /dev/null compose skips; an include's own .env is among those it reads
 	os.WriteFile(filepath.Join(dir, "null.yaml"), []byte("include: [{path: c.yaml, env_file: /dev/null}, sub/c.yaml]\n"), 0o644)
-	envs, err := Files(dir, []string{filepath.Join(dir, "null.yaml")})
+	envs, _, err := Files(dir, []string{filepath.Join(dir, "null.yaml")})
 	if err != nil || !slices.Contains(envs, filepath.Join(dir, "sub", ".env")) || slices.Contains(envs, "/dev/null") {
 		t.Errorf("the env files compose reads: %v, %v", envs, err)
 	}

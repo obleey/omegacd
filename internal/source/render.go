@@ -195,7 +195,7 @@ func validate(ctx context.Context, log *slog.Logger, a domain.Application, dir s
 			return err
 		}
 	}
-	if _, err := infolder.Files(dir, paths); err != nil {
+	if _, _, err := infolder.Files(dir, paths); err != nil {
 		return err
 	}
 	// interpolation sees dir/.env only (a plain one from Git), never omegacd's process env; paths as written, to

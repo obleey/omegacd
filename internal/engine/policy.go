@@ -271,15 +271,15 @@ func through(app domain.Application, p *types.Project, dir string) func(string) 
 	}
 }
 
-// readFiles is every file compose read for p from dir: its compose files, .env and the env files of its includes,
-// its containers' env and label files.
+// readFiles is every file compose read for p from dir: its compose files, those they include or extend, .env and the
+// env files of its includes, its containers' env and label files.
 func readFiles(app domain.Application, p *types.Project, dir string) []string {
 	files := []string{filepath.Join(dir, ".env")}
 	for _, f := range app.ComposeFilesIn(dir) {
 		files = append(files, filepath.Join(dir, f))
 	}
-	envs, _ := infolder.Files(dir, files[1:]) // loaded, so checked
-	files = append(files, envs...)
+	envs, walked, _ := infolder.Files(dir, files[1:]) // loaded, so checked
+	files = append(append(files, envs...), walked...)
 	for _, s := range p.Services {
 		specs := []types.ContainerSpec{s.ContainerSpec}
 		for _, h := range s.PreStart {

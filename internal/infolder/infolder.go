@@ -24,7 +24,7 @@ import (
 // compose's leads out. A path named by a variable is refused: what it is isn't known before the load. It returns the
 // env files compose reads for an include's interpolation, wherever compose may take them from: their values may be
 // secrets.
-func Files(dir string, files []string) ([]string, error) {
+func Files(dir string, files []string) (envs, walked []string, err error) {
 	bases, named, envNamed, seen := []string{dir}, []string{}, []string{}, map[string]bool{}
 	var walk func(f string) error
 	walk = func(f string) error {
@@ -104,27 +104,27 @@ func Files(dir string, files []string) ([]string, error) {
 	}
 	for _, f := range files {
 		if err := walk(f); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	for _, p := range named { // once every base is known
 		if strings.Contains(p, "$") {
-			return nil, fmt.Errorf("%w: %s: named by a variable, a file compose reads may be outside the Application's folder: name it as a path", domain.ErrInvalid, p)
+			return nil, nil, fmt.Errorf("%w: %s: named by a variable, a file compose reads may be outside the Application's folder: name it as a path", domain.ErrInvalid, p)
 		}
 		if DotDot(p) {
-			return nil, Check(dir, p)
+			return nil, nil, Check(dir, p)
 		}
 		for _, c := range candidates(p, bases) {
 			if err := Check(dir, c); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 	}
-	var envs []string
+
 	for _, e := range envNamed {
 		envs = append(envs, candidates(e, bases)...)
 	}
-	return envs, nil
+	return envs, slices.Sorted(maps.Keys(seen)), nil
 }
 
 // candidates is p resolved against each base, or p when it is absolute.
