@@ -95,6 +95,7 @@ func TestWriteRefusesLinksResolvingOutside(t *testing.T) {
 		"a chain, a file through it":  {"a/b": "@..", "c": "@a/b/..", "c/out/x": "x"},
 		"a chain to a folder's place": {"a/b": "@..", "c": "@a/b/../out"},
 		"a loop":                      {"l": "@m", "m": "@l"},
+		"a link leading out once a folder is written": {"q": "@d/..", "p": "@q/../secret", "d/f": "x"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			parent := t.TempDir()
@@ -117,6 +118,20 @@ func TestWriteRefusesLinksResolvingOutside(t *testing.T) {
 	// a link resolving inside, or to nothing yet, is a link like any other
 	if err := write(t.TempDir(), map[string]string{"a/b": "@..", "c": "@a/b", "d": "@missing", "a/f": "x"}); err != nil {
 		t.Fatal(err)
+	}
+	// a folder where the last Write left a link is a folder: nothing written through the link
+	dest := t.TempDir()
+	if err := write(dest, map[string]string{"cfg": "@conf.d", "conf.d/x": "a"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := write(dest, map[string]string{"cfg/x": "b", "conf.d/x": "a"}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dest, "cfg", "x")); string(b) != "b" {
+		t.Errorf("cfg/x: %q", b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dest, "conf.d", "x")); string(b) != "a" {
+		t.Errorf("conf.d/x: %q", b)
 	}
 }
 
@@ -203,8 +218,8 @@ func TestWriteFailures(t *testing.T) {
 	if err := write(filepath.Join(dest, "file", "app"), map[string]string{"a": "x"}); err == nil {
 		t.Error("an app folder under a file")
 	}
-	if err := write(dest, map[string]string{"file/a": "x"}); err == nil {
-		t.Error("a folder where a file is")
+	if err := write(dest, map[string]string{"file/a": "x"}); err != nil {
+		t.Errorf("a folder where an earlier Write's file is: %v", err)
 	}
 	if os.Getuid() == 0 {
 		t.Skip("root writes anywhere") // the suite runs as a normal user
@@ -212,7 +227,7 @@ func TestWriteFailures(t *testing.T) {
 	sub := filepath.Join(dest, "sub")
 	for name, files := range map[string]map[string]string{
 		"a symlink where another one is": {"sub/link": "@b"},
-		"a file where a folder is":       {"sub/dir": "x"},
+		"a file where a folder is":       {"sub/dir": "x", "sub/link": "@a"},
 	} {
 		os.RemoveAll(sub)
 		os.MkdirAll(filepath.Join(sub, "dir", "x"), 0o755)

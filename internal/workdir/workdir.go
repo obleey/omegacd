@@ -18,8 +18,9 @@ import (
 
 // Write makes dest hold exactly files, reading each one's content with blob: files are overwritten in place (same
 // inode, for single-file bind mounts) and everything else is deleted, except what decrypting writes next to an
-// Encrypted Secret ("x.sops.ext" → "x.ext"). Everything goes through an os.Root of dest, so nothing resolves outside
-// it; links are written first and each is checked where it resolves, so no file is written through one leading out.
+// Encrypted Secret ("x.sops.ext" → "x.ext"). Everything goes through an os.Root of dest, so nothing is written outside
+// it; what an earlier Write left goes first, so nothing is written through it, and once all is written each link is
+// checked where it leads.
 func Write(dest string, files []domain.File, blob func(hash string) ([]byte, error)) error {
 	if err := os.MkdirAll(dest, 0o755); err != nil {
 		return err
@@ -43,23 +44,38 @@ func Write(dest string, files []domain.File, blob func(hash string) ([]byte, err
 			keep[out] = true
 		}
 	}
-	isLink := func(f domain.File) bool { return f.Mode&fs.ModeSymlink != 0 }
-	links := slices.DeleteFunc(slices.Clone(files), func(f domain.File) bool { return !isLink(f) })
-	if err := writeAll(root, links, blob); err != nil {
+	if err := prune(dest, keep); err != nil {
 		return err
 	}
-	for _, l := range links { // once all are written: alone each may stay inside, together lead out
-		if _, err := root.Stat(filepath.FromSlash(l.Path)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			for _, l := range links { // none left for a container's next start to follow
-				root.Remove(filepath.FromSlash(l.Path)) // a link just written; the Sync fails either way
-			}
-			return fmt.Errorf("symlink %s leads outside the app path, or loops: %w", l.Path, domain.ErrInvalid)
+	werr := writeAll(root, files, blob)
+	if err := checkLinks(root, files); err != nil { // a write failing through such a link says less
+		return err
+	}
+	return werr
+}
+
+// checkLinks refuses a link from files that leads outside root, alone or through others, or loops, and removes every
+// link written, so none is left for a container's next start to follow. One leading to nothing is fine.
+func checkLinks(root *os.Root, files []domain.File) error {
+	var links []string
+	for _, f := range files {
+		if f.Mode&fs.ModeSymlink != 0 {
+			links = append(links, filepath.FromSlash(f.Path))
 		}
 	}
-	if err := writeAll(root, slices.DeleteFunc(slices.Clone(files), isLink), blob); err != nil {
-		return err
+	for _, l := range links {
+		if _, err := root.Stat(l); err == nil || errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		errs := []error{fmt.Errorf("symlink %s leads outside the app path, or loops: %w", filepath.ToSlash(l), domain.ErrInvalid)}
+		for _, written := range links {
+			if err := root.Remove(written); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				errs = append(errs, err) // coverage: unreachable, a link just written into a folder just written to
+			}
+		}
+		return errors.Join(errs...)
 	}
-	return prune(dest, keep)
+	return nil
 }
 
 func writeAll(root *os.Root, files []domain.File, blob func(hash string) ([]byte, error)) error {
