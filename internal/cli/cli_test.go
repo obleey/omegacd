@@ -653,6 +653,15 @@ func TestImportRecipientFlagAndErrors(t *testing.T) {
 	if r := run(t, srv, nil, "", "import", "--host", "solo", "--host-only", "--dry-run", "--accept-keys", id.Recipient().String()); r.code != 0 {
 		t.Errorf("--host-only: %+v", r)
 	}
+	// the repository giving the Host a key more than the one OmegaCD gives: --host-only refused
+	other, _ := age.GenerateX25519Identity()
+	if err := (secrets.SOPS{}).WriteRules(repo, []secrets.Rule{{Host: "solo", Recipients: []string{id.Recipient().String(), other.Recipient().String()}}}); err != nil {
+		t.Fatal(err)
+	}
+	if r := run(t, srv, nil, "", "import", "--host", "solo", "--host-only", "--dry-run"); r.code == 0 ||
+		!strings.Contains(r.stderr, "--host-only: .sops.yaml lists more keys for Host solo than the one your OmegaCD gives") {
+		t.Errorf("--host-only, a key more in .sops.yaml: %+v", r)
+	}
 	t.Chdir(t.TempDir()) // not a Git checkout
 	if r := run(t, srv, nil, "", "import", "--host", "edge", "--recipient", id.Recipient().String()); r.code == 0 || !strings.Contains(r.stderr, "inside your Git repository") {
 		t.Errorf("outside a repository: %+v", r)

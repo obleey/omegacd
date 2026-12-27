@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -130,6 +131,12 @@ func (c *CLI) hostRecipients(ctx context.Context, cl *client, root, host string,
 	}
 	if err := c.approve(cl, k, old, []secrets.Rule{{Host: host, Recipients: recipients}}, accepted); err != nil {
 		return nil, "", err
+	}
+	for _, r := range old { // --host-only keeps the Agent's data key: only for a key the repository gives the Host alone
+		if r.Host == host && hostOnly && len(recipients) == 1 && slices.ContainsFunc(r.Recipients, func(k string) bool { return k != recipients[0] }) {
+			return nil, "", fmt.Errorf("--host-only: .sops.yaml lists more keys for Host %s than the one your OmegaCD gives, %s: "+
+				"import without --host-only, or check the keys on your OmegaCD", host, recipients[0])
+		}
 	}
 	if _, err := k.recipients(host, hostOnly); err != nil {
 		refuse = err.Error() + " (or pass --recipient)"
