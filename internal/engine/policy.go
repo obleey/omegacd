@@ -208,23 +208,15 @@ func (c *policy) at(p string) string {
 	return p
 }
 
-// stopWriters stops, before Compose mounts p's paths, every running container of the project that can write a folder
-// one passes through: one left from the last Revision could otherwise swap a link in after the policy checked it.
-// Which folders a path passes through it judges from each parent's own resolution, which only a writer above that
-// parent could change. Once they stopped it checks p again, now that nothing changes it. It returns what it stopped,
-// for a Sync that fails to start again: Compose replaces or settles each of them when it doesn't.
-func (e *Engine) stopWriters(ctx context.Context, app domain.Application, p *types.Project, dir string) ([]string, error) {
+// stopWriters stops every running container of project whose writable bind (or volume binding a folder) writes
+// reports true for: one left from the last Revision could otherwise swap a link in, or a file compose reads, once the
+// Agent checked it. It returns what it stopped, for a Sync that fails to start again: Compose replaces or settles
+// each of them when it doesn't.
+func (e *Engine) stopWriters(ctx context.Context, project string, writes func(folder string) bool) ([]string, error) {
 	cl := e.hc.cli.Client()
-	ctrs, err := cl.ContainerList(ctx, client.ContainerListOptions{Filters: projectFilter(p.Name)}) // running, paused, restarting
+	ctrs, err := cl.ContainerList(ctx, client.ContainerListOptions{Filters: projectFilter(project)}) // running, paused, restarting
 	if err != nil {
 		return nil, fmt.Errorf("list containers: %w", err)
-	}
-	var through []string // every folder resolving a path of p's reads, or a file compose read for it
-	for _, b := range projectPaths(p) {
-		through = append(through, infolder.Dirs(b.raw)...)
-	}
-	for _, f := range readFiles(app, p, dir) {
-		through = append(through, infolder.Dirs(f)...)
 	}
 	var stopped []string
 	for _, ct := range ctrs.Items {
@@ -246,11 +238,11 @@ func (e *Engine) stopWriters(ctx context.Context, app domain.Application, p *typ
 				continue
 			}
 			w := infolder.Physical(src)
-			if !slices.ContainsFunc(through, func(d string) bool { return infolder.Within(d, w) }) {
+			if !writes(w) {
 				continue
 			}
-			e.cfg.Log.InfoContext(ctx, "stop a container that can write where the Revision mounts, before Compose mounts it",
-				"project", p.Name, "container", canonicalName(ct), "writes", w)
+			e.cfg.Log.InfoContext(ctx, "stop a container that can write what the Revision reads or mounts, before Compose does",
+				"project", project, "container", canonicalName(ct), "writes", w)
 			if _, err := cl.ContainerStop(ctx, ct.ID, client.ContainerStopOptions{}); err != nil {
 				return stopped, fmt.Errorf("stop container %s: %w", canonicalName(ct), err)
 			}
@@ -259,9 +251,24 @@ func (e *Engine) stopWriters(ctx context.Context, app domain.Application, p *typ
 		}
 	}
 	if len(stopped) == 0 {
-		e.cfg.Log.DebugContext(ctx, "no container of the project writes where the Revision mounts", "project", p.Name)
+		e.cfg.Log.DebugContext(ctx, "no container of the project writes what the Revision reads or mounts", "project", project)
 	}
 	return stopped, nil
+}
+
+// through reports whether a folder holds one that resolving a path of p's reads, or a file compose read for it:
+// each parent's own resolution, which only a writer above that parent could change.
+func through(app domain.Application, p *types.Project, dir string) func(string) bool {
+	var dirs []string
+	for _, b := range projectPaths(p) {
+		dirs = append(dirs, infolder.Dirs(b.raw)...)
+	}
+	for _, f := range readFiles(app, p, dir) {
+		dirs = append(dirs, infolder.Dirs(f)...)
+	}
+	return func(w string) bool {
+		return slices.ContainsFunc(dirs, func(d string) bool { return infolder.Within(d, w) })
+	}
 }
 
 // readFiles is every file compose read for p from dir: its compose files, .env and the env files of its includes,

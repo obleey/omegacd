@@ -586,11 +586,39 @@ func (e *Engine) Sync(ctx context.Context, app domain.Application, dir string, o
 	return redacted(app, dir, e.sync(ctx, app, dir, opts))
 }
 
+// afterLoad runs between a Sync's first load and its look for writers; tests change the folder there.
+var afterLoad = func() {}
+
 func (e *Engine) sync(ctx context.Context, app domain.Application, dir string, opts domain.SyncOptions) (err error) {
 	hc := e.hc
-	p, err := e.load(ctx, app, dir)
-	if err != nil {
-		return fmt.Errorf("load compose project: %w", err)
+	// what the load read, a container of the last Revision that can write it may have swapped since the Agent checked
+	// it (Q568): such containers stop before anything of the project leaves the Agent, and it is loaded again. A load
+	// that failed tells nothing of where it read, so then every writer of the folder stops.
+	var stopped []string
+	upDone := false
+	defer func() {
+		if err != nil && !upDone && len(stopped) > 0 { // M2-11: a Sync that fails leaves the app as it ran
+			e.restart(ctx, stopped)
+		}
+	}()
+	p, loadErr := e.load(ctx, app, dir)
+	folder := infolder.Physical(dir)
+	writes := func(w string) bool { return infolder.Within(w, folder) || infolder.Within(folder, w) }
+	if loadErr == nil {
+		writes = through(app, p, dir)
+	}
+	afterLoad()
+	if stopped, err = e.stopWriters(ctx, app.Name, writes); err != nil {
+		return err
+	}
+	if len(stopped) > 0 {
+		first := loadErr
+		if p, loadErr = e.load(ctx, app, dir); loadErr != nil && first == nil {
+			return fmt.Errorf("load compose project: %w\n  (a container of its last Revision changed where a path leads once its Agent had checked it)", loadErr)
+		}
+	}
+	if loadErr != nil {
+		return fmt.Errorf("load compose project: %w", loadErr)
 	}
 	if err := checkNoBuild(p); err != nil {
 		return err
@@ -646,26 +674,6 @@ func (e *Engine) sync(ctx context.Context, app domain.Application, dir string, o
 	// the one-shots others wait for (migrations) run first, with what they need: only once they completed is the rest
 	// touched. Compose's up recreates every changed container before it starts any, so a failing migration would leave
 	// the app's new container created but never started, and its old one gone (M2-11)
-	stopped, err := e.stopWriters(ctx, app, p, dir)
-	upDone := false
-	defer func() {
-		if err != nil && !upDone && len(stopped) > 0 { // M2-11: a Sync that fails leaves the app as it ran
-			e.restart(ctx, stopped)
-		}
-	}()
-	if err != nil {
-		return err
-	}
-	if len(stopped) > 0 { // what compose read and the policy checked, a writer may have swapped meanwhile: again, without
-		if p, err = e.load(ctx, app, dir); err == nil {
-			if err = checkNoBuild(p); err == nil {
-				err = e.owned(ctx, app.Name, p, dir)
-			}
-		}
-		if err != nil {
-			return fmt.Errorf("%w\n  (a container of its last Revision changed where a path leads once its Agent had checked it)", err)
-		}
-	}
 	up := p
 	if inits := initServices(p); len(inits) > 0 {
 		if err := e.runInits(ctx, svc, hc.cli.Client(), p, inits, create, opts.Registries); err != nil {

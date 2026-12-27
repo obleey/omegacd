@@ -1034,6 +1034,11 @@ func TestNestedUnderRunning(t *testing.T) {
 		return len(ctrs.Items) == 1
 	}
 	rev2 := "services:\n  b:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    volumes: [\"./data/x:/host\"]\n"
+	syncPlanting := func(app domain.Application, dir string, plant func()) error { // plant: what the writer does after the check
+		afterLoad = plant
+		defer func() { afterLoad = func() {} }()
+		return strict.Sync(ctx, app, dir, domain.SyncOptions{})
+	}
 
 	// it plants the link as it is stopped, through a volume binding the folder: refused, and it runs again
 	app := testApp(t, strict)
@@ -1064,10 +1069,10 @@ func TestNestedUnderRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, dir, "compose.yaml", rev2)
-	err = strict.Sync(ctx, app, dir, domain.SyncOptions{Auth: func(context.Context, []string) ([]domain.RegistryCredential, error) {
+	err = syncPlanting(app, dir, func() {
 		os.Remove(filepath.Join(dir, "data", "x"))
-		return nil, os.Symlink("/", filepath.Join(dir, "data", "x"))
-	}})
+		os.Symlink("/", filepath.Join(dir, "data", "x"))
+	})
 	if !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "doesn't allow it") {
 		t.Fatalf("want a refusal of the link: %v", err)
 	}
@@ -1085,10 +1090,10 @@ func TestNestedUnderRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, dir, "compose.yaml", "services:\n  b:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    volumes: [\"./cfg/etc:/host:ro\"]\n")
-	err = strict.Sync(ctx, app, dir, domain.SyncOptions{Auth: func(context.Context, []string) ([]domain.RegistryCredential, error) {
+	err = syncPlanting(app, dir, func() {
 		os.Remove(filepath.Join(dir, "data", "m"))
-		return nil, os.Symlink("/", filepath.Join(dir, "data", "m"))
-	}})
+		os.Symlink("/", filepath.Join(dir, "data", "m"))
+	})
 	if !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "changed where a path leads") {
 		t.Fatalf("want a refusal of the link: %v", err)
 	}
@@ -1107,10 +1112,10 @@ func TestNestedUnderRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, dir, "compose.yaml", "services:\n  b:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    env_file: [./data/x.env]\n")
-	err = strict.Sync(ctx, app, dir, domain.SyncOptions{Auth: func(context.Context, []string) ([]domain.RegistryCredential, error) {
+	err = syncPlanting(app, dir, func() {
 		os.Remove(filepath.Join(dir, "data", "x.env"))
-		return nil, os.Symlink(outside, filepath.Join(dir, "data", "x.env"))
-	}})
+		os.Symlink(outside, filepath.Join(dir, "data", "x.env"))
+	})
 	if !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "changed where a path leads") || strings.Contains(err.Error(), "outside-value") {
 		t.Fatalf("want a refusal of the env_file: %v", err)
 	}
@@ -1132,6 +1137,16 @@ func TestNestedUnderRunning(t *testing.T) {
 	}
 	if !running(app, "a") {
 		t.Error("a failed Sync left the app stopped")
+	}
+
+	// a Revision refused while one writes its folder: the refusal is the second load's, and it runs again
+	write(t, dir, "compose.yaml", "services:\n  a:\n    image: busybox\n    privileged: true\n")
+	if err := strict.Sync(ctx, app, dir, domain.SyncOptions{}); !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "privileged") ||
+		strings.Contains(err.Error(), "changed where a path leads") {
+		t.Fatalf("want the refusal: %v", err)
+	}
+	if !running(app, "a") {
+		t.Error("a refused Sync left the app stopped")
 	}
 	e := newTestEngine(t)
 

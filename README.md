@@ -462,7 +462,8 @@ with the Host's files and sockets. Never allowed: the Agent's state dir, its wor
 `provider:` services and `models:`, a bind (or a config's or secret's file) under a folder of the Application's that a
 container binds writable, a path naming `..` (past a link it leads elsewhere than it reads), and any service setting
 this OmegaCD doesn't know yet (a newer Compose's): the Sync names
-it. A container of the last Revision that can write where the new one mounts is stopped before Compose mounts it. Every file
+it. A container of the last Revision that can write what the new one reads or mounts is stopped first, and the
+project loaded again; it starts again if the Sync fails. Every file
 the Agent reads for a project
 (compose files, `.env`, `env_file`, `label_file`, `include` with its `env_file`, `extends`, configs' and secrets'
 `file:`, a seccomp profile) must be in the Application's folder, and an `include` or `extends` names its file as a

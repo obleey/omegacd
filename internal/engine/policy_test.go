@@ -403,13 +403,15 @@ func TestVolumesOwnedEngineFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	list, allOK := "", false
+	list, allOK, failRunning := "", false, false
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/_ping"):
 			w.Header().Set("Api-Version", "1.47")
 		case strings.HasSuffix(r.URL.Path, "/containers/json") && list != "":
 			w.Write([]byte(list))
+		case strings.HasSuffix(r.URL.Path, "/containers/json") && r.URL.Query().Get("all") != "1" && !failRunning:
+			w.Write([]byte("[]"))
 		case strings.HasSuffix(r.URL.Path, "/containers/json") && allOK && r.URL.Query().Get("all") == "1":
 			w.Write([]byte("[]"))
 		case strings.HasSuffix(r.URL.Path, "/volumes/web_ok"):
@@ -441,7 +443,7 @@ func TestVolumesOwnedEngineFails(t *testing.T) {
 	if err := e.Sync(t.Context(), domain.Application{Name: "web"}, dir, domain.SyncOptions{}); err == nil || !strings.Contains(err.Error(), "list containers") {
 		t.Errorf("the project's containers: %v", err)
 	}
-	allOK = true // every container listed, only the running ones not: the writers' list fails the Sync
+	allOK, failRunning = true, true // every container listed, only the running ones not: the writers' list fails the Sync
 	if err := e.Sync(t.Context(), domain.Application{Name: "web"}, dir, domain.SyncOptions{}); err == nil || !strings.Contains(err.Error(), "list containers") {
 		t.Errorf("the project's running containers: %v", err)
 	}
@@ -458,7 +460,7 @@ func TestVolumesOwnedEngineFails(t *testing.T) {
 		`[{"Id":"c1","Names":["/web-s-1"],"Mounts":[{"Type":"bind","Source":"` + dir + `","RW":true}]}]`: "stop container web-s-1",
 	} {
 		list = l
-		if _, err := e.stopWriters(t.Context(), domain.Application{Name: "web"}, p, dir); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := e.stopWriters(t.Context(), "web", through(domain.Application{Name: "web"}, p, dir)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("want %q, got %v", want, err)
 		}
 	}
