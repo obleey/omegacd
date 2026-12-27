@@ -52,6 +52,11 @@ check "no person's key covers the Host: secrets init refuses a Host-only rule (Q
 "$BIN" secrets key add me "$ME" >/dev/null
 check "secrets key list: the key, for all Hosts" '"$BIN" secrets key list | grep "^me " | grep -q "all Hosts"'
 out=$(cd "$REPO" && "$BIN" secrets init --host box 2>&1); rc=$?
+HK=$(grep -o "hostKey=age1[a-z0-9]*" "$AGENT_LOG" | tail -1 | cut -d= -f2)
+check "keys .sops.yaml doesn't list yet are refused unless accepted, shown as the Agent logs its Host Key (Q555)" \
+  '[ $rc -ne 0 ] && [ ! -e "$REPO/.sops.yaml" ] && echo "$out" | grep -qF "Host box  $HK  Host box" && echo "$out" | grep -qF "Host box  $ME  me" &&
+   echo "$out" | grep -q -- "--accept-keys age1" || { echo "$out" >&2; false; }'
+out=$(cd "$REPO" && "$BIN" secrets init --host box --accept-keys "$HK,$ME" 2>&1); rc=$?
 check "secrets init writes the Application's rule, for the Host Key and the person's key (Q197, Q286)" \
   '[ $rc -eq 0 ] && grep -qF "path_regex: ^apps/shop/.*\.sops\." "$REPO/.sops.yaml" && grep -qF "age: $RCPT,$ME" "$REPO/.sops.yaml"'
 
@@ -75,7 +80,7 @@ ANA=$("$BIN" keygen --out - 2>/dev/null | grep -o 'age1[a-z0-9]*' | head -1)
 out=$("$BIN" app diff $APP 2>&1)
 check "a file encrypted for an outdated set of keys warns, naming it and the rekey" \
   'echo "$out" | grep -q "warning: .sops.env is encrypted for an outdated set of keys (not for ${ANA:0:8}…" && echo "$out" | grep -q "omegacd secrets rekey"'
-out=$(cd "$REPO" && "$BIN" secrets rekey 2>&1); rc=$?
+out=$(cd "$REPO" && "$BIN" secrets rekey --accept-keys "$ANA" 2>&1); rc=$?
 check "secrets rekey refreshes the rule and rekeys the file (Q288)" \
   '[ $rc -eq 0 ] && echo "$out" | grep -q "rekeyed     apps/shop/.sops.env" && grep -qF "age: $RCPT,$ANA,$ME" "$REPO/.sops.yaml"'
 gitc commit -qam rekeyed
@@ -93,6 +98,9 @@ check "the Host enrolled again with a new Host Key" '[ -n "$RCPT" ] && [ "$RCPT"
 out=$("$BIN" app sync $APP --wait --timeout 3m 2>&1); rc=$?
 check "its secret files no longer decrypt there, the Sync saying why (M5-08)" '[ $rc -ne 0 ] && echo "$out" | grep -q "can.t be decrypted on this Host"'
 out=$(cd "$REPO" && "$BIN" secrets rekey 2>&1); rc=$?
+check "a changed Host Key is refused unless accepted, the one it replaces shown (Q555)" \
+  '[ $rc -ne 0 ] && echo "$out" | grep -qF "  Host box  $OLD" && echo "$out" | grep -qF -- "--accept-keys $RCPT" && ! grep -qF "$RCPT" "$REPO/.sops.yaml" || { echo "$out" >&2; false; }'
+out=$(cd "$REPO" && "$BIN" secrets rekey --accept-keys "$RCPT" 2>&1); rc=$?
 # ana's key covered only the deleted Host: it covers none now (Q291)
 check "secrets rekey with the person's key encrypts them for the new Host Key" '[ $rc -eq 0 ] && grep -qF "age: $RCPT,$ME" "$REPO/.sops.yaml"'
 gitc commit -qam "new host key"
