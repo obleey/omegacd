@@ -210,7 +210,10 @@ func write(o Options, r Result) error {
 		return nil
 	}
 	files := maps.Clone(r.Files)
-	composeFiles := defs[0].ComposeFiles
+	var composeFiles []string // the definition is the Control Plane's to relay too: each one it names, one it sent
+	for _, f := range defs[0].ComposeFiles {
+		composeFiles = append(composeFiles, path.Clean(strings.TrimPrefix(f, "./")))
+	}
 	if len(composeFiles) == 0 {
 		composeFiles = []string{"compose.yaml"}
 	}
@@ -968,8 +971,8 @@ func sopsName(rel string) string {
 	return dir + base[:i] + ".sops" + base[i:]
 }
 
-// secretLine is a `key: value`, `"key": "value",`, KEY=value or `- KEY=value` line, for secretContent.
-var secretLine = regexp.MustCompile(`^\s*(?:-\s*)?["']?([A-Za-z0-9_.-]+)["']?\s*[:=]\s*(.*?)\s*,?\s*$`)
+// secretLine is a `key: value`, `"key": "value",`, KEY=value, `export KEY=value` or `- KEY=value` line, for secretContent.
+var secretLine = regexp.MustCompile(`^\s*(?:-\s*|export\s+)?["']?([A-Za-z0-9_.-]+)["']?\s*[:=]\s*(.*?)\s*,?\s*$`)
 
 // secretContent guesses from a file's content that it holds a key or credential: a private key, an age
 // identity, or a setting with a secret-like name and a literal value (password: hunter2, "token": "abc").
@@ -1044,6 +1047,9 @@ func exposed(r Result, composeFiles []string) error {
 		}
 	}
 	for _, f := range composeFiles {
+		if _, ok := r.Files[f]; !ok {
+			return why("its definition names %s, which isn't among the files that came back", f)
+		}
 		var doc struct {
 			Services map[string]struct {
 				Environment any `yaml:"environment"`

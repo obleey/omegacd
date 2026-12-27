@@ -167,7 +167,7 @@ func TestWriteRefusesPathsOutside(t *testing.T) {
 	repo := t.TempDir()
 	var out bytes.Buffer
 	err := Write(Options{Repo: repo, AppsDir: "apps", Definitions: "platform/apps.yaml", Out: &out},
-		[]Result{{Name: "x", Files: map[string][]byte{"../../evil": []byte("x")}, Definition: definition("x", "apps/x")}})
+		[]Result{{Name: "x", Files: map[string][]byte{"compose.yaml": []byte("services: {}\n"), "../../evil": []byte("x")}, Definition: definition("x", "apps/x")}})
 	if err == nil || !strings.Contains(out.String(), `the Agent sent "../../evil", outside apps/x`) {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
@@ -301,13 +301,13 @@ func TestWriteRefusesOtherKeys(t *testing.T) {
 				settings, _ := secrets.EncryptKeys([]byte("webhookSecret: x\npollInterval: 1m\n"), "omegacd.sops.yaml", keys[:2], config.SecretKeys)
 				out.Reset()
 				if err := Write(Options{Repo: repo, AppsDir: "apps", Definitions: "platform/apps.yaml", Out: &out, Recipients: keys[:2], HostOnly: true, Force: true},
-					[]Result{{Name: "x", Files: map[string][]byte{"omegacd.sops.yaml": settings}, Definition: definition("x", "apps/x")}}); err != nil {
+					[]Result{{Name: "x", Files: map[string][]byte{"compose.yaml": []byte("services: {}\n"), "omegacd.sops.yaml": settings}, Definition: definition("x", "apps/x")}}); err != nil {
 					t.Fatalf("%v\n%s", err, out.String())
 				}
 				little, _ := secrets.EncryptKeys([]byte("DB_PASSWORD=hunter2-topsecret\n"), "app.sops.env", keys[:2], "^NOMATCH$")
 				out.Reset()
 				err := Write(Options{Repo: repo, AppsDir: "apps", Definitions: "platform/apps.yaml", Out: &out, Recipients: keys[:2], HostOnly: true, Force: true},
-					[]Result{{Name: "x", Files: map[string][]byte{"app.sops.env": little}, Definition: definition("x", "apps/x")}})
+					[]Result{{Name: "x", Files: map[string][]byte{"compose.yaml": []byte("services: {}\n"), "app.sops.env": little}, Definition: definition("x", "apps/x")}})
 				if b, _ := os.ReadFile(filepath.Join(repo, "apps/x/app.sops.env")); err == nil || bytes.Contains(b, []byte("hunter2")) ||
 					!strings.Contains(out.String(), "app.sops.env doesn't encrypt what the Agent does") {
 					t.Fatalf("%v\n%s", err, out.String())
@@ -325,7 +325,7 @@ func TestWriteRefusesOtherKeys(t *testing.T) {
 				// what is encrypted is the Agent's choice, not the relayed file's: all of it
 				chosen, _ := secrets.EncryptKeys([]byte("DB_PASSWORD=hunter2-topsecret\n"), "app.sops.env", keys[:2], "^NOMATCH$")
 				if err := Write(Options{Repo: repo, AppsDir: "apps", Definitions: "platform/apps.yaml", Out: &out, Recipients: keys[:2], Force: true},
-					[]Result{{Name: "x", Files: map[string][]byte{"app.sops.env": chosen}, Definition: definition("x", "apps/x")}}); err != nil {
+					[]Result{{Name: "x", Files: map[string][]byte{"compose.yaml": []byte("services: {}\n"), "app.sops.env": chosen}, Definition: definition("x", "apps/x")}}); err != nil {
 					t.Fatal(err)
 				}
 				if b, _ := os.ReadFile(filepath.Join(repo, "apps/x/app.sops.env")); bytes.Contains(b, []byte("hunter2")) || bytes.Contains(b, []byte("encrypted_regex")) {
@@ -373,12 +373,18 @@ func TestWriteRefusesPlainSecrets(t *testing.T) {
 		"a Compose secret's file": {with(compose("services: {web: {image: x, secrets: [pw]}}\nsecrets:\n  pw: {file: ./pw.txt}\n"), "pw.txt", "hunter2\n"),
 			"compose.yaml: secret pw's file came back in plain text"},
 		"a compose file not YAML": {compose("services: [\n"), "compose.yaml: yaml"},
+		"export in .env":          {with(compose("services: {web: {image: x}}\n"), ".env", "export DB_PASSWORD=hunter2-topsecret\n"), ".env came back in plain text"},
+		"a compose file not sent": {compose("services: {web: {image: x}}\n"), "its definition names other.yaml, which isn't among the files"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			repo := t.TempDir()
 			var out bytes.Buffer
+			def := definition("x", "apps/x")
+			if name == "a compose file not sent" { // ./compose.yaml is compose.yaml: checked; other.yaml isn't there
+				def, _ = appdef.MarshalAdopting(domain.Application{Name: "x", Path: "apps/x", RepoURL: "https://example.com/r.git", ComposeFiles: []string{"./compose.yaml", "other.yaml"}})
+			}
 			err := Write(Options{Repo: repo, AppsDir: "apps", Definitions: "platform/apps.yaml", Out: &out},
-				[]Result{{Name: "x", Files: tc.files, Definition: definition("x", "apps/x")}})
+				[]Result{{Name: "x", Files: tc.files, Definition: def}})
 			if _, statErr := os.Stat(filepath.Join(repo, "apps/x")); err == nil || statErr == nil ||
 				!strings.Contains(out.String(), tc.want) || !strings.Contains(out.String(), "nothing of x written") {
 				t.Fatalf("%v\n%s", err, out.String())
