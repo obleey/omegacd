@@ -118,7 +118,8 @@ func TestParse(t *testing.T) {
 		"agent:\n  workDirAllow: [[a]]\n":    "line 2: agent.workDirAllow: want a value, or a list of values",
 		"sourceServer:\n  PollInterval: 1\n": "line 2: sourceServer.PollInterval: no such setting; did you mean logLevel?",
 		"agent:\n  allow: x\n":               "line 2: agent.allow: want a list of entries, each with apps:",
-		"agent:\n  allow:\n    - apps: [web]\n      sokcet: true\n": "line 3: agent.allow: field sokcet not found",
+		"agent:\n  allow:\n    - apps: [web]\n      sokcet: true\n":      "line 3: agent.allow: field sokcet not found",
+		"agent:\n  allow:\n    - apps: [web]\n      privileged: often\n": "line 3: agent.allow: an entry: yaml: unmarshal errors",
 	} {
 		v, err := Parse([]byte(in))
 		if want == "" {
