@@ -252,7 +252,10 @@ func tty(c *CLI) { c.StdinTTY = true }
 // Q555: a key the server serves that .sops.yaml doesn't list for its Host yet is written only once a person accepted
 // it, at a terminal or by --accept-keys; one it lists already needs nothing; one dropped is said.
 func TestSecretsKeysApproved(t *testing.T) {
-	host, ana, served := newIdentity(t).Recipient().String(), newIdentity(t).Recipient().String(), newIdentity(t).Recipient().String()
+	anaID := newIdentity(t)
+	host, ana, served := newIdentity(t).Recipient().String(), anaID.Recipient().String(), newIdentity(t).Recipient().String()
+	t.Setenv("SOPS_AGE_KEY", anaID.String())
+	t.Setenv("SOPS_AGE_KEY_FILE", "")
 	repo := gitRepo(t)
 	srv := keysAPI(t, host, ana)
 	r := run(t, srv, nil, "", "secrets", "init", "--host", "web")

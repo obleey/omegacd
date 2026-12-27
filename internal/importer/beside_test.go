@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"filippo.io/age"
+	"github.com/getsops/sops/v3/keyservice"
+	sopsdotenv "github.com/getsops/sops/v3/stores/dotenv"
 
 	"github.com/obleey/omegacd/internal/appdef"
 	"github.com/obleey/omegacd/internal/domain"
@@ -255,12 +257,14 @@ func TestWriteWithoutFrom(t *testing.T) {
 }
 
 // Q569: the Control Plane relays the keys to the Agent, so a secret that comes back encrypted for other keys than the
-// person accepted, or isn't SOPS, writes nothing of its stack.
+// person accepted, or isn't SOPS, writes nothing of its stack; one for the keys is written with a new data key, made
+// with the person's key (one the Control Plane passed on opens nothing then), or kept with --host-only.
 func TestWriteRefusesOtherKeys(t *testing.T) {
+	ids := make([]*age.X25519Identity, 3)
 	keys := make([]string, 3)
 	for i := range keys {
-		id, _ := age.GenerateX25519Identity()
-		keys[i] = id.Recipient().String()
+		ids[i], _ = age.GenerateX25519Identity()
+		keys[i] = ids[i].Recipient().String()
 	}
 	theirs, err := secrets.Encrypt([]byte("A=1\n"), "app.sops.env", keys[2:])
 	if err != nil {
@@ -268,28 +272,60 @@ func TestWriteRefusesOtherKeys(t *testing.T) {
 	}
 	ours, _ := secrets.Encrypt([]byte("A=1\n"), "app.sops.env", []string{keys[1], keys[0]})
 	for name, tc := range map[string]struct {
-		file []byte
-		want string
+		file     []byte
+		key      string // the person's, where sops reads it
+		hostOnly bool
+		want     string
 	}{
-		"another key": {theirs, "app.sops.env came back encrypted for " + keys[2] + ", not the keys you accepted: nothing of x written"},
-		"not sops":    {[]byte("A=1\n"), "app.sops.env: read the keys"},
-		"the keys":    {ours, ""},
+		"another key":         {theirs, ids[0].String(), false, "app.sops.env came back encrypted for " + keys[2] + ", not the keys you accepted: nothing of x written"},
+		"not sops":            {[]byte("A=1\n"), ids[0].String(), false, "read the keys app.sops.env"},
+		"no key of yours":     {ours, ids[2].String(), false, "your key must be where sops reads it"},
+		"no key, --host-only": {ours, ids[2].String(), true, "apps/x/app.sops.env keeps the data key the Agent made"},
+		"the keys":            {ours, ids[0].String(), false, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Setenv("SOPS_AGE_KEY", tc.key)
+			t.Setenv("SOPS_AGE_KEY_FILE", "")
 			repo := t.TempDir()
 			var out bytes.Buffer
-			err := Write(Options{Repo: repo, AppsDir: "apps", Definitions: "platform/apps.yaml", Out: &out, Recipients: keys[:2]},
+			err := Write(Options{Repo: repo, AppsDir: "apps", Definitions: "platform/apps.yaml", Out: &out, Recipients: keys[:2], HostOnly: tc.hostOnly},
 				[]Result{{Name: "x", Files: map[string][]byte{"compose.yaml": []byte("services: {}\n"), "app.sops.env": tc.file}, Definition: definition("x", "apps/x")}})
-			_, statErr := os.Stat(filepath.Join(repo, "apps/x"))
-			if tc.want == "" {
-				if err != nil || statErr != nil {
+			written, statErr := os.ReadFile(filepath.Join(repo, "apps/x/app.sops.env"))
+			switch {
+			case tc.hostOnly:
+				if err != nil || !bytes.Equal(written, ours) || !strings.Contains(out.String(), tc.want) {
+					t.Fatalf("%v\n%s", err, out.String())
+				}
+			case tc.want == "":
+				dir := t.TempDir()
+				os.WriteFile(filepath.Join(dir, "app.sops.env"), written, 0o600)
+				_, decErr := (secrets.Decryptor{}).DecryptDir(dir, []string{ids[1].String()})
+				if err != nil || statErr != nil || decErr != nil || bytes.Equal(written, ours) {
+					t.Fatalf("%v %v %v\n%s", err, statErr, decErr, out.String())
+				}
+				if dk(t, written, ids[1]) == dk(t, ours, ids[1]) {
+					t.Fatal("written with the data key the Agent made")
+				}
+			default:
+				if err == nil || !strings.Contains(out.String(), tc.want) || statErr == nil {
 					t.Fatalf("%v %v\n%s", err, statErr, out.String())
 				}
-				return
-			}
-			if err == nil || !strings.Contains(out.String(), tc.want) || statErr == nil {
-				t.Fatalf("%v %v\n%s", err, statErr, out.String())
 			}
 		})
 	}
+}
+
+// dk is the data key of a SOPS dotenv file, opened with id.
+func dk(t *testing.T, file []byte, id *age.X25519Identity) string {
+	t.Helper()
+	t.Setenv("SOPS_AGE_KEY", id.String())
+	tree, err := (&sopsdotenv.Store{}).LoadEncryptedFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := tree.Metadata.GetDataKeyWithKeyServices([]keyservice.KeyServiceClient{keyservice.NewLocalClient()}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(key)
 }

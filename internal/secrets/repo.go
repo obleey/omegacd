@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/getsops/sops/v3"
+	"github.com/getsops/sops/v3/aes"
 	"github.com/getsops/sops/v3/cmd/sops/common"
 	"github.com/getsops/sops/v3/config"
 	"github.com/getsops/sops/v3/keyservice"
@@ -166,7 +167,7 @@ func value(n *yaml.Node, key string) string {
 	return ""
 }
 
-// Rekey is sops updatekeys on every *.sops.* file (Q288): the same data key and values, its rule's keys. The person's
+// Rekey encrypts every *.sops.* file again for its rule's keys (Q288), the same values with a new data key. The person's
 // key is read where sops reads it (SOPS_AGE_KEY, SOPS_AGE_KEY_FILE, its keys file); a file already encrypted for
 // exactly its rule's keys is left as it is.
 func (SOPS) Rekey(dir string) (Rekeyed, error) {
@@ -206,17 +207,12 @@ func (SOPS) Rekey(dir string) (Rekeyed, error) {
 		if sameKeys(tree.Metadata.KeyGroups, rule.KeyGroups) {
 			return nil
 		}
-		key, err := tree.Metadata.GetDataKeyWithKeyServices(svcs, nil)
-		if err != nil {
+		if _, err := tree.Metadata.GetDataKeyWithKeyServices(svcs, nil); err != nil {
 			out.CantOpen = append(out.CantOpen, rel)
 			return nil
 		}
-		tree.Metadata.KeyGroups = rule.KeyGroups
-		if errs := tree.Metadata.UpdateMasterKeysWithKeyServices(key, svcs); len(errs) > 0 { // coverage: unreachable, age keys from a rule sops just parsed always wrap a key
-			return fmt.Errorf("%s: %w", rel, errors.Join(errs...))
-		}
-		b, err := store.EmitEncryptedFile(tree)
-		if err != nil { // coverage: unreachable, emitting a tree the same store just loaded
+		b, err := reencrypt(store, &tree, rule.KeyGroups)
+		if err != nil {
 			return fmt.Errorf("%s: %w", rel, err)
 		}
 		if err := os.WriteFile(path, b, 0o644); err != nil {
@@ -226,6 +222,39 @@ func (SOPS) Rekey(dir string) (Rekeyed, error) {
 		return nil
 	})
 	return out, err
+}
+
+// reencrypt is tree, opened with the person's key, encrypted again for groups with a new data key: one a key removed
+// or a Control Plane once learned opens nothing written after (C3).
+func reencrypt(store common.Store, tree *sops.Tree, groups []sops.KeyGroup) ([]byte, error) {
+	svcs := []keyservice.KeyServiceClient{keyservice.NewLocalClient()}
+	if _, err := common.DecryptTree(common.DecryptTreeOpts{Tree: tree, KeyServices: svcs, Cipher: aes.NewCipher()}); err != nil {
+		return nil, err
+	}
+	tree.Metadata.KeyGroups = groups
+	key, errs := tree.GenerateDataKeyWithKeyServices(svcs)
+	if len(errs) > 0 { // coverage: unreachable, age keys from a rule sops just parsed always wrap a key
+		return nil, errors.Join(errs...)
+	}
+	if err := common.EncryptTree(common.EncryptTreeOpts{DataKey: key, Tree: tree, Cipher: aes.NewCipher()}); err != nil { // coverage: unreachable, a tree just decrypted and a new key
+		return nil, err
+	}
+	return store.EmitEncryptedFile(*tree)
+}
+
+// Rotate is the SOPS file encrypted again for the same keys with a new data key, opened with the person's key where
+// sops reads it: what omegacd import wrote, the Agent's data key passed through the Control Plane (Q569).
+func Rotate(encrypted []byte, name string) ([]byte, error) {
+	store := common.StoreForFormat(formatFor(DecryptedName(name)), config.NewStoresConfig())
+	tree, err := store.LoadEncryptedFile(encrypted)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	b, err := reencrypt(store, &tree, tree.Metadata.KeyGroups)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	return b, nil
 }
 
 // sameKeys reports whether two sets of key groups name the same keys, in any order.

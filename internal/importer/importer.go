@@ -147,6 +147,7 @@ type Options struct {
 	// that Host in .sops.yaml, so omegacd secrets rekey keeps them encrypted for its current keys (M7-04 finding 56)
 	Host       string
 	Recipients []string
+	HostOnly   bool // --host-only: a secret no key of the person's opens keeps the data key the Agent made
 }
 
 // Write puts the stacks' results into the checkout and reports per stack what it did. A stack that can't be imported
@@ -207,17 +208,28 @@ func write(o Options, r Result) error {
 	if o.DryRun {
 		return nil
 	}
+	files := maps.Clone(r.Files)
 	for _, rel := range slices.Sorted(maps.Keys(r.Files)) { // the Control Plane relays the keys: a file for others never reaches Git
 		if !secrets.Encrypted(path.Base(rel)) {
 			continue
 		}
-		have, err := secrets.Recipients(r.Files[rel], path.Base(rel))
+		have, err := secrets.Recipients(r.Files[rel], rel)
 		if err != nil {
-			return fmt.Errorf("%s: %w", rel, err)
+			return err
 		}
 		if slices.Sort(have); !slices.Equal(have, slices.Sorted(slices.Values(o.Recipients))) {
 			return fmt.Errorf("%s came back encrypted for %s, not the keys you accepted: nothing of %s written; "+
 				"your OmegaCD may be compromised: turn import off on that Host", rel, strings.Join(have, ","), r.Name)
+		}
+		// and with a data key of its own: the Agent's passed through the Control Plane
+		if files[rel], err = secrets.Rotate(r.Files[rel], rel); err != nil {
+			if o.HostOnly {
+				files[rel] = r.Files[rel]
+				fmt.Fprintf(o.Out, "    note     %s keeps the data key the Agent made: no key of yours opens it (--host-only)\n", path.Join(dir, rel))
+				continue
+			}
+			return fmt.Errorf("%w: your key must be where sops reads it (SOPS_AGE_KEY_FILE, or the file omegacd keygen wrote) "+
+				"for import to give each secret a data key of its own", err)
 		}
 	}
 	if o.Force {
@@ -233,7 +245,7 @@ func write(o Options, r Result) error {
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(p, r.Files[rel], 0o644); err != nil { // coverage: unreachable, into the folder just made above
+		if err := os.WriteFile(p, files[rel], 0o644); err != nil { // coverage: unreachable, into the folder just made above
 			return err
 		}
 	}

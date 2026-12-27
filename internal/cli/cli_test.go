@@ -551,6 +551,8 @@ func gitRepo(t *testing.T) string {
 
 func TestImport(t *testing.T) {
 	id, person := newIdentity(t), newIdentity(t)
+	t.Setenv("SOPS_AGE_KEY", person.String()) // import gives each secret a new data key with it
+	t.Setenv("SOPS_AGE_KEY_FILE", "")
 	_, srv := newAPI(t, map[string]any{"GET /api/settings/hosts": []domain.HostView{
 		{Host: domain.Host{Name: "edge", AgeRecipient: "age1edge"}},
 		{Host: domain.Host{Name: "vps", AgeRecipient: id.Recipient().String()}},
