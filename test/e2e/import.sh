@@ -49,7 +49,7 @@ imports() {
   AGENT_SECRET_GROUP=$(id -g) AGENT_IMPORT=true enroll box$n # a Control Plane's stack needs it (Q438)
   AGENTS="$AGENTS $AGENT"
   check "$engine: an Agent allowing imports warns so in its log (Q557)" \
-    'grep -q "import allowed: remove OMEGACD_AGENT_IMPORT once" "$AGENT_LOG"'
+    'grep -q "import allowed: the Control Plane can read this Host.s stacks and their secrets; remove OMEGACD_AGENT_IMPORT once" "$AGENT_LOG"'
   local S=$T/stacks$n
   mkdir -p "$S/imp$n/data" "$S/shared"
   cat > "$S/imp$n/compose.yaml" <<'EOF'

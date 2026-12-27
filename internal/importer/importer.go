@@ -207,6 +207,19 @@ func write(o Options, r Result) error {
 	if o.DryRun {
 		return nil
 	}
+	for _, rel := range slices.Sorted(maps.Keys(r.Files)) { // the Control Plane relays the keys: a file for others never reaches Git
+		if !secrets.Encrypted(path.Base(rel)) {
+			continue
+		}
+		have, err := secrets.Recipients(r.Files[rel], path.Base(rel))
+		if err != nil {
+			return fmt.Errorf("%s: %w", rel, err)
+		}
+		if slices.Sort(have); !slices.Equal(have, slices.Sorted(slices.Values(o.Recipients))) {
+			return fmt.Errorf("%s came back encrypted for %s, not the keys you accepted: nothing of %s written; "+
+				"your OmegaCD may be compromised: turn import off on that Host", rel, strings.Join(have, ","), r.Name)
+		}
+	}
 	if o.Force {
 		if err := os.RemoveAll(dest); err != nil {
 			return err

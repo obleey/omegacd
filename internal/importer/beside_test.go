@@ -8,8 +8,11 @@ import (
 	"strings"
 	"testing"
 
+	"filippo.io/age"
+
 	"github.com/obleey/omegacd/internal/appdef"
 	"github.com/obleey/omegacd/internal/domain"
+	"github.com/obleey/omegacd/internal/secrets"
 )
 
 // Issue #9: what a stack references beside its folder is handled as it would be inside it, its copy going into the
@@ -248,5 +251,45 @@ func TestWriteWithoutFrom(t *testing.T) {
 		[]Result{{Name: "x", Report: Report{AppDir: "apps/x"}, Files: map[string][]byte{"compose.yaml": []byte("services: {}\n")}, Definition: definition("x", "apps/x")}})
 	if err != nil || strings.Contains(out.String(), "after the takeover") {
 		t.Fatalf("%v\n%s", err, out.String())
+	}
+}
+
+// Q569: the Control Plane relays the keys to the Agent, so a secret that comes back encrypted for other keys than the
+// person accepted, or isn't SOPS, writes nothing of its stack.
+func TestWriteRefusesOtherKeys(t *testing.T) {
+	keys := make([]string, 3)
+	for i := range keys {
+		id, _ := age.GenerateX25519Identity()
+		keys[i] = id.Recipient().String()
+	}
+	theirs, err := secrets.Encrypt([]byte("A=1\n"), "app.sops.env", keys[2:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	ours, _ := secrets.Encrypt([]byte("A=1\n"), "app.sops.env", []string{keys[1], keys[0]})
+	for name, tc := range map[string]struct {
+		file []byte
+		want string
+	}{
+		"another key": {theirs, "app.sops.env came back encrypted for " + keys[2] + ", not the keys you accepted: nothing of x written"},
+		"not sops":    {[]byte("A=1\n"), "app.sops.env: read the keys"},
+		"the keys":    {ours, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := t.TempDir()
+			var out bytes.Buffer
+			err := Write(Options{Repo: repo, AppsDir: "apps", Definitions: "platform/apps.yaml", Out: &out, Recipients: keys[:2]},
+				[]Result{{Name: "x", Files: map[string][]byte{"compose.yaml": []byte("services: {}\n"), "app.sops.env": tc.file}, Definition: definition("x", "apps/x")}})
+			_, statErr := os.Stat(filepath.Join(repo, "apps/x"))
+			if tc.want == "" {
+				if err != nil || statErr != nil {
+					t.Fatalf("%v %v\n%s", err, statErr, out.String())
+				}
+				return
+			}
+			if err == nil || !strings.Contains(out.String(), tc.want) || statErr == nil {
+				t.Fatalf("%v %v\n%s", err, statErr, out.String())
+			}
+		})
 	}
 }
