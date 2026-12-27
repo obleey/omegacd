@@ -65,6 +65,17 @@ func Files(dir string, files []string) error {
 					}
 				}
 				named = append(named, strs(m["env_file"])...)
+				if m["env_file"] == nil { // compose reads the included project's own .env
+					projects := strs(m["project_directory"])
+					if len(projects) == 0 {
+						for _, p := range strs(m["path"]) {
+							projects = append(projects, filepath.Dir(p))
+						}
+					}
+					for _, d := range projects {
+						named = append(named, filepath.Join(d, ".env"))
+					}
+				}
 			}
 			for _, s := range append(slices.Collect(maps.Values(y.Services)), slices.Collect(maps.Values(y.Jobs))...) {
 				if e, ok := s["extends"].(map[string]any); ok {

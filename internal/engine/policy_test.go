@@ -99,6 +99,7 @@ func TestPolicy(t *testing.T) {
 		{"masked paths off", "    security_opt: [unmask=ALL]\n", domain.Allow{Privileged: true}, "privileged: true"},
 		{"writable cgroups", "    security_opt: [writable-cgroups=true]\n", domain.Allow{Privileged: true}, "privileged: true"},
 		{"a seccomp profile", "    security_opt: [seccomp=./p.json]\n", domain.Allow{Privileged: true}, "privileged: true"},
+		{"a seccomp profile of the home folder", "    security_opt: [\"seccomp=~/p.json\"]\n", domain.Allow{}, "names ~: no setting allows it"},
 		// what the policy doesn't know is refused, so a new compose feature isn't let through unseen
 		{"annotations", "    annotations: {a: b}\n", domain.Allow{}, "annotations: the Agent's policy doesn't know it: no setting allows it"},
 		{"a mount type", "    volumes: [{type: npipe, source: x, target: /x}]\n", domain.Allow{}, "a npipe mount: no setting allows it"},
@@ -178,6 +179,8 @@ func TestLoadReadsOnlyTheFolder(t *testing.T) {
 	os.WriteFile(filepath.Join(h.app, "ok.env"), []byte("A=1\n"), 0o644)
 	os.WriteFile(filepath.Join(h.app, "inc.yaml"), []byte("services:\n  i:\n    image: x\n    environment: {T: \"${TOKEN:-}\"}\n"), 0o644)
 	os.WriteFile(filepath.Join(h.app, "inc2.yaml"), []byte("include: [{path: ./inc.yaml, env_file: "+secret+"}]\nservices: {}\n"), 0o644)
+	os.MkdirAll(filepath.Join(h.app, "sub"), 0o755)
+	os.WriteFile(filepath.Join(h.app, "sub", "inc.yaml"), []byte("services:\n  i:\n    image: x\n    environment: {T: \"${TOKEN:-}\"}\n"), 0o644)
 	for name, tc := range map[string]struct{ compose, link string }{
 		"an env_file":                    {compose: "services:\n  s:\n    image: x\n    env_file: [" + secret + "]\n"},
 		"an env_file climbing":           {compose: "services:\n  s:\n    image: x\n    env_file: [../../srv/secret.env]\n"},
@@ -200,10 +203,13 @@ func TestLoadReadsOnlyTheFolder(t *testing.T) {
 		"a pre_start hook's label_file":  {compose: "services:\n  s:\n    image: x\n    pre_start:\n      - image: x\n        label_file: [" + secret + "]\n"},
 		"an env_file naming ..":          {compose: "services:\n  s:\n    image: x\n    env_file: [" + h.app + "/l/../ok.env]\n"},
 		"an include naming ..":           {compose: "include: [l/../inc.yaml]\nservices:\n  s:\n    image: x\n"},
+		"an included project's .env":     {compose: "include: [sub/inc.yaml]\nservices:\n  s:\n    image: x\n", link: "sub/.env"},
+		"a project_directory's .env":     {compose: "include: [{path: ./inc.yaml, project_directory: sub}]\nservices:\n  s:\n    image: x\n", link: "sub/.env"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			os.Remove(filepath.Join(h.app, ".env"))
 			os.Remove(filepath.Join(h.app, "l.env"))
+			os.Remove(filepath.Join(h.app, "sub", ".env"))
 			if tc.link != "" {
 				os.Symlink(secret, filepath.Join(h.app, tc.link))
 			}
@@ -311,6 +317,15 @@ func TestLoadTellsNoValue(t *testing.T) {
 		t.Fatalf("a .env value quoted in the entry to add: %v", err)
 	}
 	os.Remove(filepath.Join(h.app, ".env"))
+	// nor a value of an included project's own .env
+	os.MkdirAll(filepath.Join(h.app, "inc"), 0o755)
+	os.WriteFile(filepath.Join(h.app, "inc", ".env"), []byte("DEEP=included-topsecret\n"), 0o600)
+	os.WriteFile(filepath.Join(h.app, "inc", "compose.yaml"), []byte("services:\n  i:\n    image: x\n    volumes: [\"/srv/${DEEP}:/x\"]\n"), 0o644)
+	os.WriteFile(filepath.Join(h.app, "compose.yaml"), []byte("include: [inc/compose.yaml]\nservices:\n  s:\n    image: x\n"), 0o644)
+	if err := e.Validate(t.Context(), domain.Application{Name: "web"}, h.app); err == nil || strings.Contains(err.Error(), "included-topsecret") {
+		t.Fatalf("an included .env value in a refusal: %v", err)
+	}
+	os.RemoveAll(filepath.Join(h.app, "inc"))
 }
 
 // The policy knows the engine's socket by the endpoint the Agent connects to; one that isn't a socket file, none.

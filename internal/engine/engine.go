@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"os"
@@ -249,7 +250,14 @@ func redacted(dir string, err error) error {
 // scrubber tells a text without dir's .env values, as they are written or as Go, JSON and YAML quote them; a value
 // Compose or the engine changes first (an image told without its tag) it doesn't know.
 func scrubber(dir string) func(string) string {
-	env, _ := dotenv.Read(filepath.Join(dir, ".env")) // none, or one that doesn't parse: unquoted told that
+	env := map[string]string{}
+	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error { // an included project's .env too
+		if err == nil && d.Name() == ".env" && d.Type().IsRegular() {
+			vals, _ := dotenv.Read(p) // one that doesn't parse: unquoted told that
+			maps.Copy(env, vals)
+		}
+		return nil
+	})
 	keys := slices.SortedFunc(maps.Keys(env), func(a, b string) int { return len(env[b]) - len(env[a]) })
 	return func(msg string) string {
 		for _, k := range keys {
@@ -361,7 +369,7 @@ func (e *Engine) Validate(ctx context.Context, app domain.Application, dir strin
 // a staging dir to the app's working dir, or the local working dir to the app dir on a remote Host.
 func rebase(p *types.Project, from, to string) {
 	re := func(path string) string {
-		if rel, err := filepath.Rel(from, path); err == nil && !strings.HasPrefix(rel, "..") {
+		if rel, err := filepath.Rel(from, path); err == nil && filepath.IsLocal(rel) {
 			return filepath.Join(to, rel)
 		}
 		return path

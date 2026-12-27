@@ -363,6 +363,10 @@ func (c *policy) spec(who string, s types.ContainerSpec) {
 	}
 	for _, o := range s.SecurityOpt {
 		if f, ok := strings.CutPrefix(strings.Replace(o, ":", "=", 1), "seccomp="); ok && f != "unconfined" {
+			if strings.HasPrefix(f, "~") { // compose reads it from the home folder
+				c.never = append(c.never, who+": "+f+" names ~: no setting allows it; name it in the folder")
+				continue
+			}
 			if !filepath.IsAbs(f) {
 				f = filepath.Join(c.dir, f)
 			}
