@@ -187,8 +187,10 @@ type bindUse struct {
 func (c *policy) nested(p *types.Project) {
 	paths := projectPaths(p)
 	for _, b := range paths {
+		dirs := infolder.Dirs(b.raw)
 		for _, w := range paths {
-			if w.rw && b.src != w.src && infolder.Within(b.src, w.src) { // a link there may lead anywhere, an allowed root's too
+			// a link there may lead anywhere, an allowed root's too
+			if w.rw && b.src != w.src && slices.ContainsFunc(dirs, func(d string) bool { return infolder.Within(d, w.src) }) {
 				c.never = append(c.never, fmt.Sprintf("%s: %s is under the writable bind %s of %s: no setting allows it; bind the "+
 					"outer folder alone, or that bind read-only", b.who, b.src, c.at(w.src), w.who))
 				break
@@ -216,14 +218,9 @@ func (e *Engine) stopWriters(ctx context.Context, app string, p *types.Project, 
 	if err != nil {
 		return nil, fmt.Errorf("list containers: %w", err)
 	}
-	var through []string // every folder a path of p's passes through, resolved
+	var through []string // every folder resolving a path of p's reads
 	for _, b := range projectPaths(p) {
-		for d := filepath.Dir(b.raw); ; d = filepath.Dir(d) {
-			through = append(through, infolder.Physical(d))
-			if d == filepath.Dir(d) {
-				break
-			}
-		}
+		through = append(through, infolder.Dirs(b.raw)...)
 	}
 	var stopped []string
 	for _, ct := range ctrs.Items {
@@ -261,11 +258,16 @@ func (e *Engine) stopWriters(ctx context.Context, app string, p *types.Project, 
 		e.cfg.Log.DebugContext(ctx, "no container of the project writes where the Revision mounts", "project", p.Name)
 		return nil, nil
 	}
-	return stopped, redacted(dir, e.checkPolicy(ctx, app, p, dir))
+	if err := e.checkPolicy(ctx, app, p, dir); err != nil {
+		return stopped, redacted(dir, fmt.Errorf("%w\n  (a container of its last Revision changed where a path leads once its Agent had checked it)", err))
+	}
+	return stopped, nil
 }
 
-// restart starts again the containers stopWriters stopped for a Sync that failed: the app runs as it did.
+// restart starts again the containers stopWriters stopped for a Sync that failed before Compose's up did: the app
+// runs as it did, the Agent shutting down or not.
 func (e *Engine) restart(ctx context.Context, ids []string) {
+	ctx = context.WithoutCancel(ctx)
 	for _, id := range ids {
 		if _, err := e.hc.cli.Client().ContainerStart(ctx, id, client.ContainerStartOptions{}); err != nil {
 			e.cfg.Log.WarnContext(ctx, "start again a container stopped for a Sync that failed", "container", id, "err", err)

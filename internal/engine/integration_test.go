@@ -1073,6 +1073,27 @@ func TestNestedUnderRunning(t *testing.T) {
 	}
 	noB(app)
 
+	// it re-points a link the path passes through, though the path ends outside its folder (cfg -> data/m -> ../public)
+	app = testApp(t, strict)
+	dir = enginetest.TempDir(t)
+	os.MkdirAll(filepath.Join(dir, "data"), 0o755)
+	os.MkdirAll(filepath.Join(dir, "public", "etc"), 0o755)
+	os.Symlink("data/m", filepath.Join(dir, "cfg"))
+	os.Symlink("../public", filepath.Join(dir, "data", "m"))
+	write(t, dir, "compose.yaml", "services:\n  a:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    volumes: [\"./data:/data\"]\n")
+	if err := strict.Sync(ctx, app, dir, domain.SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, "compose.yaml", "services:\n  b:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    volumes: [\"./cfg/etc:/host:ro\"]\n")
+	err = strict.Sync(ctx, app, dir, domain.SyncOptions{Auth: func(context.Context, []string) ([]domain.RegistryCredential, error) {
+		os.Remove(filepath.Join(dir, "data", "m"))
+		return nil, os.Symlink("/", filepath.Join(dir, "data", "m"))
+	}})
+	if !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "changed where a path leads") {
+		t.Fatalf("want a refusal of the link: %v", err)
+	}
+	noB(app)
+
 	// a Sync that fails after it stopped one starts it again (M2-11)
 	app = testApp(t, strict)
 	dir = enginetest.TempDir(t)

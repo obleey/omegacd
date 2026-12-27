@@ -610,8 +610,9 @@ func (e *Engine) sync(ctx context.Context, app domain.Application, dir string, o
 	// touched. Compose's up recreates every changed container before it starts any, so a failing migration would leave
 	// the app's new container created but never started, and its old one gone (M2-11)
 	stopped, err := e.stopWriters(ctx, app.Name, p, dir)
+	upDone := false
 	defer func() {
-		if err != nil && len(stopped) > 0 { // M2-11: a Sync that fails leaves the app as it ran
+		if err != nil && !upDone && len(stopped) > 0 { // M2-11: a Sync that fails leaves the app as it ran
 			e.restart(ctx, stopped)
 		}
 	}()
@@ -639,6 +640,7 @@ func (e *Engine) sync(ctx context.Context, app domain.Application, dir string, o
 	if err != nil {
 		return fmt.Errorf("compose up: %w", pullRefused(ctx, hc.cli.Client(), up, opts.Registries, err))
 	}
+	upDone = true // what it stopped Compose replaced, or settles now
 	if err := settleUndeclared(ctx, e.cfg.Log, hc.cli.Client(), p, opts.Prune); err != nil {
 		return err
 	}

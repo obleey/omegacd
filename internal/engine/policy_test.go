@@ -231,6 +231,21 @@ func TestLoadReadsOnlyTheFolder(t *testing.T) {
 	}
 }
 
+// A path whose links pass through a folder a container writes is refused, wherever they end (Q568).
+func TestNestedThroughALink(t *testing.T) {
+	h := newPolicyHost(t)
+	e := h.engine(t)
+	os.MkdirAll(filepath.Join(h.app, "data"), 0o755)
+	os.MkdirAll(filepath.Join(h.app, "public", "etc"), 0o755)
+	os.Symlink("data/m", filepath.Join(h.app, "cfg"))
+	os.Symlink("../public", filepath.Join(h.app, "data", "m"))
+	os.WriteFile(filepath.Join(h.app, "compose.yaml"), []byte("services:\n  s:\n    image: x\n    volumes: [./data:/data]\n"+
+		"  t:\n    image: x\n    volumes: [./cfg/etc:/host:ro]\n"), 0o644)
+	if err := e.Validate(t.Context(), domain.Application{Name: "web"}, h.app); err == nil || !strings.Contains(err.Error(), "under the writable bind ./data") {
+		t.Fatalf("want a refusal: %v", err)
+	}
+}
+
 // C4: a .env or env_file that doesn't parse is named with its line, never with what's on it: it may be a secret.
 func TestLoadTellsNoValue(t *testing.T) {
 	h := newPolicyHost(t)

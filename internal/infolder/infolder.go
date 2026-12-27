@@ -159,3 +159,36 @@ func Physical(p string) string {
 func Within(p, root string) bool {
 	return p == root || root == "/" || strings.HasPrefix(p, root+string(filepath.Separator))
 }
+
+// Dirs is every folder, as it is, whose entries resolving p reads: each one p passes through, and where each link on
+// the way lies. Whoever can write one of them can change where p leads.
+func Dirs(p string) []string {
+	var dirs []string
+	cur, todo := "/", strings.Split(filepath.Clean(p), string(filepath.Separator))
+	for hops := 0; len(todo) > 0; {
+		name := todo[0]
+		todo = todo[1:]
+		switch name {
+		case "", ".":
+			continue
+		case "..":
+			cur = filepath.Dir(cur)
+			continue
+		}
+		if !slices.Contains(dirs, cur) {
+			dirs = append(dirs, cur)
+		}
+		next := filepath.Join(cur, name)
+		target, err := os.Readlink(next)
+		if err != nil || hops > 40 { // not a link, not there, or a loop: the engine won't follow it further either
+			cur = next
+			continue
+		}
+		hops++
+		if filepath.IsAbs(target) {
+			cur = "/"
+		}
+		todo = append(strings.Split(target, string(filepath.Separator)), todo...)
+	}
+	return dirs
+}
