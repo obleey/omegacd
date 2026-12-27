@@ -592,8 +592,8 @@ var afterLoad = func() {}
 func (e *Engine) sync(ctx context.Context, app domain.Application, dir string, opts domain.SyncOptions) (err error) {
 	hc := e.hc
 	// what the load read, a container of the last Revision that can write it may have swapped since the Agent checked
-	// it (Q568): such containers stop before anything of the project leaves the Agent, and it is loaded again. A load
-	// that failed tells nothing of where it read, so then every writer of the folder stops.
+	// it (Q568): such containers stop before anything of the project leaves the Agent, and it is loaded again, until
+	// what it reads and mounts no running one writes. A load that fails stops nothing: a broken Revision keeps the app.
 	var stopped []string
 	upDone := false
 	defer func() {
@@ -601,24 +601,23 @@ func (e *Engine) sync(ctx context.Context, app domain.Application, dir string, o
 			e.restart(ctx, stopped)
 		}
 	}()
-	p, loadErr := e.load(ctx, app, dir)
-	folder := infolder.Physical(dir)
-	writes := func(w string) bool { return infolder.Within(w, folder) || infolder.Within(folder, w) }
-	if loadErr == nil {
-		writes = through(app, p, dir)
+	p, err := e.load(ctx, app, dir)
+	if err != nil {
+		return fmt.Errorf("load compose project: %w", err)
 	}
 	afterLoad()
-	if stopped, err = e.stopWriters(ctx, app.Name, writes); err != nil {
-		return err
-	}
-	if len(stopped) > 0 {
-		first := loadErr
-		if p, loadErr = e.load(ctx, app, dir); loadErr != nil && first == nil {
-			return fmt.Errorf("load compose project: %w\n  (a container of its last Revision changed where a path leads once its Agent had checked it)", loadErr)
+	for {
+		more, err := e.stopWriters(ctx, app.Name, through(app, p, dir))
+		stopped = append(stopped, more...)
+		if err != nil {
+			return err
 		}
-	}
-	if loadErr != nil {
-		return fmt.Errorf("load compose project: %w", loadErr)
+		if len(more) == 0 {
+			break
+		}
+		if p, err = e.load(ctx, app, dir); err != nil {
+			return fmt.Errorf("load compose project: %w\n  (a container of its last Revision changed where a path leads once its Agent had checked it)", err)
+		}
 	}
 	if err := checkNoBuild(p); err != nil {
 		return err

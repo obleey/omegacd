@@ -1139,7 +1139,7 @@ func TestNestedUnderRunning(t *testing.T) {
 		t.Error("a failed Sync left the app stopped")
 	}
 
-	// a Revision refused while one writes its folder: the refusal is the second load's, and it runs again
+	// a Revision refused while one writes its folder: nothing stops, the refusal told as it is
 	write(t, dir, "compose.yaml", "services:\n  a:\n    image: busybox\n    privileged: true\n")
 	if err := strict.Sync(ctx, app, dir, domain.SyncOptions{}); !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "privileged") ||
 		strings.Contains(err.Error(), "changed where a path leads") {
@@ -1147,6 +1147,33 @@ func TestNestedUnderRunning(t *testing.T) {
 	}
 	if !running(app, "a") {
 		t.Error("a refused Sync left the app stopped")
+	}
+
+	// the writer stopped first changes what the project mounts as it stops: the one writing that stops too, before
+	// Compose mounts it
+	app = testApp(t, strict)
+	dir = enginetest.TempDir(t)
+	for _, d := range []string{"data", "s", "t"} {
+		os.MkdirAll(filepath.Join(dir, d), 0o755)
+	}
+	write(t, dir, "data/e.env", "D=./t\n")
+	write(t, dir, "compose.yaml", "services:\n  a:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    volumes: [\"./s:/s\"]\n"+
+		"  b:\n    image: busybox\n"+
+		"    command: [\"sh\", \"-c\", \"trap 'echo D=./s > /data/e.env; exit 0' TERM; while true; do sleep 1; done\"]\n"+
+		"    volumes: [\"./data:/data\"]\n")
+	if err := strict.Sync(ctx, app, dir, domain.SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, "inc.yaml", "services:\n  c:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    volumes: [\"${D}/x:/host:ro\"]\n")
+	write(t, dir, "compose.yaml", "include: [{path: inc.yaml, env_file: data/e.env}]\n")
+	var logs bytes.Buffer
+	strict.cfg.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	t.Cleanup(func() { strict.cfg.Log = slog.Default() })
+	if err := strict.Sync(ctx, app, dir, domain.SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(logs.String(), app.Name+"-b-1") || !strings.Contains(logs.String(), app.Name+"-a-1") {
+		t.Errorf("want both writers stopped before Compose mounted:\n%s", logs.String())
 	}
 	e := newTestEngine(t)
 
