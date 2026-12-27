@@ -219,9 +219,12 @@ func (e *Engine) stopWriters(ctx context.Context, app domain.Application, p *typ
 	if err != nil {
 		return nil, fmt.Errorf("list containers: %w", err)
 	}
-	var through []string // every folder resolving a path of p's reads
+	var through []string // every folder resolving a path of p's reads, or a file compose read for it
 	for _, b := range projectPaths(p) {
 		through = append(through, infolder.Dirs(b.raw)...)
+	}
+	for _, f := range readFiles(app, p, dir) {
+		through = append(through, infolder.Dirs(f)...)
 	}
 	var stopped []string
 	for _, ct := range ctrs.Items {
@@ -257,12 +260,32 @@ func (e *Engine) stopWriters(ctx context.Context, app domain.Application, p *typ
 	}
 	if len(stopped) == 0 {
 		e.cfg.Log.DebugContext(ctx, "no container of the project writes where the Revision mounts", "project", p.Name)
-		return nil, nil
-	}
-	if err := e.checkPolicy(ctx, app.Name, p, dir); err != nil {
-		return stopped, redacted(app, dir, fmt.Errorf("%w\n  (a container of its last Revision changed where a path leads once its Agent had checked it)", err))
 	}
 	return stopped, nil
+}
+
+// readFiles is every file compose read for p from dir: its compose files, .env and the env files of its includes,
+// its containers' env and label files.
+func readFiles(app domain.Application, p *types.Project, dir string) []string {
+	files := []string{filepath.Join(dir, ".env")}
+	for _, f := range app.ComposeFilesIn(dir) {
+		files = append(files, filepath.Join(dir, f))
+	}
+	envs, _ := infolder.Files(dir, files[1:]) // loaded, so checked
+	files = append(files, envs...)
+	for _, s := range p.Services {
+		specs := []types.ContainerSpec{s.ContainerSpec}
+		for _, h := range s.PreStart {
+			specs = append(specs, h.ContainerSpec)
+		}
+		for _, c := range specs {
+			for _, f := range c.EnvFiles {
+				files = append(files, f.Path)
+			}
+			files = append(files, c.LabelFiles...)
+		}
+	}
+	return files
 }
 
 // restart starts again the containers stopWriters stopped for a Sync that failed before Compose's up did: the app

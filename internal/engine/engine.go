@@ -656,6 +656,16 @@ func (e *Engine) sync(ctx context.Context, app domain.Application, dir string, o
 	if err != nil {
 		return err
 	}
+	if len(stopped) > 0 { // what compose read and the policy checked, a writer may have swapped meanwhile: again, without
+		if p, err = e.load(ctx, app, dir); err == nil {
+			if err = checkNoBuild(p); err == nil {
+				err = e.owned(ctx, app.Name, p, dir)
+			}
+		}
+		if err != nil {
+			return fmt.Errorf("%w\n  (a container of its last Revision changed where a path leads once its Agent had checked it)", err)
+		}
+	}
 	up := p
 	if inits := initServices(p); len(inits) > 0 {
 		if err := e.runInits(ctx, svc, hc.cli.Client(), p, inits, create, opts.Registries); err != nil {

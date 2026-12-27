@@ -403,13 +403,15 @@ func TestVolumesOwnedEngineFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	list := ""
+	list, allOK := "", false
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/_ping"):
 			w.Header().Set("Api-Version", "1.47")
 		case strings.HasSuffix(r.URL.Path, "/containers/json") && list != "":
 			w.Write([]byte(list))
+		case strings.HasSuffix(r.URL.Path, "/containers/json") && allOK && r.URL.Query().Get("all") == "1":
+			w.Write([]byte("[]"))
 		case strings.HasSuffix(r.URL.Path, "/volumes/web_ok"):
 			w.Write([]byte(`{"Name":"web_ok","Labels":{"com.docker.compose.project":"web"}}`))
 		default:
@@ -439,8 +441,13 @@ func TestVolumesOwnedEngineFails(t *testing.T) {
 	if err := e.Sync(t.Context(), domain.Application{Name: "web"}, dir, domain.SyncOptions{}); err == nil || !strings.Contains(err.Error(), "list containers") {
 		t.Errorf("the project's containers: %v", err)
 	}
+	allOK = true // every container listed, only the running ones not: the writers' list fails the Sync
+	if err := e.Sync(t.Context(), domain.Application{Name: "web"}, dir, domain.SyncOptions{}); err == nil || !strings.Contains(err.Error(), "list containers") {
+		t.Errorf("the project's running containers: %v", err)
+	}
 	// stopping the containers that write where the Revision mounts
-	dir = project(t, map[string]string{"compose.yaml": "services:\n  s:\n    image: x\n    volumes: [./x:/x]\n"})
+	dir = project(t, map[string]string{"ok.env": "A=1\n", "compose.yaml": "services:\n  s:\n    image: x\n    volumes: [./x:/x]\n" +
+		"    pre_start: [{image: x, env_file: [ok.env]}]\n"})
 	p, err := loadProject(t.Context(), domain.Application{Name: "web"}, dir)
 	if err != nil {
 		t.Fatal(err)

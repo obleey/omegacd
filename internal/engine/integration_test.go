@@ -1094,6 +1094,28 @@ func TestNestedUnderRunning(t *testing.T) {
 	}
 	noB(app)
 
+	// it swaps an env_file of the new Revision for a link out once the Agent checked it: compose reads it again,
+	// the writer stopped, and refuses
+	app = testApp(t, strict)
+	dir = enginetest.TempDir(t)
+	os.MkdirAll(filepath.Join(dir, "data"), 0o755)
+	write(t, dir, "data/x.env", "A=1\n")
+	outside := filepath.Join(enginetest.TempDir(t), "o.env")
+	os.WriteFile(outside, []byte("SECRET=outside-value\n"), 0o600)
+	write(t, dir, "compose.yaml", "services:\n  a:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    volumes: [\"./data:/data\"]\n")
+	if err := strict.Sync(ctx, app, dir, domain.SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, "compose.yaml", "services:\n  b:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    env_file: [./data/x.env]\n")
+	err = strict.Sync(ctx, app, dir, domain.SyncOptions{Auth: func(context.Context, []string) ([]domain.RegistryCredential, error) {
+		os.Remove(filepath.Join(dir, "data", "x.env"))
+		return nil, os.Symlink(outside, filepath.Join(dir, "data", "x.env"))
+	}})
+	if !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "changed where a path leads") || strings.Contains(err.Error(), "outside-value") {
+		t.Fatalf("want a refusal of the env_file: %v", err)
+	}
+	noB(app)
+
 	// a Sync that fails after it stopped one starts it again (M2-11)
 	app = testApp(t, strict)
 	dir = enginetest.TempDir(t)
