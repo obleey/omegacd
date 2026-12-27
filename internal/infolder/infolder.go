@@ -23,9 +23,9 @@ import (
 // naming file's, or an include's project_directory, depending; each is checked against all of them, so no choice of
 // compose's leads out. A path named by a variable is refused: what it is isn't known before the load. It returns the
 // env files compose reads for an include's interpolation, wherever compose may take them from: their values may be
-// secrets.
-func Files(dir string, files []string) (envs, walked []string, err error) {
-	bases, named, envNamed, seen := []string{dir}, []string{}, []string{}, map[string]bool{}
+// secrets; and every compose file compose may read for them, there or not.
+func Files(dir string, files []string) (envs, read []string, err error) {
+	bases, named, envNamed, seen, walked := []string{dir}, []string{}, []string{}, map[string]bool{}, map[string]bool{}
 	var walk func(f string) error
 	walk = func(f string) error {
 		if seen[f] {
@@ -92,6 +92,7 @@ func Files(dir string, files []string) (envs, walked []string, err error) {
 		for _, p := range composeFiles { // read through every base compose may take
 			for _, b := range candidates(p, bases) {
 				if Check(dir, b) == nil {
+					walked[b] = true // there or not: a writer may have taken it away since compose read it
 					if _, err := os.Stat(b); err == nil {
 						if err := walk(b); err != nil {
 							return err
@@ -124,7 +125,8 @@ func Files(dir string, files []string) (envs, walked []string, err error) {
 	for _, e := range envNamed {
 		envs = append(envs, candidates(e, bases)...)
 	}
-	return envs, slices.Sorted(maps.Keys(seen)), nil
+	maps.Copy(walked, seen)
+	return envs, slices.Sorted(maps.Keys(walked)), nil
 }
 
 // candidates is p resolved against each base, or p when it is absolute.

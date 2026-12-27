@@ -260,6 +260,8 @@ func TestThroughIncluded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	os.Remove(filepath.Join(dir, "data", "inc.yaml")) // a writer may have taken them away since
+	os.Remove(filepath.Join(dir, "ext", "base.yaml"))
 	w := through(app, p, dir)
 	for _, d := range []string{"data", "ext"} {
 		if !w(filepath.Join(dir, d)) {
