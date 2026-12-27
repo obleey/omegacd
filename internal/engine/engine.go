@@ -102,7 +102,7 @@ func (e *Engine) load(ctx context.Context, app domain.Application, dir string) (
 		return nil, err
 	}
 	if err := e.checkPolicy(ctx, app.Name, p, dir); err != nil {
-		return nil, err
+		return nil, redacted(dir, err) // the refusal quotes what it refuses, interpolated
 	}
 	// Same labels compose's own LoadProject sets, plus ours. CustomLabels are not hashed.
 	for name, s := range p.Services {
@@ -179,14 +179,20 @@ func loadProject(ctx context.Context, app domain.Application, dir string) (*type
 		return nil, unquoted(dir, err)
 	}
 	for _, s := range p.Services {
-		for _, f := range s.EnvFiles {
-			if err := infolder.Check(dir, f.Path); err != nil {
-				return nil, err
-			}
+		specs := []types.ContainerSpec{s.ContainerSpec}
+		for _, h := range s.PreStart { // a hook's files are read alike
+			specs = append(specs, h.ContainerSpec)
 		}
-		for _, f := range s.LabelFiles {
-			if err := infolder.Check(dir, f); err != nil {
-				return nil, err
+		for _, c := range specs {
+			for _, f := range c.EnvFiles {
+				if err := infolder.Check(dir, f.Path); err != nil {
+					return nil, err
+				}
+			}
+			for _, f := range c.LabelFiles {
+				if err := infolder.Check(dir, f); err != nil {
+					return nil, err
+				}
 			}
 		}
 	}
@@ -230,6 +236,9 @@ func unquoted(dir string, err error) error {
 // redacted is err with every value of dir's .env compose quotes in it (an interpolated port, an image) told as the
 // variable it came from: .env may be decrypted, and the error goes to the Control Plane.
 func redacted(dir string, err error) error {
+	if err == nil {
+		return nil
+	}
 	env, _ := dotenv.Read(filepath.Join(dir, ".env")) // none, or one that doesn't parse: unquoted told that
 	msg := err.Error()
 	for _, k := range slices.SortedFunc(maps.Keys(env), func(a, b string) int { return len(env[b]) - len(env[a]) }) {
@@ -240,8 +249,17 @@ func redacted(dir string, err error) error {
 	if msg == err.Error() {
 		return err
 	}
-	return fmt.Errorf("%w: %s", domain.ErrInvalid, strings.TrimPrefix(msg, domain.ErrInvalid.Error()+": "))
+	return redactedError{msg, err}
 }
+
+// redactedError is an error told without .env's values, still what it was for errors.Is.
+type redactedError struct {
+	msg string
+	err error
+}
+
+func (r redactedError) Error() string { return r.msg }
+func (r redactedError) Unwrap() error { return r.err }
 
 // contentHashLabel carries a hash of the files a service reads but compose does not hash:
 // file-based configs and secrets, and bind-mounted regular files inside the project dir.
@@ -504,7 +522,12 @@ func canonicalName(c container.Summary) string {
 	return strings.TrimPrefix(c.Names[0], "/")
 }
 
+// Sync deploys app from dir; its error, which goes to the Control Plane, tells no value of dir's .env (C4).
 func (e *Engine) Sync(ctx context.Context, app domain.Application, dir string, opts domain.SyncOptions) error {
+	return redacted(dir, e.sync(ctx, app, dir, opts))
+}
+
+func (e *Engine) sync(ctx context.Context, app domain.Application, dir string, opts domain.SyncOptions) error {
 	hc := e.hc
 	p, err := e.load(ctx, app, dir)
 	if err != nil {

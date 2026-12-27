@@ -442,7 +442,7 @@ agent:
       socket: true                   # the engine's socket (a bind of it, or use_api_socket)
     - apps: [media]
       binds: [/srv/media]            # absolute paths, and what's under them
-      devices: [/dev/dri]            # devices; "gpu" for gpus:, "*" for any
+      devices: [/dev/dri]            # devices; "gpu" for gpus: and reserved devices (any CDI device), "*" for any
     - apps: [vpn]
       capabilities: [NET_ADMIN]      # cap_add
       privileged: true               # privileged, another runtime, a cgroup parent, a security_opt other than
@@ -457,8 +457,11 @@ agent:
 ```
 
 Restart the Agent after changing it. A `pre_start` hook is checked as a container of its own; `jobs:` are refused for
-now. Never allowed: the Agent's state dir, its work dirs and other Applications' folders, `provider:` services and
-`models:`, and any service setting this OmegaCD doesn't know yet (a newer Compose's): the Sync names it. Every file
+now. A logging driver other than `json-file`, `local`, `journald` or `none` needs `privileged`: the engine runs it
+with the Host's files and sockets. Never allowed: the Agent's state dir, its work dirs and other Applications' folders,
+`provider:` services and `models:`, a bind (or a config's or secret's file) under a folder of the Application's that a
+container binds writable, and any service setting this OmegaCD doesn't know yet (a newer Compose's): the Sync names
+it. Every file
 the Agent reads for a project
 (compose files, `.env`, `env_file`, `label_file`, `include` with its `env_file`, `extends`, configs' and secrets'
 `file:`, a seccomp profile) must be in the Application's folder, and an `include` or `extends` names its file as a

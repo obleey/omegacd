@@ -78,6 +78,7 @@ func (e *Engine) checkPolicy(ctx context.Context, app string, p *types.Project, 
 	if len(p.Jobs) > 0 { // scheduled containers of their own: refused until the policy checks them
 		c.never = append(c.never, "jobs: the Agent's policy doesn't know it: no setting allows it")
 	}
+	c.nested(p)
 	if len(c.uses)+len(c.never) == 0 {
 		e.cfg.Log.DebugContext(ctx, "the Host's policy allows the project", "app", app, "allowed", c.allowed)
 		return nil
@@ -173,6 +174,34 @@ type policy struct {
 	have                 []domain.Allow
 	need                 domain.Allow
 	uses, never, allowed []string
+	binds                []bindUse // every container's binds, for those that nest
+}
+
+// bindUse is a bind a container of the project makes: who, of what, whether it can write there.
+type bindUse struct {
+	who, src string
+	rw       bool
+}
+
+// nested refuses a bind, or a config's or secret's file, under a folder of the Application's that a container can
+// write: what is there when the engine mounts it, a link to anywhere among it, is the container's to choose.
+func (c *policy) nested(p *types.Project) {
+	paths := slices.Clone(c.binds)
+	for _, name := range slices.Sorted(maps.Keys(p.Configs)) {
+		paths = append(paths, bindUse{fmt.Sprintf("config %q", name), infolder.Physical(p.Configs[name].File), false})
+	}
+	for _, name := range slices.Sorted(maps.Keys(p.Secrets)) {
+		paths = append(paths, bindUse{fmt.Sprintf("secret %q", name), infolder.Physical(p.Secrets[name].File), false})
+	}
+	for _, b := range paths {
+		for _, w := range c.binds {
+			if w.rw && b.src != w.src && infolder.Within(w.src, c.dir) && infolder.Within(b.src, w.src) {
+				rel, _ := filepath.Rel(c.dir, w.src)
+				c.never = append(c.never, fmt.Sprintf("%s: %s is under the writable bind ./%s of %s: no setting allows it", b.who, b.src, rel, w.who))
+				break
+			}
+		}
+	}
 }
 
 func (e *Engine) newPolicy(app, dir string) *policy {
@@ -211,6 +240,13 @@ var safeOpt = regexp.MustCompile(`^(no-new-privileges([:=]true)?|label[:=]level:
 // spec checks a container's specification: a service's, or a pre_start hook's.
 func (c *policy) spec(who string, s types.ContainerSpec) {
 	privileged := func(a domain.Allow) bool { return a.Privileged }
+	driver := s.LogDriver
+	if s.Logging != nil {
+		driver = cmp.Or(s.Logging.Driver, driver)
+	}
+	if !slices.Contains([]string{"", "json-file", "local", "journald", "none"}, driver) { // the daemon's, with the Host's files and sockets
+		c.use(who, "the logging driver "+driver, privileged, func() { c.need.Privileged = true })
+	}
 	if s.Privileged || s.Runtime != "" || s.CgroupParent != "" || slices.ContainsFunc(s.SecurityOpt, func(o string) bool {
 		return !safeOpt.MatchString(o) || strings.Contains(o, "unconfined")
 	}) {
@@ -261,6 +297,7 @@ func (c *policy) spec(who string, s types.ContainerSpec) {
 		switch v.Type {
 		case types.VolumeTypeBind:
 			c.bind(who, v.Source, v.Bind != nil && !slices.Contains([]string{"", "private", "rprivate"}, v.Bind.Propagation))
+			c.binds = append(c.binds, bindUse{who, infolder.Physical(v.Source), !v.ReadOnly})
 		case types.VolumeTypeVolume, types.VolumeTypeTmpfs, types.VolumeTypeImage:
 		default:
 			c.never = append(c.never, fmt.Sprintf("%s: a %s mount: no setting allows it", who, v.Type))

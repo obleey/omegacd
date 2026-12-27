@@ -104,6 +104,8 @@ func TestPolicy(t *testing.T) {
 		{"propagation", "    volumes: [{type: bind, source: ./d, target: /d, bind: {propagation: rshared}}]\n", domain.Allow{Binds: []string{h.app + "/d"}}, "binds:\n        - " + h.app + "/d"},
 		{"a volume driver of its own", "    volumes: [vol:/v]\nvolumes:\n  vol: {driver: x}\n", domain.Allow{Volumes: []string{"web_vol"}}, "volumes:\n        - web_vol"},
 		{"a relative device", "    volumes: [vol:/v]\nvolumes:\n  vol:\n    driver_opts: {o: bind, device: srv}\n", domain.Allow{}, "srv, not an absolute path: no setting allows it"},
+		{"a logging driver of the Host's", "    logging: {driver: syslog, options: {syslog-address: \"unixgram:///dev/log\"}}\n", domain.Allow{Privileged: true}, "privileged: true"},
+		{"a bind under a writable bind", "    volumes: [./data:/data]\n  t:\n    image: x\n    volumes: [./data/root:/host]\n", domain.Allow{}, "under the writable bind ./data of service \"s\": no setting allows it"},
 		{"an rbind of the state dir", "    volumes: [vol:/v]\nvolumes:\n  vol:\n    driver_opts: {type: none, o: rbind, device: " + h.state + "}\n", domain.Allow{}, "the Agent's state dir: no setting allows it"},
 		{"a disk of the Host", "    volumes: [vol:/v]\nvolumes:\n  vol:\n    driver_opts: {type: ext4, device: /dev/sda1}\n", domain.Allow{Volumes: []string{"web_vol"}}, "volumes:\n        - web_vol"},
 		{"a network outside the project", "    networks: [o]\nnetworks:\n  o: {external: true, name: other_internal}\n", domain.Allow{Networks: []string{"other_internal"}}, "networks:\n        - other_internal"},
@@ -187,6 +189,8 @@ func TestLoadReadsOnlyTheFolder(t *testing.T) {
 		"a seccomp profile":              {compose: "services:\n  s:\n    image: x\n    security_opt: [\"seccomp=" + secret + "\"]\n"},
 		"an include in a later document": {compose: "services:\n  s:\n    image: x\n---\ninclude: [{path: ./inc.yaml, env_file: " + secret + "}]\n"},
 		"a job's extends":                {compose: "services:\n  s:\n    image: x\njobs:\n  j:\n    extends: {file: " + secret + ", service: x}\n"},
+		"a pre_start hook's env_file":    {compose: "services:\n  s:\n    image: x\n    pre_start:\n      - image: x\n        env_file: [" + secret + "]\n"},
+		"a pre_start hook's label_file":  {compose: "services:\n  s:\n    image: x\n    pre_start:\n      - image: x\n        label_file: [" + secret + "]\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			os.Remove(filepath.Join(h.app, ".env"))
@@ -265,6 +269,12 @@ func TestLoadTellsNoValue(t *testing.T) {
 	if err := e.Validate(t.Context(), domain.Application{Name: "web"}, h.app); err == nil || strings.Contains(err.Error(), "hunter2") ||
 		!strings.Contains(err.Error(), "${SECRET}") {
 		t.Fatalf("a .env value in an error: %v", err)
+	}
+	// nor in a refusal of the policy's
+	os.WriteFile(filepath.Join(h.app, "compose.yaml"), []byte("services:\n  s:\n    image: x\n    volumes: [\"/srv/${SECRET}:/x\"]\n"), 0o644)
+	if err := e.Validate(t.Context(), domain.Application{Name: "web"}, h.app); err == nil || strings.Contains(err.Error(), "hunter2") ||
+		!strings.Contains(err.Error(), "/srv/${SECRET}") || !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("a .env value in a refusal: %v", err)
 	}
 	os.Remove(filepath.Join(h.app, ".env"))
 }
