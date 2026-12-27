@@ -499,6 +499,10 @@ func runAgent(log *slog.Logger) error {
 	if cfg.Import {
 		log.Warn("import allowed: remove OMEGACD_AGENT_IMPORT once this Host's stacks are imported")
 	}
+	ag.AllowAdopt = cfg.Adopt
+	if cfg.Adopt {
+		log.Warn("adopting projects OmegaCD didn't start allowed: remove OMEGACD_AGENT_ADOPT once they are adopted")
+	}
 	if cfg.ControlPlane != "" {
 		var client *http.Client
 		if cfg.CAFile != "" {

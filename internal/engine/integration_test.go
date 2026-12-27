@@ -954,7 +954,8 @@ func TestWatchReconnects(t *testing.T) {
 }
 
 // Q568: a volume of the project's own name that already exists for another project, or that a container of
-// another's uses, isn't the Application's: Sync refuses it unless the Host allows that volume by name.
+// another project uses, isn't the Application's: Sync refuses it unless the Host allows that volume by name. Its own
+// project's containers, hand-started ones an adopt takes over among them, are the claim's to judge.
 func TestVolumeOfAnother(t *testing.T) {
 	ctx := context.Background()
 	e := newTestEngine(t)
@@ -989,5 +990,13 @@ func TestVolumeOfAnother(t *testing.T) {
 	write(t, dir, "compose.yaml", "services:\n  web:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    volumes: [\"own:/d\"]\nvolumes:\n  own: {}\n")
 	if err := e.Sync(ctx, app, dir, domain.SyncOptions{}); !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "volume "+own+" is used by container "+own) {
 		t.Fatalf("want a refusal naming the container: %v", err)
+	}
+	// a container of its own project, as a hand-started stack an adopt takes over has
+	dockerCmd("rm", "-f", own)
+	if out, err := dockerCmd("run", "-d", "--name", own, "--label", "com.docker.compose.project="+app.Name, "-v", own+":/o", "busybox", "sleep", "3600"); err != nil {
+		t.Fatal(out)
+	}
+	if err := e.Sync(ctx, app, dir, domain.SyncOptions{}); err != nil {
+		t.Fatalf("its own project's container: %v", err)
 	}
 }

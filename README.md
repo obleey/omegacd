@@ -597,7 +597,10 @@ projects: a Sync of an Application whose Compose project of the same name belong
 ("belongs to another OmegaCD (…): rename the Application, or set adopt: true to take it over"), and no delete or Prune
 removes another OmegaCD's containers or volumes. Containers from before these labels count as an Agent's own if it
 deployed them, and get the label when Compose next recreates them; `adopt: true` Adopts a project on purpose,
-recreating its containers as the new OmegaCD's.
+recreating its containers as the new OmegaCD's. Adopting a project no OmegaCD started (a hand-started stack, one
+`omegacd import` found) also needs its Host's consent: `adopt: true` in the `agent:` section of that Host's
+`omegacd.yaml` (or `OMEGACD_AGENT_ADOPT=true`), removed once it is Adopted, as its containers and volumes become the
+Application's.
 
 ### The Agent in a container
 
@@ -956,7 +959,7 @@ For each Compose project it:
 - leaves **data** where it is: writable or big folders become absolute paths on the Host (`./wp-content` → `/opt/stacks/blog/wp-content`), named volumes stay as they are; a project whose data would be inside another tool's storage (a Docker or Podman volume, e.g. another deploy tool's checkout) is refused, naming it: move the data out first;
 - treats what a project reads from **beside its folder** (`env_file: ../shared/app.env`, `../traefik/site.conf:/etc/site.conf:ro`) the same way, the copy going into `apps/<name>/` without the `../` (`shared/app.env`) and the compose file pointing at it;
 - **encrypts secrets** with the Host's Host Key: env files with password-like keys, and any it can't read as an env file (with a warning), become `*.sops.env`, Compose secret files and bind-mounted files that hold a key or credential (by name, or by content: private keys, age keys, `password:`/`token=` settings) `*.sops.*` — never as is; one without a file extension is left out with a warning — and passwords written in `environment:` move into an encrypted `.sops.env` (the compose file then says `${WORDPRESS_DB_PASSWORD}`). The keys are the Host Key and the people's keys covering it (see [Secrets](#secrets)), looked up on your OmegaCD by `--host`, or given with `--recipient age1…`; with no person's key covering the Host a Compose project with secrets is refused unless you pass `--host-only`;
-- adds a definition to `platform/apps.yaml` with `host: vps` and `adopt: true`, Auto-Sync **off**;
+- adds a definition to `platform/apps.yaml` with `host: vps` and `adopt: true`, Auto-Sync **off**, and prints the `agent:` settings its Host needs to let it be taken over: `adopt: true`, and an `allow` entry for its data folders;
 - names the files on the Host that still hold in plain text what it encrypted (the originals, and a compose file it moved a password out of), to remove once it is Adopted; the rest of the project's folder can stay as a backup (Q496);
 - says what Adopting it will do: it recreates every container once, so each carries this OmegaCD's label (`dev.omegacd.owner`, which a running container can't be given) and a later delete or Prune finds it; named volumes and data paths stay as they are.
 
@@ -1131,6 +1134,7 @@ The keys, from the code's own table (`go test ./internal/config` checks this one
 | `allowRoot` | `OMEGACD_AGENT_ALLOW_ROOT` | `false` | true runs the Agent as root |
 | `allow` | `OMEGACD_AGENT_ALLOW` | *none: only their own folders* | what Applications may use beyond their own folders ([a list of entries](#what-an-application-may-use)) |
 | `import` | `OMEGACD_AGENT_IMPORT` | `false` | true lets omegacd import read this Host's running Compose stacks; remove it once imported |
+| `adopt` | `OMEGACD_AGENT_ADOPT` | `false` | true lets an Application's adopt: true take over a Compose project OmegaCD didn't start; remove it once adopted |
 | `dockerHost` | `DOCKER_HOST` | *the first engine socket found* | the Docker or Podman socket, e.g. unix:///run/user/1000/podman/podman.sock |
 | `machineIdFile` | `OMEGACD_AGENT_MACHINE_ID_FILE` | `/etc/machine-id` | the machine's ID: one Agent per machine |
 | `logLevel` | `OMEGACD_LOG_LEVEL` | `info` | debug, info, warn or error |

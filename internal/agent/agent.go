@@ -42,6 +42,9 @@ type Agent struct {
 	importHost func() (importHost, error) // the engine omegacd import reads the stacks from (M6-05)
 	// AllowImport is OMEGACD_AGENT_IMPORT: the Host's admin decides whether its running stacks may be imported (Q557)
 	AllowImport bool
+	// AllowAdopt is agent.adopt: adopt: true takes over a Compose project OmegaCD didn't start only while the Host's
+	// admin allows it; its containers and volumes become the Application's
+	AllowAdopt bool
 }
 
 // importHost is the engine an import reads, closed after it.

@@ -47,7 +47,7 @@ imports() {
   ENGINES="$ENGINES $n=$sock"
   export DOCKER_HOST=$sock
   # a Control Plane's stack needs the secret group (Q438); its data folder stays where it is, a bind allowed (Q568)
-  AGENT_SECRET_GROUP=$(id -g) AGENT_IMPORT=true AGENT_ALLOW='[{"apps":["*"],"binds":["'$T/stacks$n'"]}]' enroll box$n
+  AGENT_SECRET_GROUP=$(id -g) AGENT_IMPORT=true AGENT_ADOPT=true AGENT_ALLOW='[{"apps":["*"],"binds":["'$T/stacks$n'"]}]' enroll box$n
   AGENTS="$AGENTS $AGENT"
   check "$engine: an Agent allowing imports warns so in its log (Q557)" \
     'grep -q "import allowed: remove OMEGACD_AGENT_IMPORT once" "$AGENT_LOG"'
@@ -101,7 +101,7 @@ EOF
     'grep -q "pollInterval: 1m" "$A/omegacd.sops.yaml" && grep -q "webhookSecret: ENC\[" "$A/omegacd.sops.yaml" && ! grep -q "$WHS" "$A/omegacd.sops.yaml" &&
      [ ! -e "$A/omegacd.yaml" ] && echo "$out" | grep -q "omegacd.yaml → omegacd.sops.yaml"'
   check "$engine: the takeover names the entry its Host's Agent needs for its data folder (Q568)" \
-    'echo "$out" | grep -qF "binds: [$S/imp$n/data]" || { echo "$out" >&2; false; }'
+    'echo "$out" | grep -qF "binds: [$S/imp$n/data]" && echo "$out" | grep -qF "        adopt: true" || { echo "$out" >&2; false; }'
   check "$engine: the takeover names the host's plain-text copies of what is now encrypted, to remove (M7-04 finding 75, Q496)" \
     'echo "$out" | grep -qF "encrypted in Git, remove them: rm $S/imp$n/omegacd.yaml $S/shared/app.env" || { echo "$out" >&2; false; }'
   check "$engine: .env names the Agent's secret group, which the containers read the settings through; a rule for the Host in .sops.yaml (Q438, M7-04 finding 56)" \

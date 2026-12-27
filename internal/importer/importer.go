@@ -317,14 +317,17 @@ func (r Report) print(w io.Writer, dryRun bool) {
 	for _, x := range r.Warnings {
 		fmt.Fprintf(w, "    ! %s\n", x)
 	}
-	if len(r.Data) > 0 { // a bind outside the Application's folder; what else the Agent refuses, the first Sync names
+	// its Host's Agent takes the project over only while its settings allow adopting, and binds what is outside the
+	// Application's folder only as they allow (Q568); what else the Agent refuses, the first Sync names
+	fmt.Fprintf(w, "    its Host's Agent takes it over once its omegacd.yaml allows that (remove adopt once taken over):\n"+
+		"      agent:\n        adopt: true\n")
+	if len(r.Data) > 0 {
 		var roots []string
 		for _, d := range r.Data {
 			_, abs, _ := strings.Cut(d, " → ")
 			roots = append(roots, abs)
 		}
-		fmt.Fprintf(w, "    its Host's Agent binds its data folders only once its omegacd.yaml allows them (Q568):\n"+
-			"      agent:\n        allow:\n          - apps: [%s]\n            binds: [%s]\n", name, strings.Join(roots, ", "))
+		fmt.Fprintf(w, "        allow:\n          - apps: [%s]\n            binds: [%s]\n", name, strings.Join(roots, ", "))
 	}
 	// every takeover recreates the containers once, so each carries this OmegaCD's label (Q384)
 	if r.Recreate {

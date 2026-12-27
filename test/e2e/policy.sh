@@ -13,6 +13,7 @@ check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fail=1; fi; 
 gitc() { git -C "$REPO" -c user.name=e2e -c user.email=e2e@local "$@"; }
 cleanup() {
   "$BIN" app delete $APP --yes >/dev/null 2>&1
+  "$BIN" app delete e2e-policy-hand --yes >/dev/null 2>&1; docker compose -p e2e-policy-hand down >/dev/null 2>&1
   kill $SRV ${AGENT:-} 2>/dev/null; wait $SRV ${AGENT:-} 2>/dev/null; rm -rf "$T"
 }
 trap cleanup EXIT
@@ -82,8 +83,21 @@ check "a .env that doesn't parse is named with its line, its content told nowher
   'refused ".env doesn'"'"'t parse as KEY=value (line 2)" && ! grep -qF e2e-hush-value "$T/server.log" "$AGENT_LOG" && ! echo "$OUT" | grep -qF e2e-hush-value'
 rm "$REPO/web/.env"
 
+# adopting a project OmegaCD didn't start: only while the Host's settings allow it
+mkdir -p "$T/hand" && printf 'services:\n  web:\n    image: busybox:1.36\n    command: ["sleep", "3600"]\n' > "$T/hand/compose.yaml"
+(cd "$T/hand" && docker compose -p e2e-policy-hand up -d >/dev/null 2>&1)
+mkdir -p "$REPO/hand" && cp "$T/hand/compose.yaml" "$REPO/hand/" && gitc add -A && gitc commit -qm hand
+"$BIN" app create e2e-policy-hand --repo "$REPO" --path hand --host box --adopt >/dev/null
+OUT=$("$BIN" app sync e2e-policy-hand --wait --no-health --timeout 2m 2>&1); RC=$?
+check "adopt: true is refused while the Host's settings don't allow adopting" 'refused "set adopt: true in the agent: section of this Host'"'"'s omegacd.yaml"'
+
 # allowed by its entry; what no entry allows stays refused with every one
-restart OMEGACD_AGENT_ALLOW='[{"apps":["'$APP'"],"privileged":true},{"apps":["*"],"binds":["/"],"socket":true}]'
+restart OMEGACD_AGENT_ADOPT=true OMEGACD_AGENT_ALLOW='[{"apps":["'$APP'"],"privileged":true},{"apps":["*"],"binds":["/"],"socket":true}]'
+OUT=$("$BIN" app sync e2e-policy-hand --wait --no-health --timeout 2m 2>&1); RC=$?
+check "adopt: true takes it over once they allow it, the Agent warning so" \
+  '[ $RC -eq 0 ] && grep -q "adopting projects OmegaCD didn.t start allowed" "$AGENT_LOG" || { echo "$OUT" >&2; false; }'
+"$BIN" app delete e2e-policy-hand --yes >/dev/null 2>&1
+(cd "$T/hand" && docker compose -p e2e-policy-hand down >/dev/null 2>&1)
 deploy "    privileged: true\n"
 check "privileged, once the Host's settings allow it for the Application, deploys" '[ $RC -eq 0 ] || { echo "$OUT" >&2; false; }'
 deploy "    volumes: [\"$STATE:/s\"]\n"

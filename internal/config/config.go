@@ -102,6 +102,8 @@ var Sections = []Section{
 			Help: "what Applications may use beyond their own folders ([a list of entries](#what-an-application-may-use))"},
 		{Key: "import", Env: "OMEGACD_AGENT_IMPORT", Default: "false",
 			Help: "true lets omegacd import read this Host's running Compose stacks; remove it once imported"},
+		{Key: "adopt", Env: "OMEGACD_AGENT_ADOPT", Default: "false",
+			Help: "true lets an Application's adopt: true take over a Compose project OmegaCD didn't start; remove it once adopted"},
 		{Key: "dockerHost", Env: "DOCKER_HOST", Unset: "the first engine socket found",
 			Help: "the Docker or Podman socket, e.g. unix:///run/user/1000/podman/podman.sock"},
 		{Key: "machineIdFile", Env: "OMEGACD_AGENT_MACHINE_ID_FILE", Default: "/etc/machine-id", Help: "the machine's ID: one Agent per machine"},

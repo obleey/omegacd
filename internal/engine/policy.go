@@ -86,7 +86,7 @@ func (c *policy) refusal() error {
 }
 
 // volumesOwned refuses, before Compose uses them, p's volumes that exist already and aren't app's (Q568): another
-// project's by Compose's label, or used by a container that isn't app's. Names can meet (app web's x_data is app
+// project's by Compose's label, or used by a container of another project. Names can meet (app web's x_data is app
 // web_x's data), so the engine's record decides, not the name; the Host may allow one by its name.
 func (e *Engine) volumesOwned(ctx context.Context, app string, p *types.Project) error {
 	c := e.newPolicy(app, "")
@@ -112,7 +112,7 @@ func (e *Engine) volumesOwned(ctx context.Context, app string, p *types.Project)
 				return fmt.Errorf("list containers: %w", err)
 			}
 			for _, ct := range ctrs.Items {
-				if ct.Labels[domain.ManagedLabel] != app {
+				if ct.Labels[api.ProjectLabel] != p.Name { // the project's own are the claim's to judge (adopt)
 					why = "is used by container " + canonicalName(ct)
 					break
 				}
