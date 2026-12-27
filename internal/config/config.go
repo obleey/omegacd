@@ -31,7 +31,7 @@ type Setting struct {
 	Unset    string // what it is unset when Default can't say it
 	Help     string // one line
 	Secret   bool   // shown as ••••; the only keys omegacd import encrypts (Q394)
-	Entries  bool   // a list of entries (agent.allow), which its variable takes as JSON
+	Entries  bool   // a list of entries (agent.allow), set in the file only: its variable carries it to the process as JSON
 }
 
 // Section is a process's part of the file.
@@ -110,6 +110,14 @@ var Sections = []Section{
 		{Key: "logLevel", Env: "OMEGACD_LOG_LEVEL", Default: "info", Help: "debug, info, warn or error"},
 		{Key: "logFormat", Env: "OMEGACD_LOG_FORMAT", Default: "text", Help: "text, or json: one object per line"},
 	}},
+}
+
+// Variable is the environment variable that sets it, for the docs: none for agent.allow, the file's alone (Q568).
+func (s Setting) Variable() string {
+	if s.Entries {
+		return "omegacd.yaml only"
+	}
+	return s.Env
 }
 
 // Shown is what it is unset, said for people.
@@ -391,6 +399,9 @@ func (f *File) Apply(sectionName string, getenv func(string) string, setenv func
 	var set []string
 	for _, s := range section(sectionName).Settings {
 		v, ok := f.Values[sectionName][s.Key]
+		if s.Entries && getenv(s.Env) != "" { // the file's alone (Q568): its variable only carries it to the process
+			return set, fmt.Errorf("%s.%s is set in omegacd.yaml only: unset %s", sectionName, s.Key, s.Env)
+		}
 		if !ok || getenv(s.Env) != "" {
 			continue
 		}

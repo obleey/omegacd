@@ -456,15 +456,17 @@ agent:
                                      # exists for another project
 ```
 
-Restart the Agent after changing it. A `pre_start` hook is checked as a container of its own; `jobs:` are refused for
+Restart the Agent after changing it; `allow` is set in `omegacd.yaml` only, no environment variable. Upgrading from
+an rc that had no `allow`, an Application using any of this fails its Sync, naming the entry, until it's added; its
+containers keep running. A `pre_start` hook is checked as a container of its own; `jobs:` are refused for
 now. A logging driver other than `json-file`, `local`, `journald` or `none` needs `privileged`: the engine runs it
 with the Host's files and sockets. Never allowed: the Agent's state dir, its work dirs and other Applications' folders,
 `provider:` services and `models:`, a bind (or a config's or secret's file) under a folder of the Application's that a
 container binds writable, a path naming `..` (past a link it leads elsewhere than it reads), and any service setting
-this OmegaCD doesn't know yet (a newer Compose's): the Sync names
-it. A container of the last Revision that can write what the new one reads or mounts is stopped first, and the
-project loaded again; it starts again if the Sync fails. Every file
-the Agent reads for a project
+this OmegaCD doesn't know yet (a newer Compose's): the Sync names it. A container of the last Revision that can write
+what the new one reads or mounts is stopped first, and the project loaded again; it starts again if the Sync fails.
+That is on every Sync, Self-Heal's too: a container binding the Application's folder writable (`.:/app`) restarts
+each time. Bind it read-only (`.:/app:ro`), or only the subfolder it writes. Every file the Agent reads for a project
 (compose files, `.env`, `env_file`, `label_file`, `include` with its `env_file`, `extends`, configs' and secrets'
 `file:`, a seccomp profile) must be in the Application's folder, and an `include` or `extends` names its file as a
 path, not through a variable. An Agent in a container checks a bind by its path only, as it can't see the Host's
@@ -1141,7 +1143,7 @@ The keys, from the code's own table (`go test ./internal/config` checks this one
 | `cacheRevisions` | `OMEGACD_AGENT_CACHE_REVISIONS` | `10` | Revisions kept per Application for restore and rollback |
 | `secretGroup` | `OMEGACD_AGENT_SECRET_GROUP` | *none, decrypted files 0600* | a group (name or gid) decrypted files belong to, 0640, for containers joining it |
 | `allowRoot` | `OMEGACD_AGENT_ALLOW_ROOT` | `false` | true runs the Agent as root |
-| `allow` | `OMEGACD_AGENT_ALLOW` | *none: only their own folders* | what Applications may use beyond their own folders ([a list of entries](#what-an-application-may-use)) |
+| `allow` | `omegacd.yaml only` | *none: only their own folders* | what Applications may use beyond their own folders ([a list of entries](#what-an-application-may-use)) |
 | `import` | `OMEGACD_AGENT_IMPORT` | `false` | true lets omegacd import read this Host's running Compose stacks; remove it once imported |
 | `adopt` | `OMEGACD_AGENT_ADOPT` | `false` | true lets an Application's adopt: true take over a Compose project OmegaCD didn't start; remove it once adopted |
 | `dockerHost` | `DOCKER_HOST` | *the first engine socket found* | the Docker or Podman socket, e.g. unix:///run/user/1000/podman/podman.sock |
@@ -1211,7 +1213,7 @@ The CLI has no part in `omegacd.yaml`: `OMEGACD_SERVER`, `OMEGACD_TOKEN` and its
 - **Login throttling** with exponential backoff per client IP. Behind a reverse proxy, set `OMEGACD_TRUSTED_PROXIES` so the real client IP is used. A failed login is logged at warn with the client's address and the name tried, never the password.
 - **An Agent's state dir is as sensitive as the secrets themselves.** It holds the Host's keys, `signing.key` and `host.key`, and the cache of the Revisions it deployed, their secrets still encrypted; with `host.key` they can be decrypted, so a copy of the whole state dir can deploy the Host's Applications elsewhere, secrets included, offline. Protect it and back it up like the secrets. A copy that connects while the Host's own Agent does locks the Host (the Hosts page shows both connections' machines, to tell them apart); the lock only keeps it from the Control Plane.
 - **Host keys** are always verified for Git over SSH; there is no "accept unknown host" mode.
-- **OmegaCD decides what runs on every Host**, so treat admin access to it, and write access to the Repositories it deploys from, like access to those Hosts: on rootful Docker that is root. What each part holds and what a compromise of it gives: [SECURITY.md](SECURITY.md#the-security-model).
+- **OmegaCD decides what runs on every Host**, so treat admin access to it, and write access to the Repositories it deploys from, like access to those Hosts: within what each Host's [`agent.allow`](#what-an-application-may-use) grants, and on rootful Docker with an entry like `socket: true` or `privileged: true`, that is root. What each part holds and what a compromise of it gives: [SECURITY.md](SECURITY.md#the-security-model).
 
 Please report vulnerabilities privately, see [SECURITY.md](SECURITY.md).
 

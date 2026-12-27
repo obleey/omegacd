@@ -55,13 +55,17 @@ check "privileged is refused, naming the entry that would allow it" 'refused "pr
 deploy "    volumes: [\"$SOCK:/var/run/docker.sock\"]\n"
 check "a bind of the engine's socket is refused" 'refused "the engine'"'"'s socket" && refused "socket: true"'
 deploy "    use_api_socket: true\n"
-check "use_api_socket is refused" 'refused "use_api_socket"'
+check "use_api_socket is refused, naming the entry that would allow it" 'refused "use_api_socket" && refused "socket: true"'
 deploy "    provider: {type: e2e-none}\n"
 check "a provider: service is refused, no setting allowing it" 'refused "provider: no setting allows it"'
 printf 'TOKEN=e2e-outside-value\n' > "$T/outside.env"
 deploy "    env_file: [\"$T/outside.env\"]\n"
 check "an env_file outside the folder is refused before it is read, nothing of it told" \
   'refused "outside the Application'"'"'s folder" && ! echo "$OUT" | grep -q "e2e-outside-value"'
+KEYLINE=$(sed -n 2p "$STATE/signing.key")
+deploy "    env_file: [\"$STATE/signing.key\"]\n"
+check "an env_file of the Agent's signing key is refused, the key told nowhere" \
+  'refused "outside the Application'"'"'s folder" && ! echo "$OUT" | grep -qF -- "$KEYLINE" && ! grep -qF -- "$KEYLINE" "$T/server.log" "$AGENT_LOG"'
 echo 'services: {other: {image: busybox:1.36}}' > "$T/outside.yaml"
 deploy "" "include: [\"$T/outside.yaml\"]\n"
 check "an include from outside the folder is refused" 'refused "outside the Application'"'"'s folder"'
@@ -72,11 +76,11 @@ rm "$REPO/web/inc.yaml"
 deploy "    pre_start: [{command: [\"true\"], privileged: true}]\n"
 check "a privileged pre_start hook is refused" 'refused "pre_start 1: privileged"'
 deploy "    security_opt: [\"label=type:spc_t\"]\n"
-check "an option turning confinement off is refused" 'refused "confinement off"'
+check "an option turning confinement off is refused, naming the entry that would allow it" 'refused "confinement off" && refused "privileged: true"'
 ln -s b "$REPO/web/a"; ln -s "$STATE" "$REPO/web/b"
 deploy "    volumes: [\"./a:/a\"]\n"
-check "a bind of a link chain leading out of the folder is refused" \
-  'refused "the Agent'"'"'s state dir: no setting allows it" || refused "outside the app path"'
+check "a bind of a link chain leading out of the folder is refused where the Revision is made, the link named" \
+  'refused "symlink b -> $STATE points outside the app path"'
 rm "$REPO/web/a" "$REPO/web/b"
 printf 'A=1\nPASS WORD=e2e-hush-value\n' > "$REPO/web/.env"
 deploy ""
@@ -93,7 +97,8 @@ OUT=$("$BIN" app sync e2e-policy-hand --wait --no-health --timeout 2m 2>&1); RC=
 check "adopt: true is refused while the Host's settings don't allow adopting" 'refused "set adopt: true in the agent: section of this Host'"'"'s omegacd.yaml"'
 
 # allowed by its entry; what no entry allows stays refused with every one
-restart OMEGACD_AGENT_ADOPT=true OMEGACD_AGENT_ALLOW='[{"apps":["'$APP'"],"privileged":true},{"apps":["*"],"binds":["/"],"socket":true}]'
+allow_file "$T/box" '[{"apps":["'$APP'"],"privileged":true},{"apps":["*"],"binds":["/"],"socket":true}]'
+restart OMEGACD_AGENT_ADOPT=true
 OUT=$("$BIN" app sync e2e-policy-hand --wait --no-health --timeout 2m 2>&1); RC=$?
 check "adopt: true takes it over once they allow it, the Agent warning so" \
   '[ $RC -eq 0 ] && grep -q "adopting projects OmegaCD didn.t start allowed" "$AGENT_LOG" || { echo "$OUT" >&2; false; }'
@@ -101,6 +106,8 @@ check "adopt: true takes it over once they allow it, the Agent warning so" \
 (cd "$T/hand" && docker compose -p e2e-policy-hand down >/dev/null 2>&1)
 deploy "    privileged: true\n"
 check "privileged, once the Host's settings allow it for the Application, deploys" '[ $RC -eq 0 ] || { echo "$OUT" >&2; false; }'
+deploy "    volumes: [\"$SOCK:/var/run/docker.sock\"]\n"
+check "the engine's socket, once allowed, deploys" '[ $RC -eq 0 ] || { echo "$OUT" >&2; false; }'
 deploy "    volumes: [\"$STATE:/s\"]\n"
 check "the state dir stays refused with binds: [/] allowed" 'refused "the Agent'"'"'s state dir: no setting allows it"'
 

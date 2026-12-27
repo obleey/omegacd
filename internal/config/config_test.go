@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -177,6 +178,13 @@ func TestApply(t *testing.T) {
 	_, err = f.Apply("controlPlane", env(nil), func(string, string) error { return errors.New("no") })
 	if err == nil || err.Error() != "OMEGACD_ADDR: no" {
 		t.Errorf("setenv failing: %v", err)
+	}
+	_, err = f.Apply("agent", env(map[string]string{"OMEGACD_AGENT_ALLOW": `[{"apps":["*"],"privileged":true}]`}), func(string, string) error { return nil })
+	if err == nil || err.Error() != "agent.allow is set in omegacd.yaml only: unset OMEGACD_AGENT_ALLOW" {
+		t.Errorf("agent.allow from the environment: %v", err)
+	}
+	if s := section("agent").Settings; !slices.ContainsFunc(s, func(s Setting) bool { return s.Key == "allow" && s.Variable() == "omegacd.yaml only" }) {
+		t.Error("agent.allow has no variable to show")
 	}
 }
 

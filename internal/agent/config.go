@@ -50,7 +50,7 @@ func Usage(w io.Writer) {
 			continue
 		}
 		for _, s := range sec.Settings {
-			fmt.Fprintf(w, "\n  %s (%s)\n      %s\n      default: %s\n", s.Key, s.Env, s.Help, s.Shown())
+			fmt.Fprintf(w, "\n  %s (%s)\n      %s\n      default: %s\n", s.Key, s.Variable(), s.Help, s.Shown())
 		}
 	}
 	fmt.Fprintln(w, "\nSecrets: SOPS with age, decrypted with the Host Key the Agent creates in its state dir (host.key).")
