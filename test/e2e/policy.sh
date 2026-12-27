@@ -58,14 +58,15 @@ deploy "    use_api_socket: true\n"
 check "use_api_socket is refused" 'refused "use_api_socket"'
 deploy "    provider: {type: e2e-none}\n"
 check "a provider: service is refused, no setting allowing it" 'refused "provider: no setting allows it"'
-deploy "    env_file: [\"$STATE/signing.key\"]\n"
+printf 'TOKEN=e2e-outside-value\n' > "$T/outside.env"
+deploy "    env_file: [\"$T/outside.env\"]\n"
 check "an env_file outside the folder is refused before it is read, nothing of it told" \
-  'refused "outside the Application'"'"'s folder" && ! echo "$OUT" | grep -q "PRIVATE KEY"'
+  'refused "outside the Application'"'"'s folder" && ! echo "$OUT" | grep -q "e2e-outside-value"'
 echo 'services: {other: {image: busybox:1.36}}' > "$T/outside.yaml"
 deploy "" "include: [\"$T/outside.yaml\"]\n"
 check "an include from outside the folder is refused" 'refused "outside the Application'"'"'s folder"'
 printf 'services: {i: {image: busybox:1.36}}\n' > "$REPO/web/inc.yaml"
-deploy "" "include: [{path: ./inc.yaml, env_file: \"$STATE/signing.key\"}]\n"
+deploy "" "include: [{path: ./inc.yaml, env_file: \"$T/outside.env\"}]\n"
 check "an include's env_file outside the folder is refused" 'refused "outside the Application'"'"'s folder"'
 rm "$REPO/web/inc.yaml"
 deploy "    pre_start: [{command: [\"true\"], privileged: true}]\n"
