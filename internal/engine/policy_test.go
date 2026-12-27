@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/obleey/omegacd/internal/domain"
@@ -335,6 +336,35 @@ func TestLoadTellsNoValue(t *testing.T) {
 		t.Errorf("a container's .env read: %v", err)
 	}
 	os.RemoveAll(filepath.Join(h.app, "data"))
+}
+
+// The scrubber reads a .env only as a regular file in the folder, through no link out of it, never blocking: a
+// container may have swapped it since the load checked it.
+func TestReadEnv(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "out.env")
+	os.WriteFile(out, []byte("K=outside-value\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "ok.env"), []byte("K=inside-value\n"), 0o600)
+	os.Symlink(out, filepath.Join(dir, "out.env"))
+	os.Mkdir(filepath.Join(dir, "d.env"), 0o755)
+	if err := syscall.Mkfifo(filepath.Join(dir, "fifo.env"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := readEnv(dir, filepath.Join(dir, "ok.env")); got["K"] != "inside-value" {
+		t.Errorf("a .env in the folder: %v", got)
+	}
+	for _, f := range []string{filepath.Join(dir, "out.env"), filepath.Join(dir, "d.env"), filepath.Join(dir, "fifo.env"),
+		out, filepath.Join(dir, "none.env")} {
+		if got := readEnv(dir, f); got != nil {
+			t.Errorf("%s: read %v", f, got)
+		}
+	}
+	if got := readEnv(filepath.Join(dir, "gone"), filepath.Join(dir, "gone", ".env")); got != nil {
+		t.Errorf("a folder that isn't there: %v", got)
+	}
 }
 
 // The policy knows the engine's socket by the endpoint the Agent connects to; one that isn't a socket file, none.

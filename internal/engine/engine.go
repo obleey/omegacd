@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/compose-spec/compose-go/v2/cli"
@@ -257,8 +258,7 @@ func scrubber(app domain.Application, dir string) func(string) string {
 	envs, _ := infolder.Files(dir, paths) // one refused: the load said so; its files aren't read
 	env := map[string]string{}
 	for _, f := range append([]string{filepath.Join(dir, ".env")}, envs...) {
-		vals, _ := dotenv.Read(f) // none, or one that doesn't parse: unquoted told that
-		maps.Copy(env, vals)
+		maps.Copy(env, readEnv(dir, f))
 	}
 	keys := slices.SortedFunc(maps.Keys(env), func(a, b string) int { return len(env[b]) - len(env[a]) })
 	return func(msg string) string {
@@ -274,6 +274,30 @@ func scrubber(app domain.Application, dir string) func(string) string {
 		}
 		return msg
 	}
+}
+
+// readEnv is the values of the env file f, read only as a regular file in dir and through no link out of it, a MiB
+// at most: a container may have put anything there since the load checked it. None when it isn't, or doesn't parse.
+func readEnv(dir, f string) map[string]string {
+	rel, err := filepath.Rel(dir, f)
+	if err != nil || !filepath.IsLocal(rel) {
+		return nil
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil
+	}
+	defer root.Close()
+	r, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0) // a FIFO doesn't hold it
+	if err != nil {
+		return nil
+	}
+	defer r.Close()
+	if fi, err := r.Stat(); err != nil || !fi.Mode().IsRegular() {
+		return nil
+	}
+	vals, _ := dotenv.Parse(io.LimitReader(r, 1<<20)) // one that doesn't parse: unquoted told that
+	return vals
 }
 
 // redactedError is an error told without .env's values, still what it was for errors.Is.
