@@ -687,6 +687,7 @@ func TestPruneSkipsNetworkInUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := app.Name + "_front"
+	e.cfg.Allow = append(e.cfg.Allow, domain.Allow{Apps: []string{other.Name}, Networks: []string{old}})
 	// a container of another project joins the app's network
 	write(t, odir, "compose.yaml", fmt.Sprintf("services:\n  peer:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    networks: [shared]\nnetworks:\n  shared:\n    external: true\n    name: %s\n", old))
 	if err := e.Sync(ctx, other, odir, domain.SyncOptions{}); err != nil {
@@ -998,5 +999,17 @@ func TestVolumeOfAnother(t *testing.T) {
 	}
 	if err := e.Sync(ctx, app, dir, domain.SyncOptions{}); err != nil {
 		t.Fatalf("its own project's container: %v", err)
+	}
+	e.Remove(ctx, app, false)
+
+	// a network of another project's, met by name
+	if out, err := dockerCmd("network", "create", "--label", "com.docker.compose.project="+other, other+"_net"); err != nil {
+		t.Fatal(out)
+	}
+	t.Cleanup(func() { dockerCmd("network", "rm", other+"_net") })
+	write(t, dir, "compose.yaml", "services:\n  web:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    networks: [x_net]\nnetworks:\n  x_net: {}\n")
+	if err := e.Sync(ctx, app, dir, domain.SyncOptions{}); !errors.Is(err, domain.ErrInvalid) ||
+		!strings.Contains(err.Error(), "network "+other+"_net exists for another project") || !strings.Contains(err.Error(), "networks:\n        - "+other+"_net") {
+		t.Fatalf("want a refusal naming the network and its entry: %v", err)
 	}
 }

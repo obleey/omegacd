@@ -295,7 +295,7 @@ func entries(n *yaml.Node) (string, error) {
 		if err := dec.Decode(&a); err != nil {
 			if m := unknownField.FindStringSubmatch(err.Error()); m != nil {
 				return "", fmt.Errorf("field %s not found; an entry takes apps, socket, privileged, containers, capabilities, "+
-					"devices, hostNamespaces, binds and volumes", m[1])
+					"devices, hostNamespaces, binds, volumes and networks", m[1])
 			}
 			return "", fmt.Errorf("an entry: %w", err)
 		}

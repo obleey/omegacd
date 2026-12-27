@@ -3,9 +3,13 @@
 package infolder
 
 import (
+	"errors"
 	"fmt"
+	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -14,68 +18,70 @@ import (
 )
 
 // Files refuses, before compose loads files, what they name for compose to read itself and that is outside dir: an
-// include's files, env_file and project_directory, an extends' file, through every file included or extended (Q568's
-// first pass). A path named by a variable is refused: what it is isn't known before the load.
+// include's files, env_file and project_directory, an extends' file (a service's or a job's), through every document
+// of every file included or extended (Q568's first pass). Compose resolves a relative path against the folder, the
+// naming file's, or an include's project_directory, depending; each is checked against all of them, so no choice of
+// compose's leads out. A path named by a variable is refused: what it is isn't known before the load.
 func Files(dir string, files []string) error {
-	seen := map[string]bool{}
+	bases, named, seen := []string{dir}, []string{}, map[string]bool{}
 	var walk func(f string) error
 	walk = func(f string) error {
 		if seen[f] {
 			return nil
 		}
 		seen[f] = true
-		b, err := os.ReadFile(f)
+		if !slices.Contains(bases, filepath.Dir(f)) {
+			bases = append(bases, filepath.Dir(f))
+		}
+		r, err := os.Open(f)
 		if err != nil {
-			return nil // compose's load names it
+			return fmt.Errorf("%w: %v", domain.ErrInvalid, err)
 		}
-		var y struct {
-			Include  []any                     `yaml:"include"`
-			Services map[string]map[string]any `yaml:"services"`
-		}
-		if yaml.Unmarshal(b, &y) != nil {
-			return nil // compose's load names it
-		}
-		base := filepath.Dir(f)
-		check := func(p string, compose bool) error {
-			if strings.Contains(p, "$") {
-				return fmt.Errorf("%w: %s: named by a variable, a file compose reads may be outside the Application's folder: name it as a path", domain.ErrInvalid, p)
+		defer r.Close()
+		var composeFiles []string
+		for dec := yaml.NewDecoder(r); ; {
+			var y struct {
+				Include  []any                     `yaml:"include"`
+				Services map[string]map[string]any `yaml:"services"`
+				Jobs     map[string]map[string]any `yaml:"jobs"`
 			}
-			if !filepath.IsAbs(p) {
-				p = filepath.Join(base, p)
+			if err := dec.Decode(&y); errors.Is(err, io.EOF) {
+				break
+			} else if err != nil {
+				return fmt.Errorf("%w: %s: %v", domain.ErrInvalid, f, err)
 			}
-			if err := Check(dir, p); err != nil {
-				return err
-			}
-			if compose {
-				return walk(p)
-			}
-			return nil
-		}
-		var named []string
-		for _, i := range y.Include {
-			m, ok := i.(map[string]any)
-			if !ok {
-				m = map[string]any{"path": i}
-			}
-			for _, p := range strs(m["path"]) {
-				if err := check(p, true); err != nil {
-					return err
+			for _, i := range y.Include {
+				m, ok := i.(map[string]any)
+				if !ok {
+					m = map[string]any{"path": i}
 				}
-			}
-			named = append(append(named, strs(m["env_file"])...), strs(m["project_directory"])...)
-		}
-		for _, s := range y.Services {
-			if e, ok := s["extends"].(map[string]any); ok {
-				for _, p := range strs(e["file"]) {
-					if err := check(p, true); err != nil {
-						return err
+				composeFiles = append(composeFiles, strs(m["path"])...)
+				for _, d := range strs(m["project_directory"]) {
+					named = append(named, d)
+					for _, c := range candidates(d, bases) {
+						if !slices.Contains(bases, c) {
+							bases = append(bases, c)
+						}
 					}
 				}
+				named = append(named, strs(m["env_file"])...)
+			}
+			for _, s := range append(slices.Collect(maps.Values(y.Services)), slices.Collect(maps.Values(y.Jobs))...) {
+				if e, ok := s["extends"].(map[string]any); ok {
+					composeFiles = append(composeFiles, strs(e["file"])...)
+				}
 			}
 		}
-		for _, p := range named {
-			if err := check(p, false); err != nil {
-				return err
+		named = append(named, composeFiles...)
+		for _, p := range composeFiles { // read through every base compose may take
+			for _, b := range candidates(p, bases) {
+				if Check(dir, b) == nil {
+					if _, err := os.Stat(b); err == nil {
+						if err := walk(b); err != nil {
+							return err
+						}
+					}
+				}
 			}
 		}
 		return nil
@@ -85,7 +91,29 @@ func Files(dir string, files []string) error {
 			return err
 		}
 	}
+	for _, p := range named { // once every base is known
+		if strings.Contains(p, "$") {
+			return fmt.Errorf("%w: %s: named by a variable, a file compose reads may be outside the Application's folder: name it as a path", domain.ErrInvalid, p)
+		}
+		for _, c := range candidates(p, bases) {
+			if err := Check(dir, c); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
+}
+
+// candidates is p resolved against each base, or p when it is absolute.
+func candidates(p string, bases []string) []string {
+	if filepath.IsAbs(p) {
+		return []string{p}
+	}
+	var c []string
+	for _, b := range bases {
+		c = append(c, filepath.Join(b, p))
+	}
+	return c
 }
 
 // strs is a yaml value that is a string or a list of them.
@@ -108,13 +136,9 @@ func strs(v any) []string {
 // Check refuses p unless it is in dir once its links are resolved.
 func Check(dir, p string) error {
 	if !Within(Physical(p), Physical(dir)) {
-		return refused(p)
+		return fmt.Errorf("%w: %s is outside the Application's folder, which is all OmegaCD reads", domain.ErrInvalid, p)
 	}
 	return nil
-}
-
-func refused(p string) error {
-	return fmt.Errorf("%w: %s is outside the Application's folder, which is all OmegaCD reads", domain.ErrInvalid, p)
 }
 
 // Physical is p with its links resolved, as far as it exists: a bind's source may not, yet.

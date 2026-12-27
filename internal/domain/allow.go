@@ -12,4 +12,5 @@ type Allow struct {
 	HostNamespaces []string `json:"hostNamespaces,omitempty" yaml:"hostNamespaces,omitempty"`
 	Binds          []string `json:"binds,omitempty" yaml:"binds,omitempty"`
 	Volumes        []string `json:"volumes,omitempty" yaml:"volumes,omitempty"`
+	Networks       []string `json:"networks,omitempty" yaml:"networks,omitempty"`
 }

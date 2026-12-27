@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/compose-spec/compose-go/v2/cli"
+	"github.com/compose-spec/compose-go/v2/dotenv"
 	"github.com/compose-spec/compose-go/v2/loader"
 	"github.com/compose-spec/compose-go/v2/types"
 	cerrdefs "github.com/containerd/errdefs"
@@ -220,10 +221,26 @@ var dotenvLine = regexp.MustCompile(`failed to read (.+?): line (\d+)`)
 func unquoted(dir string, err error) error {
 	m := dotenvLine.FindStringSubmatch(err.Error())
 	if m == nil {
-		return err
+		return redacted(dir, err)
 	}
 	name, _ := filepath.Rel(dir, m[1]) // inside: what the Agent reads is checked first
 	return fmt.Errorf("%w: %s doesn't parse as KEY=value (line %s)", domain.ErrInvalid, name, m[2])
+}
+
+// redacted is err with every value of dir's .env compose quotes in it (an interpolated port, an image) told as the
+// variable it came from: .env may be decrypted, and the error goes to the Control Plane.
+func redacted(dir string, err error) error {
+	env, _ := dotenv.Read(filepath.Join(dir, ".env")) // none, or one that doesn't parse: unquoted told that
+	msg := err.Error()
+	for _, k := range slices.SortedFunc(maps.Keys(env), func(a, b string) int { return len(env[b]) - len(env[a]) }) {
+		if len(env[k]) >= 3 { // shorter ones would garble the message more than they tell
+			msg = strings.ReplaceAll(msg, env[k], "${"+k+"}")
+		}
+	}
+	if msg == err.Error() {
+		return err
+	}
+	return fmt.Errorf("%w: %s", domain.ErrInvalid, strings.TrimPrefix(msg, domain.ErrInvalid.Error()+": "))
 }
 
 // contentHashLabel carries a hash of the files a service reads but compose does not hash:
@@ -496,7 +513,7 @@ func (e *Engine) Sync(ctx context.Context, app domain.Application, dir string, o
 	if err := checkNoBuild(p); err != nil {
 		return err
 	}
-	if err := e.volumesOwned(ctx, app.Name, p); err != nil {
+	if err := e.owned(ctx, app.Name, p); err != nil {
 		return err
 	}
 	e.remember(app, p)

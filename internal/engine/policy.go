@@ -49,17 +49,34 @@ func (e *Engine) checkPolicy(ctx context.Context, app string, p *types.Project, 
 	}
 	for _, name := range slices.Sorted(maps.Keys(p.Volumes)) {
 		v, who := p.Volumes[name], fmt.Sprintf("volume %q", name)
-		if dev := v.DriverOpts["device"]; slices.Contains(strings.Split(v.DriverOpts["o"], ","), "bind") {
-			if !filepath.IsAbs(dev) {
+		opts := v.DriverOpts
+		mount := c.add(&c.need.Volumes, v.Name)
+		switch o := strings.Split(opts["o"], ","); {
+		case len(opts) == 0 || opts["type"] == "tmpfs" && opts["device"] == "tmpfs":
+		case slices.Contains(o, "bind") || slices.Contains(o, "rbind"):
+			if dev := opts["device"]; !filepath.IsAbs(dev) {
 				c.never = append(c.never, who+": "+dev+", not an absolute path: no setting allows it")
 			} else {
 				c.bind(who, dev, false)
 			}
+		default: // a disk, a network share or an overlay of the Host's: by the volume's name
+			c.use(who, "the volume "+v.Name+", mounting "+cmp.Or(opts["device"], opts["type"]),
+				func(a domain.Allow) bool { return slices.Contains(a.Volumes, v.Name) }, mount)
 		}
 		if bool(v.External) || v.Name != p.Name+"_"+name || v.Driver != "" && v.Driver != "local" {
 			c.use(who, "the volume "+v.Name+", outside the project or of driver "+cmp.Or(v.Driver, "local"),
-				func(a domain.Allow) bool { return slices.Contains(a.Volumes, v.Name) }, c.add(&c.need.Volumes, v.Name))
+				func(a domain.Allow) bool { return slices.Contains(a.Volumes, v.Name) }, mount)
 		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(p.Networks)) {
+		n, who := p.Networks[name], fmt.Sprintf("network %q", name)
+		if bool(n.External) || n.Name != p.Name+"_"+name || len(n.DriverOpts) > 0 {
+			c.use(who, "the network "+n.Name+", outside the project or with driver options",
+				func(a domain.Allow) bool { return slices.Contains(a.Networks, n.Name) }, c.add(&c.need.Networks, n.Name))
+		}
+	}
+	if len(p.Jobs) > 0 { // scheduled containers of their own: refused until the policy checks them
+		c.never = append(c.never, "jobs: the Agent's policy doesn't know it: no setting allows it")
 	}
 	if len(c.uses)+len(c.never) == 0 {
 		e.cfg.Log.DebugContext(ctx, "the Host's policy allows the project", "app", app, "allowed", c.allowed)
@@ -79,16 +96,18 @@ func (c *policy) refusal() error {
 		var y bytes.Buffer
 		enc := yaml.NewEncoder(&y)
 		enc.SetIndent(2)
-		enc.Encode(map[string]any{"agent": map[string]any{"allow": []domain.Allow{c.need}}}) // coverage: unreachable, a struct of strings and bools always encodes
+		if err := enc.Encode(map[string]any{"agent": map[string]any{"allow": []domain.Allow{c.need}}}); err != nil {
+			return err // coverage: unreachable, a struct of strings and bools always encodes
+		}
 		b.WriteString("\nto allow it, add to the Agent's omegacd.yaml and restart the Agent:\n" + y.String())
 	}
 	return fmt.Errorf("%w: %s", domain.ErrInvalid, strings.TrimRight(b.String(), "\n"))
 }
 
-// volumesOwned refuses, before Compose uses them, p's volumes that exist already and aren't app's (Q568): another
-// project's by Compose's label, or used by a container of another project. Names can meet (app web's x_data is app
-// web_x's data), so the engine's record decides, not the name; the Host may allow one by its name.
-func (e *Engine) volumesOwned(ctx context.Context, app string, p *types.Project) error {
+// owned refuses, before Compose uses them, p's volumes and networks that exist already and aren't app's (Q568):
+// another project's by Compose's label, or a volume a container of another project uses. Names can meet (app web's x_data is
+// app web_x's data), so the engine's record decides, not the name; the Host may allow one by its name.
+func (e *Engine) owned(ctx context.Context, app string, p *types.Project) error {
 	c := e.newPolicy(app, "")
 	cl := e.hc.cli.Client()
 	for _, name := range slices.Sorted(maps.Keys(p.Volumes)) {
@@ -123,8 +142,25 @@ func (e *Engine) volumesOwned(ctx context.Context, app string, p *types.Project)
 				c.add(&c.need.Volumes, v.Name))
 		}
 	}
+	for _, name := range slices.Sorted(maps.Keys(p.Networks)) {
+		n := p.Networks[name]
+		if bool(n.External) { // checkPolicy refuses it unless allowed by name
+			continue
+		}
+		res, err := cl.NetworkInspect(ctx, n.Name, client.NetworkInspectOptions{})
+		if cerrdefs.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("inspect network %s: %w", n.Name, err)
+		}
+		if proj := res.Network.Labels[api.ProjectLabel]; proj != p.Name {
+			c.use(fmt.Sprintf("network %q", name), "network "+n.Name+" exists for another project ("+cmp.Or(proj, "none")+")",
+				func(a domain.Allow) bool { return slices.Contains(a.Networks, n.Name) }, c.add(&c.need.Networks, n.Name))
+		}
+	}
 	if len(c.uses) == 0 {
-		e.cfg.Log.DebugContext(ctx, "the project's volumes are its own, or allowed", "app", app, "allowed", c.allowed)
+		e.cfg.Log.DebugContext(ctx, "the project's volumes and networks are its own, or allowed", "app", app, "allowed", c.allowed)
 		return nil
 	}
 	return c.refusal()
@@ -289,7 +325,8 @@ func init() {
 	}
 }
 
-// unknown refuses every field of v, a service or a pre_start hook, that is set and not reviewed.
+// unknown refuses every top-level field of v, a service or a pre_start hook, that is set and not reviewed; what is
+// inside one (deploy, a volume's options) is checked above field by field, or gives nothing of the Host.
 func (c *policy) unknown(who string, v reflect.Value) {
 	for i := range v.NumField() {
 		f, tag := v.Type().Field(i), strings.Split(v.Type().Field(i).Tag.Get("yaml"), ",")

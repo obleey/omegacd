@@ -22,7 +22,10 @@ func newPolicyHost(t *testing.T) policyHost {
 	base, _ := filepath.EvalSymlinks(t.TempDir())
 	h := policyHost{state: filepath.Join(base, "state"), work: filepath.Join(base, "work"), srv: filepath.Join(base, "srv")}
 	h.app, h.other = filepath.Join(h.work, "web"), filepath.Join(h.work, "other")
-	run, _ := os.MkdirTemp("/tmp", "pol") // a socket's path is short
+	run, err := os.MkdirTemp("/tmp", "pol")
+	if err != nil {
+		t.Fatal(err)
+	} // a socket's path is short
 	t.Cleanup(func() { os.RemoveAll(run) })
 	h.socket = filepath.Join(run, "e.sock")
 	for _, d := range []string{h.state, h.app, h.other, filepath.Join(h.srv, "media"), filepath.Dir(h.socket)} {
@@ -101,6 +104,11 @@ func TestPolicy(t *testing.T) {
 		{"propagation", "    volumes: [{type: bind, source: ./d, target: /d, bind: {propagation: rshared}}]\n", domain.Allow{Binds: []string{h.app + "/d"}}, "binds:\n        - " + h.app + "/d"},
 		{"a volume driver of its own", "    volumes: [vol:/v]\nvolumes:\n  vol: {driver: x}\n", domain.Allow{Volumes: []string{"web_vol"}}, "volumes:\n        - web_vol"},
 		{"a relative device", "    volumes: [vol:/v]\nvolumes:\n  vol:\n    driver_opts: {o: bind, device: srv}\n", domain.Allow{}, "srv, not an absolute path: no setting allows it"},
+		{"an rbind of the state dir", "    volumes: [vol:/v]\nvolumes:\n  vol:\n    driver_opts: {type: none, o: rbind, device: " + h.state + "}\n", domain.Allow{}, "the Agent's state dir: no setting allows it"},
+		{"a disk of the Host", "    volumes: [vol:/v]\nvolumes:\n  vol:\n    driver_opts: {type: ext4, device: /dev/sda1}\n", domain.Allow{Volumes: []string{"web_vol"}}, "volumes:\n        - web_vol"},
+		{"a network outside the project", "    networks: [o]\nnetworks:\n  o: {external: true, name: other_internal}\n", domain.Allow{Networks: []string{"other_internal"}}, "networks:\n        - other_internal"},
+		{"a network's driver options", "    networks: [n]\nnetworks:\n  n:\n    driver_opts: {com.docker.network.bridge.name: docker0}\n", domain.Allow{Networks: []string{"web_n"}}, "networks:\n        - web_n"},
+		{"a job", "jobs:\n  j: {image: x, triggers: {schedule: [\"* * * * *\"]}}\n", domain.Allow{}, "jobs: the Agent's policy doesn't know it: no setting allows it"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := h.validate(t, h.engine(t), tc.service)
@@ -108,7 +116,7 @@ func TestPolicy(t *testing.T) {
 				t.Fatalf("want a refusal naming %q, got %v", tc.want, err)
 			}
 			if tc.allow.Apps = []string{"web"}; tc.allow.Privileged || tc.allow.Socket || tc.allow.Containers || len(tc.allow.Capabilities)+
-				len(tc.allow.Devices)+len(tc.allow.HostNamespaces)+len(tc.allow.Binds)+len(tc.allow.Volumes) > 0 {
+				len(tc.allow.Devices)+len(tc.allow.HostNamespaces)+len(tc.allow.Binds)+len(tc.allow.Volumes)+len(tc.allow.Networks) > 0 {
 				if err := h.validate(t, h.engine(t, tc.allow), tc.service); err != nil {
 					t.Fatalf("allowed: %v", err)
 				}
@@ -177,6 +185,8 @@ func TestLoadReadsOnlyTheFolder(t *testing.T) {
 		"an included file's include":     {compose: "include: [./inc2.yaml]\nservices:\n  s:\n    image: x\n"},
 		"an include named by a variable": {compose: "include: [\"${X:-" + secret + "}\"]\nservices:\n  s:\n    image: x\n"},
 		"a seccomp profile":              {compose: "services:\n  s:\n    image: x\n    security_opt: [\"seccomp=" + secret + "\"]\n"},
+		"an include in a later document": {compose: "services:\n  s:\n    image: x\n---\ninclude: [{path: ./inc.yaml, env_file: " + secret + "}]\n"},
+		"a job's extends":                {compose: "services:\n  s:\n    image: x\njobs:\n  j:\n    extends: {file: " + secret + ", service: x}\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			os.Remove(filepath.Join(h.app, ".env"))
@@ -201,6 +211,14 @@ func TestLoadReadsOnlyTheFolder(t *testing.T) {
 	os.WriteFile(filepath.Join(h.other, "compose.yaml"), []byte("services:\n  s:\n    image: x\n"), 0o644)
 	if err := e.Validate(t.Context(), app, h.app); !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "outside the Application's folder") {
 		t.Fatalf("a compose file outside: %v", err)
+	}
+	// a compose file in a subfolder: compose resolves its include against the folder, not the file's own
+	os.MkdirAll(filepath.Join(h.app, "deploy", "other"), 0o755)
+	os.WriteFile(filepath.Join(h.app, "deploy", "other", "compose.yaml"), []byte("services: {o: {image: x}}\n"), 0o644)
+	os.WriteFile(filepath.Join(h.app, "deploy", "compose.yaml"), []byte("include: [../other/compose.yaml]\nservices: {s: {image: x}}\n"), 0o644)
+	app = domain.Application{Name: "web", ComposeFiles: []string{"deploy/compose.yaml"}}
+	if err := e.Validate(t.Context(), app, h.app); !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "outside the Application's folder") {
+		t.Fatalf("an include from a subfolder's compose file: %v", err)
 	}
 }
 
@@ -241,6 +259,14 @@ func TestLoadTellsNoValue(t *testing.T) {
 	if err := e.Validate(t.Context(), domain.Application{Name: "web"}, h.app); err == nil || !strings.Contains(err.Error(), "missing.env") {
 		t.Fatalf("a missing env_file, named as compose names it: %v", err)
 	}
+	// a value from .env that compose quotes in its error is told by its name, not its value
+	os.WriteFile(filepath.Join(h.app, ".env"), []byte("SECRET=hunter2-topsecret\nB=a-longer-value-but-unused\n"), 0o600)
+	os.WriteFile(filepath.Join(h.app, "compose.yaml"), []byte("services:\n  s:\n    image: x\n    ports: [\"${SECRET}\"]\n"), 0o644)
+	if err := e.Validate(t.Context(), domain.Application{Name: "web"}, h.app); err == nil || strings.Contains(err.Error(), "hunter2") ||
+		!strings.Contains(err.Error(), "${SECRET}") {
+		t.Fatalf("a .env value in an error: %v", err)
+	}
+	os.Remove(filepath.Join(h.app, ".env"))
 }
 
 // The policy knows the engine's socket by the endpoint the Agent connects to; one that isn't a socket file, none.
@@ -260,7 +286,10 @@ func TestEngineSocket(t *testing.T) {
 
 // An engine that fails while Sync checks whose volumes are whose fails the Sync, naming the call.
 func TestVolumesOwnedEngineFails(t *testing.T) {
-	run, _ := os.MkdirTemp("/tmp", "pol")
+	run, err := os.MkdirTemp("/tmp", "pol")
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { os.RemoveAll(run) })
 	ln, err := net.Listen("unix", filepath.Join(run, "e.sock"))
 	if err != nil {
@@ -290,5 +319,9 @@ func TestVolumesOwnedEngineFails(t *testing.T) {
 		if err := e.Sync(t.Context(), domain.Application{Name: "web"}, dir, domain.SyncOptions{}); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: want %q, got %v", vol, want, err)
 		}
+	}
+	dir := project(t, map[string]string{"compose.yaml": "services:\n  s:\n    image: x\n    networks: [n]\nnetworks:\n  n: {}\n"})
+	if err := e.Sync(t.Context(), domain.Application{Name: "web"}, dir, domain.SyncOptions{}); err == nil || !strings.Contains(err.Error(), "inspect network web_n") {
+		t.Errorf("a network: %v", err)
 	}
 }
