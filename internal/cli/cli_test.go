@@ -633,8 +633,9 @@ func TestImportRecipientFlagAndErrors(t *testing.T) {
 		srv  bool
 		want string
 	}{
-		{[]string{"import", "--host", "vps", "--ssh", "root@vps"}, false, "-ssh"},                                     // no SSH path (Q47)
-		{[]string{"import"}, false, "import needs --host NAME"},                                                       // no default Host (Q104)
+		{[]string{"import", "--host", "vps", "--ssh", "root@vps"}, false, "-ssh"}, // no SSH path (Q47)
+		{[]string{"import"}, false, "import needs --host NAME"},                   // no default Host (Q104)
+		{[]string{"import", "--host", "vps", "--host-only", "--recipient", id.Recipient().String()}, false, "--host-only and --recipient: pass one"},
 		{[]string{"import", "--host", "edge"}, false, "run omegacd login"},                                            // the Agent is reached through OmegaCD (Q321)
 		{[]string{"import", "--host", "nope"}, true, "Host nope is not in OmegaCD"},                                   // unknown Host on the server
 		{[]string{"import", "--host", "new"}, true, "Host new has no Host Key yet"},                                   // invited, its Agent not enrolled

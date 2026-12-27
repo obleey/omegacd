@@ -43,6 +43,9 @@ func (c *CLI) importStacks(ctx context.Context, args []string) error {
 	if *hostName == "" { // every Application names its Host (Q104)
 		return errors.New("import needs --host NAME: the Host in OmegaCD whose Agent runs the stacks, on its Hosts page")
 	}
+	if *hostOnly && len(recipients) > 0 { // --host-only is the Host Key alone, looked up; a key given is a person's
+		return errors.New("--host-only and --recipient: pass one; --host-only encrypts for the Host Key alone")
+	}
 
 	root, err := checkoutRoot(ctx, "import")
 	if err != nil {
