@@ -151,6 +151,44 @@ func newID(t *testing.T) *age.X25519Identity {
 	return id
 }
 
+// A link at a decrypted file's name (one an earlier Revision left), or a pipe a container made there, is replaced: the
+// plaintext lands in the folder, never where the link points.
+func TestDecryptDirReplacesALink(t *testing.T) {
+	id := newID(t)
+	enc, err := Encrypt([]byte("K=v\n"), "db.sops.env", []string{id.Recipient().String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "app")
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "db.sops.env"), enc, 0o644)
+	os.Symlink("../out.env", filepath.Join(dir, "db.env"))
+	if _, err := (Decryptor{}).DecryptDir(dir, []string{id.String()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(parent, "out.env")); err == nil {
+		t.Fatal("written where the link points")
+	}
+	if fi, err := os.Lstat(filepath.Join(dir, "db.env")); err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("db.env: %v, %v", fi, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "db.env")); string(b) != "K=v\n" {
+		t.Fatalf("db.env: %q", b)
+	}
+	os.Remove(filepath.Join(dir, "db.env"))
+	os.WriteFile(filepath.Join(dir, "db.sops.env"), enc, 0o644)
+	if err := syscall.Mkfifo(filepath.Join(dir, "db.env"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (Decryptor{}).DecryptDir(dir, []string{id.String()}); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(filepath.Join(dir, "db.env")); err != nil || !fi.Mode().IsRegular() {
+		t.Fatalf("db.env over a pipe: %v, %v", fi, err)
+	}
+}
+
 func TestDecryptDirUsesOnlyGivenIdentities(t *testing.T) {
 	if _, err := exec.LookPath("sops"); err != nil {
 		skipUnlessRequired(t, "sops not on PATH")
@@ -371,6 +409,20 @@ func TestDecryptDirFailures(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "db.sops.env"), []byte(env), 0)
 	if _, err := (Decryptor{}).DecryptDir(dir, []string{id.String()}); !errors.Is(err, fs.ErrPermission) {
 		t.Errorf("an unreadable file: %v", err)
+	}
+	dir = t.TempDir()
+	os.Mkdir(filepath.Join(dir, "sub"), 0)
+	t.Cleanup(func() { os.Chmod(filepath.Join(dir, "sub"), 0o755) })
+	if _, err := (Decryptor{}).DecryptDir(dir, []string{id.String()}); !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("an unreadable folder: %v", err)
+	}
+	dir = t.TempDir()
+	os.WriteFile(filepath.Join(dir, "db.sops.env"), []byte(env), 0o644)
+	os.Symlink("x", filepath.Join(dir, "db.env"))
+	os.Chmod(dir, 0o500)
+	t.Cleanup(func() { os.Chmod(dir, 0o755) })
+	if _, err := (Decryptor{}).DecryptDir(dir, []string{id.String()}); !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("a link that can't be replaced: %v", err)
 	}
 }
 

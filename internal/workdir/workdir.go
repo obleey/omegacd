@@ -18,11 +18,18 @@ import (
 
 // Write makes dest hold exactly files, reading each one's content with blob: files are overwritten in place (same
 // inode, for single-file bind mounts) and everything else is deleted, except what decrypting writes next to an
-// Encrypted Secret ("x.sops.ext" → "x.ext").
+// Encrypted Secret ("x.sops.ext" → "x.ext"). Everything goes through an os.Root of dest, so nothing is written outside
+// it; what an earlier Write left goes first, so nothing is written through it, and once all is written each link is
+// checked where it leads.
 func Write(dest string, files []domain.File, blob func(hash string) ([]byte, error)) error {
 	if err := os.MkdirAll(dest, 0o755); err != nil {
 		return err
 	}
+	root, err := os.OpenRoot(dest)
+	if err != nil { // coverage: unreachable, the folder just made
+		return err
+	}
+	defer root.Close()
 	keep := map[string]bool{}
 	for _, f := range files {
 		keep[f.Path] = true
@@ -37,57 +44,92 @@ func Write(dest string, files []domain.File, blob func(hash string) ([]byte, err
 			keep[out] = true
 		}
 	}
+	if err := prune(dest, keep); err != nil {
+		return err
+	}
+	werr := writeAll(root, files, blob)
+	if err := checkLinks(root, files); err != nil { // a write failing through such a link says less
+		return err
+	}
+	return werr
+}
+
+// checkLinks refuses a link from files that leads outside root, alone or through others, or loops, and removes every
+// link written, so none is left for a container's next start to follow. One leading to nothing is fine.
+func checkLinks(root *os.Root, files []domain.File) error {
+	var links []string
+	for _, f := range files {
+		if f.Mode&fs.ModeSymlink != 0 {
+			links = append(links, filepath.FromSlash(f.Path))
+		}
+	}
+	for _, l := range links {
+		if _, err := root.Stat(l); err == nil || errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		errs := []error{fmt.Errorf("symlink %s leads outside the app path, or loops: %w", filepath.ToSlash(l), domain.ErrInvalid)}
+		for _, written := range links {
+			if err := root.Remove(written); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				errs = append(errs, err) // coverage: unreachable, a link just written into a folder just written to
+			}
+		}
+		return errors.Join(errs...)
+	}
+	return nil
+}
+
+func writeAll(root *os.Root, files []domain.File, blob func(hash string) ([]byte, error)) error {
 	for _, f := range files {
 		content, err := blob(f.SHA256)
 		if err != nil {
 			return fmt.Errorf("%s: %w", f.Path, err)
 		}
-		if err := writeEntry(dest, f, content); err != nil {
+		if err := writeEntry(root, f, content); err != nil {
 			return err
 		}
 	}
-	return prune(dest, keep)
+	return nil
 }
 
-func writeEntry(dest string, f domain.File, content []byte) error {
+func writeEntry(root *os.Root, f domain.File, content []byte) error {
 	if path.IsAbs(f.Path) || !filepath.IsLocal(filepath.FromSlash(f.Path)) {
 		return fmt.Errorf("file %s is outside the app path: %w", f.Path, domain.ErrInvalid)
 	}
-	target := filepath.Join(dest, filepath.FromSlash(f.Path))
-	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+	target := filepath.FromSlash(f.Path)
+	if err := root.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return err
 	}
-	fi, statErr := os.Lstat(target)
+	fi, statErr := root.Lstat(target)
 	if f.Mode&fs.ModeSymlink != 0 {
 		link := string(content)
 		if path.IsAbs(link) || strings.HasPrefix(path.Join(path.Dir(f.Path), link), "..") {
 			return fmt.Errorf("symlink %s -> %s points outside the app path: %w", f.Path, link, domain.ErrInvalid)
 		}
 		if statErr == nil {
-			if cur, _ := os.Readlink(target); fi.Mode()&fs.ModeSymlink != 0 && cur == link {
+			if cur, _ := root.Readlink(target); fi.Mode()&fs.ModeSymlink != 0 && cur == link {
 				return nil
 			}
-			if err := os.RemoveAll(target); err != nil {
+			if err := root.RemoveAll(target); err != nil {
 				return err
 			}
 		}
-		return os.Symlink(link, target)
+		return root.Symlink(link, target)
 	}
 	perm := f.Mode.Perm()
 	if statErr == nil && !fi.Mode().IsRegular() {
-		if err := os.RemoveAll(target); err != nil {
+		if err := root.RemoveAll(target); err != nil {
 			return err
 		}
 	} else if statErr == nil {
-		if cur, err := os.ReadFile(target); err == nil && bytes.Equal(cur, content) {
+		if cur, err := root.ReadFile(target); err == nil && bytes.Equal(cur, content) {
 			if fi.Mode().Perm() == perm {
 				return nil
 			}
-			return os.Chmod(target, perm)
+			return root.Chmod(target, perm)
 		}
 	}
 	// Truncate in place instead of rename so the inode stays the same for Docker bind mounts.
-	file, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
+	file, err := root.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
 	if err != nil {
 		return err
 	}
@@ -98,7 +140,7 @@ func writeEntry(dest string, f domain.File, content []byte) error {
 	if err != nil { // coverage: unreachable, a file just opened for writing; only a full disk fails
 		return err
 	}
-	return os.Chmod(target, perm)
+	return root.Chmod(target, perm)
 }
 
 // prune deletes files under dest not in keep, then empty directories.
