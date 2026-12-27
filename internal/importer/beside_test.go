@@ -354,3 +354,44 @@ func dk(t *testing.T, file []byte, id *age.X25519Identity) string {
 	}
 	return string(key)
 }
+
+// Q569: what the Agent encrypts never comes back in plain text but through a Control Plane relaying it: a secret's
+// file under a plain name, one in a compose file's environment, a Compose secret's file; nothing of the stack written.
+func TestWriteRefusesPlainSecrets(t *testing.T) {
+	compose := func(s string) map[string][]byte { return map[string][]byte{"compose.yaml": []byte(s)} }
+	with := func(m map[string][]byte, rel, s string) map[string][]byte { m[rel] = []byte(s); return m }
+	for name, tc := range map[string]struct {
+		files map[string][]byte
+		want  string
+	}{
+		"an env file":       {with(compose("services: {web: {image: x, env_file: [db.env]}}\n"), "db.env", "DB_PASSWORD=hunter2-topsecret\n"), "db.env came back in plain text"},
+		"a key by its name": {with(compose("services: {web: {image: x}}\n"), "tls/server.key", "k\n"), "tls/server.key came back in plain text"},
+		"environment, a map": {compose("services:\n  web:\n    image: x\n    environment: {DB_PASSWORD: hunter2-topsecret}\n"),
+			"compose.yaml: service web sets DB_PASSWORD in plain text"},
+		"environment, a list": {compose("services:\n  web:\n    image: x\n    environment: [API_TOKEN=hunter2-topsecret, MODE=prod]\n"),
+			"compose.yaml: service web sets API_TOKEN in plain text"},
+		"a Compose secret's file": {with(compose("services: {web: {image: x, secrets: [pw]}}\nsecrets:\n  pw: {file: ./pw.txt}\n"), "pw.txt", "hunter2\n"),
+			"compose.yaml: secret pw's file came back in plain text"},
+		"a compose file not YAML": {compose("services: [\n"), "compose.yaml: yaml"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := t.TempDir()
+			var out bytes.Buffer
+			err := Write(Options{Repo: repo, AppsDir: "apps", Definitions: "platform/apps.yaml", Out: &out},
+				[]Result{{Name: "x", Files: tc.files, Definition: definition("x", "apps/x")}})
+			if _, statErr := os.Stat(filepath.Join(repo, "apps/x")); err == nil || statErr == nil ||
+				!strings.Contains(out.String(), tc.want) || !strings.Contains(out.String(), "nothing of x written") {
+				t.Fatalf("%v\n%s", err, out.String())
+			}
+		})
+	}
+	// what the Agent leaves plain passes: references, a plain setting, a secret encrypted
+	repo := t.TempDir()
+	var out bytes.Buffer
+	files := with(compose("services:\n  web:\n    image: x\n    environment:\n      - DB_PASSWORD=${DB_PASSWORD}\n      - MODE=prod\n    secrets: [pw]\nsecrets:\n  pw: {file: ./pw.txt}\n"),
+		"site.conf", "server {}\n")
+	if err := Write(Options{Repo: repo, AppsDir: "apps", Definitions: "platform/apps.yaml", Out: &out},
+		[]Result{{Name: "x", Files: files, Definition: definition("x", "apps/x")}}); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+}

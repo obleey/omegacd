@@ -198,7 +198,8 @@ func write(o Options, r Result) error {
 		return fmt.Errorf("%q is not a valid Application name (lowercase letters, digits, - and _)", r.Name)
 	}
 	dir := path.Join(o.AppsDir, r.Name)
-	if defs, err := appdef.Decode(r.Name, r.Definition); err != nil || len(defs) != 1 || defs[0].Name != r.Name || defs[0].Path != dir {
+	defs, err := appdef.Decode(r.Name, r.Definition)
+	if err != nil || len(defs) != 1 || defs[0].Name != r.Name || defs[0].Path != dir {
 		return fmt.Errorf("the definition sent for %s isn't %s's in %s", r.Name, r.Name, dir)
 	}
 	dest := filepath.Join(o.Repo, filepath.FromSlash(dir))
@@ -209,6 +210,13 @@ func write(o Options, r Result) error {
 		return nil
 	}
 	files := maps.Clone(r.Files)
+	composeFiles := defs[0].ComposeFiles
+	if len(composeFiles) == 0 {
+		composeFiles = []string{"compose.yaml"}
+	}
+	if err := exposed(r, composeFiles); err != nil {
+		return err
+	}
 	for _, rel := range slices.Sorted(maps.Keys(r.Files)) { // the Control Plane relays the keys: a file for others never reaches Git
 		if !secrets.Encrypted(path.Base(rel)) {
 			continue
@@ -566,7 +574,7 @@ func planStack(ctx context.Context, h Host, req Request, s Stack, storage map[st
 	compose := map[string][]byte{}
 	for _, f := range s.Files {
 		b, moved, extra, warns, err := rewrite(files[f], absolute, relocated, copied, envKeys(dotenvPlain))
-		if err != nil { // coverage: unreachable, compose-go just loaded the same YAML
+		if err != nil { // a secret in two places, set differently
 			return r, nil, nil, fmt.Errorf("%s: %w", f, err)
 		}
 		if len(moved) > 0 { // its plain-text secrets stay in the host's copy
@@ -628,7 +636,7 @@ func planStack(ctx context.Context, h Host, req Request, s Stack, storage map[st
 	}
 	for _, rel := range slices.Sorted(maps.Keys(out)) {
 		m := refOf[rel]
-		needs := secretConfig[rel] || m != nil && m.secret
+		needs := secretConfig[rel] || m != nil && m.secret || mustEncrypt(s.Files, rel, out[rel])
 		if !needs && (rel == ".env" || m != nil && m.env) {
 			var err error
 			if needs, err = hasSecrets(string(out[rel])); err != nil {
@@ -751,6 +759,7 @@ func rewrite(src []byte, absolute, relocated map[string]string, copied map[strin
 		return nil, nil, "", nil, err
 	}
 	changed := false
+	var conflict error
 	// to points a relative path at its copy; the node is a scalar holding the path alone
 	to := func(n *yaml.Node) {
 		if n != nil && n.Kind == yaml.ScalarNode && relative(n.Value) {
@@ -826,8 +835,10 @@ func rewrite(src []byte, absolute, relocated map[string]string, copied map[strin
 			if !secretkey.Plain(k, v) {
 				return
 			}
-			if prev, ok := known[k]; ok && prev != v {
-				warnings = append(warnings, fmt.Sprintf("%s: %s is in plain text in the compose file and set differently in .env: left as is — move it by hand", name, k))
+			if prev, ok := known[k]; ok && prev != v { // left as is it would reach Git in plain text
+				if conflict == nil {
+					conflict = fmt.Errorf("%s: %s is in plain text in the compose file and set differently in .env: make them one, then import again", name, k)
+				}
 				return
 			}
 			if asItem {
@@ -854,6 +865,9 @@ func rewrite(src []byte, absolute, relocated map[string]string, copied map[strin
 				}
 			}
 		}
+	}
+	if conflict != nil {
+		return nil, nil, "", nil, conflict
 	}
 	if !changed {
 		return src, moved, extra, warnings, nil
@@ -954,8 +968,8 @@ func sopsName(rel string) string {
 	return dir + base[:i] + ".sops" + base[i:]
 }
 
-// secretLine is a `key: value`, `"key": "value",` or KEY=value line, for secretContent.
-var secretLine = regexp.MustCompile(`^\s*["']?([A-Za-z0-9_.-]+)["']?\s*[:=]\s*(.*?)\s*,?\s*$`)
+// secretLine is a `key: value`, `"key": "value",`, KEY=value or `- KEY=value` line, for secretContent.
+var secretLine = regexp.MustCompile(`^\s*(?:-\s*)?["']?([A-Za-z0-9_.-]+)["']?\s*[:=]\s*(.*?)\s*,?\s*$`)
 
 // secretContent guesses from a file's content that it holds a key or credential: a private key, an age
 // identity, or a setting with a secret-like name and a literal value (password: hunter2, "token": "abc").
@@ -1007,6 +1021,69 @@ func encryptedRegex(rel string, plain []byte) string {
 func settings(b []byte) bool {
 	_, err := config.Parse(b)
 	return err == nil
+}
+
+// mustEncrypt is whether a stack's file other than its compose files goes to Git encrypted whatever mounts it: its name
+// or content says it holds a key or credential. The Agent encrypts by it, and the CLI refuses a plain one by it, which
+// only a Control Plane relaying the answer could send (Q569).
+func mustEncrypt(composeFiles []string, rel string, b []byte) bool {
+	return !slices.Contains(composeFiles, rel) && (secretFile(rel) || secretContent(b))
+}
+
+// exposed is why a stack's answer may not be written: a file other than its compose files that the Agent would
+// have encrypted, a secret in a compose file's environment, or a Compose secret's file, in plain text. The Agent sends none
+// of those, a Control Plane relaying its answer could (Q569).
+func exposed(r Result, composeFiles []string) error {
+	why := func(format string, a ...any) error {
+		return fmt.Errorf(format+": nothing of %s written; if the stack holds it so, move it into .env on the host and "+
+			"import again; else your OmegaCD may be compromised: turn import off on that Host", append(a, r.Name)...)
+	}
+	for _, rel := range slices.Sorted(maps.Keys(r.Files)) {
+		if !secrets.Encrypted(path.Base(rel)) && mustEncrypt(composeFiles, rel, r.Files[rel]) {
+			return why("%s came back in plain text, holding what looks like a secret", rel)
+		}
+	}
+	for _, f := range composeFiles {
+		var doc struct {
+			Services map[string]struct {
+				Environment any `yaml:"environment"`
+			} `yaml:"services"`
+			Secrets map[string]struct {
+				File string `yaml:"file"`
+			} `yaml:"secrets"`
+		}
+		if err := yaml.Unmarshal(r.Files[f], &doc); err != nil {
+			return why("%s: %v", f, err)
+		}
+		for _, name := range slices.Sorted(maps.Keys(doc.Services)) {
+			env := map[string]string{} // what rewrite moves into .env
+			switch e := doc.Services[name].Environment.(type) {
+			case map[string]any:
+				for k, v := range e {
+					env[k] = fmt.Sprint(v)
+				}
+			case []any:
+				for _, item := range e {
+					if k, v, ok := strings.Cut(fmt.Sprint(item), "="); ok {
+						env[k] = v
+					}
+				}
+			}
+			for _, k := range slices.Sorted(maps.Keys(env)) {
+				if secretkey.Plain(k, env[k]) {
+					return why("%s: service %s sets %s in plain text", f, name, k)
+				}
+			}
+		}
+		for _, name := range slices.Sorted(maps.Keys(doc.Secrets)) {
+			if file := doc.Secrets[name].File; file != "" {
+				if _, plain := r.Files[path.Clean(strings.TrimPrefix(file, "./"))]; plain {
+					return why("%s: secret %s's file came back in plain text", f, name)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // secretFile guesses from a file name that it holds a key or credential.

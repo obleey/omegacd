@@ -151,7 +151,7 @@ configs:
     file: ./site.conf
 `,
 		"extra.yaml":   "volumes:\n  cache: {}\n",
-		".env":         "DB_PASSWORD=" + other + "\nDATA_DIR=/srv\nSUB=s\nCONF=site.conf\n",
+		".env":         "DB_PASSWORD=" + secret + "\nDATA_DIR=/srv\nSUB=s\nCONF=site.conf\n",
 		"site.conf":    "server {}\n",
 		"settings.txt": key,
 		"web.env":      "MODE=prod\n",
@@ -163,7 +163,6 @@ configs:
 		t.Fatalf("%v\n%s", err, report)
 	}
 	for _, want := range []string{
-		"DB_PASSWORD is in plain text in the compose file and set differently in .env",
 		"mounts ./${SUB}/x, which resolves to ./s/x, a path import didn't copy", // resolved with .env (Q474)
 		"settings.txt → settings.sops.txt", "gone.env is referenced but not on the host", "web: API_TOKEN",
 	} {
@@ -185,6 +184,19 @@ configs:
 	defs, _ := os.ReadFile(filepath.Join(repo, "platform", "apps.yaml"))
 	if !strings.Contains(string(defs), "composeFiles:") {
 		t.Errorf("definitions:\n%s", defs)
+	}
+}
+
+// A secret in plain text in a compose file and set differently in .env can't be moved there: the stack is refused,
+// as written as is it would reach Git in plain text.
+func TestSecretSetTwice(t *testing.T) {
+	h := one("two", map[string]string{"compose.yaml": "services:\n  web:\n    image: x\n    environment: [DB_PASSWORD=hunter2-topsecret]\n",
+		".env": "DB_PASSWORD=other-topsecret\n"}, "compose.yaml")
+	repo := t.TempDir()
+	report, err := run(t, h, opts{Repo: repo, HostName: "vps", Recipients: recipient(t)})
+	if _, statErr := os.Stat(filepath.Join(repo, "apps", "two")); err == nil || statErr == nil ||
+		!strings.Contains(report, "web: DB_PASSWORD is in plain text in the compose file and set differently in .env: make them one") {
+		t.Fatalf("%v\n%s", err, report)
 	}
 }
 
