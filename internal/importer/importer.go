@@ -224,6 +224,14 @@ func write(o Options, r Result) error {
 		// and with a data key of its own: the Agent's passed through the Control Plane
 		if files[rel], err = secrets.Rotate(r.Files[rel], rel, o.Recipients, func(plain []byte) string { return encryptedRegex(rel, plain) }); err != nil {
 			if o.HostOnly {
+				// the Agent's file as it came: as the Agent makes them, or nothing of the stack
+				allowed := []string{""}
+				if path.Base(secrets.DecryptedName(rel)) == "omegacd.yaml" {
+					allowed = append(allowed, config.SecretKeys) // its secret keys only, if settings (Q394)
+				}
+				if err := secrets.Sealed(r.Files[rel], rel, allowed...); err != nil {
+					return err
+				}
 				files[rel] = r.Files[rel]
 				fmt.Fprintf(o.Out, "    note     %s keeps the data key the Agent made: no key of yours opens it (--host-only)\n", path.Join(dir, rel))
 				continue

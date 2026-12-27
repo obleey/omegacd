@@ -250,6 +250,56 @@ func reencrypt(store common.Store, tree *sops.Tree, groups []sops.KeyGroup, only
 	return store.EmitEncryptedFile(*tree)
 }
 
+// Sealed reports whether an encrypted SOPS file encrypts every value but those encrypted_regex leaves out, with no
+// other choice of what to encrypt (suffixes, unencrypted_regex, comments, MAC only; the default suffix, which sops
+// reads into every file, holds nothing plain then either), and encrypted_regex one of
+// allowed: what an Agent's import makes, checked without a key, for a file the person can't open (Q569).
+func Sealed(encrypted []byte, name string, allowed ...string) error {
+	tree, err := common.StoreForFormat(formatFor(DecryptedName(name)), config.NewStoresConfig()).LoadEncryptedFile(encrypted)
+	if err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	m := tree.Metadata
+	if (m.UnencryptedSuffix != "" && m.UnencryptedSuffix != sops.DefaultUnencryptedSuffix) || m.EncryptedSuffix != "" || m.UnencryptedRegex != "" || m.UnencryptedCommentRegex != "" ||
+		m.EncryptedCommentRegex != "" || m.MACOnlyEncrypted || !slices.Contains(allowed, m.EncryptedRegex) {
+		return fmt.Errorf("%s doesn't encrypt what the Agent does", name)
+	}
+	var only *regexp.Regexp
+	if m.EncryptedRegex != "" {
+		only = regexp.MustCompile(m.EncryptedRegex) // coverage: unreachable as an error, one of allowed, the Agent's own
+	}
+	var plain func(v any, enc bool) bool
+	plain = func(v any, enc bool) bool {
+		switch v := v.(type) {
+		case sops.TreeBranch:
+			for _, it := range v {
+				k, _ := it.Key.(string)
+				if _, comment := it.Key.(sops.Comment); !comment && plain(it.Value, enc || only == nil || only.MatchString(k)) {
+					return true
+				}
+			}
+		case []any:
+			for _, e := range v {
+				if plain(e, enc) {
+					return true
+				}
+			}
+		case sops.Comment:
+		case string:
+			return enc && !strings.HasPrefix(v, "ENC[")
+		default:
+			return enc
+		}
+		return false
+	}
+	for _, b := range tree.Branches {
+		if plain(b, false) {
+			return fmt.Errorf("%s holds a value not encrypted", name)
+		}
+	}
+	return nil
+}
+
 // Rotate is the SOPS file encrypted again for recipients alone with a new data key, opened with the person's key
 // where sops reads it: what omegacd import wrote, the Agent's data key and its choices passed through the Control
 // Plane (Q569). only(plain) is its encrypted_regex: what the Agent encrypts, not what the file says.

@@ -1,6 +1,7 @@
 package secrets
 
 import (
+	"bytes"
 	"crypto/rand"
 	"os"
 	"path/filepath"
@@ -230,6 +231,9 @@ func TestRekeyErrors(t *testing.T) {
 	if _, err := Rotate([]byte("not sops"), "x.sops.env", nil, nil); err == nil || !strings.Contains(err.Error(), "x.sops.env") {
 		t.Errorf("rotate: a file that isn't SOPS: %v", err)
 	}
+	if _, err := Rotate(b, "ro.sops.env", []string{"not a key"}, nil); err == nil || !strings.Contains(err.Error(), "ro.sops.env") {
+		t.Errorf("rotate: a recipient that isn't a key: %v", err)
+	}
 	must(t, os.Remove(filepath.Join(dir, "mac.sops.env")))
 	must(t, os.Chmod(filepath.Join(dir, ".sops.yaml"), 0o444))
 	if err := (SOPS{}).WriteRules(dir, nil); err == nil {
@@ -261,4 +265,41 @@ func dataKey(t *testing.T, file []byte) string {
 	key, err := tree.Metadata.GetDataKeyWithKeyServices([]keyservice.KeyServiceClient{keyservice.NewLocalClient()}, nil)
 	must(t, err)
 	return string(key)
+}
+
+// Q569: an import's file the person can't open is checked without a key: every value encrypted, as the Agent does.
+func TestSealed(t *testing.T) {
+	r := newKey(t).Recipient().String()
+	enc := func(plain, name, regex string) []byte {
+		t.Helper()
+		b, err := EncryptKeys([]byte(plain), name, []string{r}, regex)
+		must(t, err)
+		return b
+	}
+	yaml := "# a comment\ndb:\n  password: hunter2\n  port: 5432\nhosts:\n  # one in a list\n  - a\n  - b\nwebhookSecret: x\n"
+	for name, tc := range map[string]struct {
+		file    []byte
+		name    string
+		allowed []string
+		want    string
+	}{
+		"the Agent's env file":       {enc("A=1\n", "app.sops.env", ""), "app.sops.env", []string{""}, ""},
+		"the Agent's yaml":           {enc(yaml, "c.sops.yaml", ""), "c.sops.yaml", []string{""}, ""},
+		"settings, secret keys only": {enc(yaml, "omegacd.sops.yaml", "^(webhookSecret)$"), "omegacd.sops.yaml", []string{"", "^(webhookSecret)$"}, ""},
+		"a regex not the Agent's":    {enc("A=1\n", "app.sops.env", "^NOMATCH$"), "app.sops.env", []string{""}, "doesn't encrypt what the Agent does"},
+		"a value made plain": {bytes.Replace(enc("A=1\n", "app.sops.env", ""), []byte("A=ENC["), []byte("A=hunter2\nB=ENC["), 1),
+			"app.sops.env", []string{""}, "holds a value not encrypted"},
+		"a number made plain": {regexp.MustCompile(`port: ENC\[[^\]]*\]`).ReplaceAll(enc(yaml, "c.sops.yaml", ""), []byte("port: 5432")),
+			"c.sops.yaml", []string{""}, "holds a value not encrypted"},
+		"a list item made plain": {regexp.MustCompile(`- ENC\[[^\]]*\]`).ReplaceAll(enc(yaml, "c.sops.yaml", ""), []byte("- a")),
+			"c.sops.yaml", []string{""}, "holds a value not encrypted"},
+		"not sops": {[]byte("A=1\n"), "app.sops.env", []string{""}, "app.sops.env"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := Sealed(tc.file, tc.name, tc.allowed...)
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Fatalf("%v, want %q", err, tc.want)
+			}
+		})
+	}
 }

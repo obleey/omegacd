@@ -13,6 +13,7 @@ import (
 	sopsdotenv "github.com/getsops/sops/v3/stores/dotenv"
 
 	"github.com/obleey/omegacd/internal/appdef"
+	"github.com/obleey/omegacd/internal/config"
 	"github.com/obleey/omegacd/internal/domain"
 	"github.com/obleey/omegacd/internal/secrets"
 )
@@ -294,6 +295,21 @@ func TestWriteRefusesOtherKeys(t *testing.T) {
 			switch {
 			case tc.hostOnly:
 				if err != nil || !bytes.Equal(written, ours) || !strings.Contains(out.String(), tc.want) {
+					t.Fatalf("%v\n%s", err, out.String())
+				}
+				// kept only as the Agent makes them: one encrypting less refused; settings their secret keys only kept
+				settings, _ := secrets.EncryptKeys([]byte("webhookSecret: x\npollInterval: 1m\n"), "omegacd.sops.yaml", keys[:2], config.SecretKeys)
+				out.Reset()
+				if err := Write(Options{Repo: repo, AppsDir: "apps", Definitions: "platform/apps.yaml", Out: &out, Recipients: keys[:2], HostOnly: true, Force: true},
+					[]Result{{Name: "x", Files: map[string][]byte{"omegacd.sops.yaml": settings}, Definition: definition("x", "apps/x")}}); err != nil {
+					t.Fatalf("%v\n%s", err, out.String())
+				}
+				little, _ := secrets.EncryptKeys([]byte("DB_PASSWORD=hunter2-topsecret\n"), "app.sops.env", keys[:2], "^NOMATCH$")
+				out.Reset()
+				err := Write(Options{Repo: repo, AppsDir: "apps", Definitions: "platform/apps.yaml", Out: &out, Recipients: keys[:2], HostOnly: true, Force: true},
+					[]Result{{Name: "x", Files: map[string][]byte{"app.sops.env": little}, Definition: definition("x", "apps/x")}})
+				if b, _ := os.ReadFile(filepath.Join(repo, "apps/x/app.sops.env")); err == nil || bytes.Contains(b, []byte("hunter2")) ||
+					!strings.Contains(out.String(), "app.sops.env doesn't encrypt what the Agent does") {
 					t.Fatalf("%v\n%s", err, out.String())
 				}
 			case tc.want == "":
