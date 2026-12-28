@@ -1156,10 +1156,13 @@ func TestNestedUnderRunning(t *testing.T) {
 	// Compose mounts it
 	app = testApp(t, strict)
 	dir = enginetest.TempDir(t)
-	for _, d := range []string{"data", "s", "t"} {
+	for _, d := range []string{"data", "s/x", "t/x"} { // x made here: an engine's user isn't the test's on CI
 		os.MkdirAll(filepath.Join(dir, d), 0o755)
 	}
 	write(t, dir, "data/e.env", "D=./t\n")
+	if err := errors.Join(os.Chmod(filepath.Join(dir, "data"), 0o777), os.Chmod(filepath.Join(dir, "data", "e.env"), 0o666)); err != nil { // b writes it
+		t.Fatal(err)
+	}
 	write(t, dir, "compose.yaml", "services:\n  a:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    volumes: [\"./s:/s\"]\n"+
 		"  b:\n    image: busybox\n"+
 		"    command: [\"sh\", \"-c\", \"trap 'echo D=./s > /data/e.env; exit 0' TERM; while true; do sleep 1; done\"]\n"+
@@ -1177,6 +1180,9 @@ func TestNestedUnderRunning(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), app.Name+"-b-1") || !strings.Contains(logs.String(), app.Name+"-a-1") {
 		t.Errorf("want both writers stopped before Compose mounted:\n%s", logs.String())
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "data", "e.env")); string(b) != "D=./s\n" {
+		t.Errorf("b didn't change what the project mounts: %q", b)
 	}
 	e := newTestEngine(t)
 
