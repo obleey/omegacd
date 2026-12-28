@@ -184,14 +184,15 @@ func TestHostKey(t *testing.T) {
 	if _, err := HostKey(state); err == nil || !strings.Contains(err.Error(), "only its owner may read a key") {
 		t.Errorf("host.key 0644: %v", err)
 	}
+	os.Chmod(state, 0o700)
 	if err := CheckStateDir(state); err != nil {
 		t.Errorf("owner-only: %v", err)
 	}
-	os.Chmod(state, 0o750)
+	os.Chmod(state, 0o775)
 	if err := CheckStateDir(state); err != nil {
-		t.Errorf("its group reading it, for backups: %v", err)
+		t.Errorf("its group writing it, as umask 002 makes a folder (Debian, Ubuntu): %v", err)
 	}
-	for _, m := range []os.FileMode{0o770, 0o757} {
+	for _, m := range []os.FileMode{0o777, 0o757} {
 		os.Chmod(state, m)
 		if err := CheckStateDir(state); err == nil || !strings.Contains(err.Error(), "chmod 700 "+state) {
 			t.Errorf("mode %o: %v", m, err)
