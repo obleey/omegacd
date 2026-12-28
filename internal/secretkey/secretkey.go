@@ -7,12 +7,12 @@ import (
 )
 
 var (
-	secretName = regexp.MustCompile(`(?i)PASSWORD|PASSWD|(^|_)PASS(_|$)|.PWD$|SECRET|TOKEN|CREDENTIAL|JWT|` +
-		`(API|PRIVATE|ACCESS|ENCRYPTION|AUTH|SIGNING|MASTER)_?KEY`)
+	secretName = regexp.MustCompile(`(?i)PASSWORD|PASSWD|(^|_)PASS(_|$)|.PWD$|SECRET|TOKEN|CREDENTIAL|JWT|(^|_)SALTS?(_|$)|` +
+		`ERLANG_COOKIE|(^|_)APP_KEYS?$|(API|PRIVATE|ACCESS|AUTH|SIGNING|MASTER|LOGGED_IN|NONCE)_?KEY|ENCRYPTION_?\w*KEY`)
 	shellDir  = regexp.MustCompile(`(?i)^OLDPWD$`) // .PWD$ leaves PWD itself out
 	pathName  = regexp.MustCompile(`(?i)_(FILE|PATH)$`)
 	flagValue = regexp.MustCompile(`(?i)^(true|false|yes|no|on|off|0|1)?$`)
-	urlPass   = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*://[^/?#@\s:]*:[^/?#@\s]+@`) // scheme://user:password@
+	urlPass   = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.:-]*://[^/?#@\s:]*:[^?#@\s]+@`) // scheme://user:password@
 )
 
 // Plain reports whether key=value looks like a secret written out literally: a secret-like name (not a
