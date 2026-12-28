@@ -1044,6 +1044,9 @@ func TestNestedUnderRunning(t *testing.T) {
 	app := testApp(t, strict)
 	dir := enginetest.TempDir(t)
 	os.MkdirAll(filepath.Join(dir, "data", "x"), 0o755)
+	if err := os.Chmod(filepath.Join(dir, "data"), 0o777); err != nil { // the container replaces x: an engine's user isn't the test's on CI
+		t.Fatal(err)
+	}
 	write(t, dir, "compose.yaml", "services:\n  a:\n    image: busybox\n"+
 		"    command: [\"sh\", \"-c\", \"trap 'rm -rf /data/x; ln -s / /data/x; exit 0' TERM; while true; do sleep 1; done\"]\n"+
 		"    volumes: [\"vd:/data\"]\nvolumes:\n  vd:\n    driver_opts: {type: none, o: bind, device: "+dir+"/data}\n")
