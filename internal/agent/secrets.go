@@ -80,11 +80,24 @@ func (s SOPS) Decrypt(dir string) ([]Decrypted, error) {
 	return out, err
 }
 
+// CheckStateDir refuses a state dir its group or others can write (C7): there they could swap a key in. Its group may
+// read it, for backups.
+func CheckStateDir(dir string) error {
+	fi, err := os.Stat(dir)
+	if err != nil {
+		return fmt.Errorf("state dir: %w", err)
+	}
+	if m := fi.Mode().Perm(); m&0o022 != 0 {
+		return fmt.Errorf("state dir %s is mode %04o: others could replace its keys: chmod 700 %s", dir, m, dir)
+	}
+	return nil
+}
+
 // HostKey loads the Agent's age Host Key from stateDir, creating it at the first start (Q4). It never leaves the
 // Host: losing the state dir means re-encrypting this Host's secrets for a new key.
 func HostKey(stateDir string) (*age.X25519Identity, error) {
 	path := filepath.Join(stateDir, "host.key")
-	id, err := crypto.LoadIdentity(path)
+	id, err := crypto.LoadKey(path)
 	if !errors.Is(err, fs.ErrNotExist) {
 		return id, err
 	}

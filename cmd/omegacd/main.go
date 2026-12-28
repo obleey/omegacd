@@ -410,6 +410,9 @@ func runAgent(log *slog.Logger) error {
 	if err := os.MkdirAll(cfg.StateDir, 0o700); err != nil { // keys live here: owner-only
 		return fmt.Errorf("state dir: %w (set OMEGACD_AGENT_STATE_DIR to a folder the Agent's user owns)", err)
 	}
+	if err := agent.CheckStateDir(cfg.StateDir); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(cfg.WorkDir, 0o750); err != nil {
 		return fmt.Errorf("work dir: %w (set OMEGACD_AGENT_WORKDIR to a folder the Agent's user owns, "+
 			"or give it this one, e.g. RuntimeDirectory=omegacd in its systemd unit)", err)

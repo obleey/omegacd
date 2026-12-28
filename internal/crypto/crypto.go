@@ -34,10 +34,23 @@ func LoadIdentity(path string) (*age.X25519Identity, error) {
 		"make one with omegacd keygen, or age-keygen -pq=false", path)
 }
 
+// LoadKey is LoadIdentity for a key of OmegaCD's own (the Master Key, a Host Key, the Source Server's), refusing one
+// anyone but its owner can read or write (C7). A person's sops key isn't checked: it's sops's file.
+func LoadKey(path string) (*age.X25519Identity, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if m := fi.Mode().Perm(); m&0o077 != 0 {
+		return nil, fmt.Errorf("%s is mode %04o: only its owner may read a key: chmod 600 %s (a Docker secret: mode 0400)", path, m, path)
+	}
+	return LoadIdentity(path)
+}
+
 // LoadOrCreateIdentity reads the age key at path, creating it (owner-only, its folder too) when there is none; created
 // says it was.
 func LoadOrCreateIdentity(path string) (id *age.X25519Identity, created bool, err error) {
-	id, err = LoadIdentity(path)
+	id, err = LoadKey(path)
 	if !errors.Is(err, fs.ErrNotExist) {
 		return id, false, err
 	}

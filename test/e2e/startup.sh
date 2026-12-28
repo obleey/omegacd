@@ -60,12 +60,17 @@ kill $pid; wait $pid
 check "an empty CA file (Caddy's CA not made yet): it starts, saying so (Q499)" \
   'grep -q "no private CA to serve yet: controlPlane.caFile is empty" "$T/server2.log" || { cat "$T/server2.log"; false; }'
 refuses "the server: its port taken" "address already in use" OMEGACD_ADDR=127.0.0.1:18089 OMEGACD_DATA="$(data)" OMEGACD_AGE_KEY_FILE="$T/age.key" --
+cp "$T/age.key" "$T/open.key" && chmod 644 "$T/open.key"
+refuses "the server: a Master Key others can read (C7)" "open.key is mode 0644: only its owner may read a key: chmod 600" \
+  OMEGACD_ADDR=127.0.0.1:18080 OMEGACD_DATA="$(data)" OMEGACD_AGE_KEY_FILE="$T/open.key" --
 
 refuses "the Source Server: no certificates" "omegacd source-certs makes them" OMEGACD_SOURCE_TLS_DIR="$T/none" OMEGACD_DATA="$(data)" -- source-server
 "$BIN" source-certs --out "$T/tls" >/dev/null 2>&1
 d=$(data); echo "not age" > "$d/credentials.age"
 refuses "the Source Server: Git credentials it can't open" "its key?" OMEGACD_SOURCE_TLS_DIR="$T/tls" OMEGACD_DATA="$d" -- source-server
 refuses "the Source Server: its port taken" "address already in use" OMEGACD_SOURCE_TLS_DIR="$T/tls" OMEGACD_DATA="$(data)" OMEGACD_SOURCE_ADDR=127.0.0.1:18089 -- source-server
+d=$(data); cp "$T/age.key" "$d/source.key" && chmod 644 "$d/source.key"
+refuses "the Source Server: its key others can read (C7)" "source.key is mode 0644: only its owner may read a key" OMEGACD_SOURCE_TLS_DIR="$T/tls" OMEGACD_DATA="$d" -- source-server
 
 # the Agent, with an engine address nothing answers at: what is checked before it is asked fails first
 agent() { echo DOCKER_HOST=tcp://127.0.0.1:1 OMEGACD_AGENT_STATE_DIR="$1" OMEGACD_AGENT_WORKDIR="$T/work"; }
@@ -75,10 +80,14 @@ mkdir -p "$T/s1" && echo "not a database" > "$T/s1/agent.db"
 refuses "the Agent: a database that isn't one" "not a database" $(agent "$T/s1") -- agent
 mkdir -p "$T/s2" && touch "$T/s2/cache"
 refuses "the Agent: a cache it can't create" "cache" $(agent "$T/s2") -- agent
-mkdir -p "$T/s3" && echo "not a key" > "$T/s3/host.key"
+mkdir -p "$T/s3" && echo "not a key" > "$T/s3/host.key" && chmod 600 "$T/s3/host.key"
 refuses "the Agent: a Host Key that isn't one" "host.key" $(agent "$T/s3") -- agent
 mkdir -p "$T/s4" && env $(agent "$T/s4") "$BIN" agent rollback >/dev/null 2>&1 && chmod 644 "$T/s4/signing.key"
 refuses "the Agent: a signing key others can read (Q77)" "chmod 600" $(agent "$T/s4") -- agent
+mkdir -p "$T/sk" && cp "$T/age.key" "$T/sk/host.key" && chmod 644 "$T/sk/host.key"
+refuses "the Agent: a Host Key others can read (C7)" "sk/host.key is mode 0644: only its owner may read a key: chmod 600" $(agent "$T/sk") -- agent
+mkdir -p "$T/sw" && chmod 777 "$T/sw"
+refuses "the Agent: a state dir others can write (C7)" "sw is mode 0777: others could replace its keys: chmod 700" $(agent "$T/sw") -- agent
 mkdir -p "$T/s5" && env $(agent "$T/s5") "$BIN" agent rollback >/dev/null 2>&1
 python3 -c 'import sqlite3,sys; d=sqlite3.connect(sys.argv[1]); d.execute("INSERT INTO apps (name, parent, revision, self_heal, prune, prune_volumes, updated_at) VALUES (\"web\", \"\", \"\", \"x\", 0, 0, 0)"); d.commit()' "$T/s5/agent.db"
 refuses "the Agent: Applications it can't read" "s5/agent.db: sql: Scan error" $(agent "$T/s5") -- agent

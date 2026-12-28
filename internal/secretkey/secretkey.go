@@ -7,14 +7,19 @@ import (
 )
 
 var (
-	secretName = regexp.MustCompile(`(?i)PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|ENCRYPTION_?KEY`)
-	pathName   = regexp.MustCompile(`(?i)_(FILE|PATH)$`)
-	flagValue  = regexp.MustCompile(`(?i)^(true|false|yes|no|on|off|0|1)?$`)
+	secretName = regexp.MustCompile(`(?i)PASSWORD|PASSWD|(^|_)PASS(_|$)|.PWD$|SECRET|TOKEN|CREDENTIAL|JWT|` +
+		`(API|PRIVATE|ACCESS|ENCRYPTION|AUTH|SIGNING|MASTER)_?KEY`)
+	shellDir  = regexp.MustCompile(`(?i)^OLDPWD$`) // .PWD$ leaves PWD itself out
+	pathName  = regexp.MustCompile(`(?i)_(FILE|PATH)$`)
+	flagValue = regexp.MustCompile(`(?i)^(true|false|yes|no|on|off|0|1)?$`)
+	urlPass   = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*://[^/?#@\s:]*:[^/?#@\s]+@`) // scheme://user:password@
 )
 
 // Plain reports whether key=value looks like a secret written out literally: a secret-like name (not a
-// *_FILE or *_PATH path), a real value (not empty or a flag), and not ${VAR} filled in from elsewhere.
+// *_FILE or *_PATH path) or a URL holding a password, a real value (not empty or a flag), and not ${VAR} filled in
+// from elsewhere.
 func Plain(key, value string) bool {
 	key, value = strings.TrimSpace(key), strings.TrimSpace(value)
-	return secretName.MatchString(key) && !pathName.MatchString(key) && !flagValue.MatchString(value) && !strings.Contains(value, "$")
+	named := secretName.MatchString(key) && !shellDir.MatchString(key) && !pathName.MatchString(key)
+	return (named || urlPass.MatchString(value)) && !flagValue.MatchString(value) && !strings.Contains(value, "$")
 }

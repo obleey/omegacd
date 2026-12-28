@@ -15,6 +15,27 @@ func TestPlain(t *testing.T) {
 		{"SESSION_SECRET", ""}:                  false,
 		{"DB_NAME", "wordpress"}:                false, // not a secret name
 		{"dataStoreEncryptionKey", "c2VjcmV0"}:  true,
+		// C6: names it missed
+		{"DB_PASS", "v"}:                              true,
+		{"PASS_SMTP", "v"}:                            true,
+		{"PASSPORT_NUMBER", "x12"}:                    false, // PASS inside a word
+		{"BYPASS_CACHE", "always"}:                    false,
+		{"DB_PWD", "v"}:                               true,
+		{"PWD", "/home/app"}:                          false, // the shell's working directory
+		{"OLDPWD", "/home"}:                           false,
+		{"GOOGLE_CREDENTIALS", "{}x"}:                 true,
+		{"AWS_CREDENTIAL", "abc"}:                     true,
+		{"AUTH_KEY", "abc"}:                           true,
+		{"authKey", "abc"}:                            true,
+		{"JWT_KEY", "abc"}:                            true,
+		{"SIGNING_KEY", "abc"}:                        true,
+		{"MASTERKEY", "abc"}:                          true,
+		{"PUBLIC_KEY", "ssh-ed25519 AAAA"}:            false, // not every *_KEY
+		{"DATABASE_URL", "postgres://u:p@db/app"}:     true,  // a password in a URL, whatever the name
+		{"REDIS_URL", "redis://:p@cache:6379"}:        true,
+		{"DATABASE_URL", "postgres://u@db/app"}:       false, // no password
+		{"DATABASE_URL", "postgres://u:${PW}@db/app"}: false, // filled in
+		{"HOMEPAGE", "https://example.com/a:b@c"}:     false, // : and @ in the path, not the user part
 	} {
 		if got := Plain(kv[0], kv[1]); got != want {
 			t.Errorf("%s=%s: %v, want %v", kv[0], kv[1], got, want)
