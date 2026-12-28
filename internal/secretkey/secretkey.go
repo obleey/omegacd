@@ -7,8 +7,8 @@ import (
 )
 
 var (
-	secretName = regexp.MustCompile(`(?i)PASSWORD|PASSWD|(^|_)PASS(_|$)|.PWD$|SECRET|TOKEN|CREDENTIAL|JWT|(^|_)SALTS?(_|$)|` +
-		`ERLANG_COOKIE|(^|_)APP_KEYS?$|(API|PRIVATE|ACCESS|AUTH|SIGNING|MASTER|LOGGED_IN|NONCE)_?KEY|ENCRYPTION_?\w*KEY`)
+	secretName = regexp.MustCompile(`(?i)PASSWORD|PASSWD|PASSPHRASE|(^|_)PASS(_|$)|.PWD$|SECRET|TOKEN|CREDENTIAL|JWT|(^|_)SALTS?(_|$)|` +
+		`ERLANG_COOKIE|(^|_)APP_KEYS?$|(API|PRIVATE|ACCESS|AUTH|SIGNING|MASTER|LOGGED_IN|NONCE|SERVICE_ROLE|HMAC|SESSION)_?KEY|ENCRYPTION_?\w*KEY`)
 	shellDir  = regexp.MustCompile(`(?i)^OLDPWD$`) // .PWD$ leaves PWD itself out
 	pathName  = regexp.MustCompile(`(?i)_(FILE|PATH)$`)
 	flagValue = regexp.MustCompile(`(?i)^(true|false|yes|no|on|off|0|1)?$`)

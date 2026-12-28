@@ -46,6 +46,10 @@ func TestPlain(t *testing.T) {
 		{"DATABASE_URL", "postgres://u:p/q@db/app"}:     true, // a / in the password
 		{"JDBC_URL", "jdbc:postgresql://u:p@db/app"}:    true,
 		{"SALTSTACK_MASTER", "salt.local"}:              false, // SALT inside a word
+		{"BORG_PASSPHRASE", "abc"}:                      true,
+		{"SERVICE_ROLE_KEY", "eyJ"}:                     true,
+		{"HMAC_KEY", "abc"}:                             true,
+		{"SESSION_KEY", "abc"}:                          true,
 	} {
 		if got := Plain(kv[0], kv[1]); got != want {
 			t.Errorf("%s=%s: %v, want %v", kv[0], kv[1], got, want)
