@@ -253,7 +253,8 @@ func TestNoTempFolder(t *testing.T) {
 // is reported, to be copied by hand.
 func TestUnreadableAndLeftOut(t *testing.T) {
 	h := one("web", map[string]string{
-		"compose.yaml": "services:\n  web:\n    image: x\n    env_file: broken.env\n    volumes: [\"./conf:/conf:ro\"]\n",
+		"compose.yaml": "services:\n  web:\n    image: x\n    env_file: [broken.env, escaped.env]\n    volumes: [\"./conf:/conf:ro\"]\n",
+		"escaped.env":  "DB_PASSWORD=\"hunter2\\$x\"\n", // a $ written as such: a secret all the same
 		"broken.env":   "A='open\n",
 		"conf/a.conf":  "a",
 	})
@@ -263,7 +264,7 @@ func TestUnreadableAndLeftOut(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, report)
 	}
-	for _, want := range []string{"broken.env can't be read as an env file", "broken.env → broken.sops.env",
+	for _, want := range []string{"broken.env can't be read as an env file", "broken.env → broken.sops.env", "escaped.env → escaped.sops.env",
 		"conf/link.conf left out: not a regular file (a symlink?)"} {
 		if !strings.Contains(report, want) {
 			t.Errorf("report lacks %q:\n%s", want, report)
