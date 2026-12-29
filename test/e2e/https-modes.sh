@@ -161,12 +161,12 @@ check "a released install.sh: cloudflare-dns with the omegacd-caddy image it pin
 check "and its own image by digest, unless OMEGACD_IMAGE says otherwise (E1)" \
   'grep -qF "IMAGE=\${OMEGACD_IMAGE:-ghcr.io/obleey/omegacd:\${VERSION#v}@$DIGEST}" "$T/install.sh"'
 # the deploy files it fetches are the release's, by the sha256 it carries: one changed is refused, the one there kept
-cp -R "$ROOT/deploy" "$T/changed" && echo "# changed" >> "$T/changed/compose.yaml"
+mkdir -p "$T/changed" && cp -R "$ROOT/deploy" "$T/changed/" && echo "# changed" >> "$T/changed/deploy/compose.yaml"
 was=$(cksum < "$CPD/compose.yaml")
 INSTALL="$T/install.sh" setup "$CADDYF:proxy/caddy-cloudflare-dns.yaml:$T/ports.yaml" OMEGACD_TLS=cloudflare-dns \
-  CLOUDFLARE_API_TOKEN=$TOKEN OMEGACD_HTTPS_WAIT=5 OMEGACD_RAW="file://$T/changed"
+  CLOUDFLARE_API_TOKEN=$TOKEN OMEGACD_HTTPS_WAIT=5 OMEGACD_RAW="file://$T/changed/deploy"
 check "a released install.sh refuses a deploy file that isn't its release's, keeping the one there (E1)" \
-  'grep -q "file://$T/changed/compose.yaml isn'"'"'t the file of release v0.0.0-e2e: refused" "$T/install.out" &&
+  'grep -q "file://$T/changed/deploy/compose.yaml isn'"'"'t the file of release v0.0.0-e2e: refused" "$T/install.out" &&
    [ "$(cksum < "$CPD/compose.yaml")" = "$was" ] && [ ! -e "$CPD/compose.yaml.new" ] || { cat "$T/install.out"; false; }'
 setup "$CADDYF:proxy/caddy-cloudflare-dns.yaml:$T/ports.yaml" OMEGACD_TLS=cloudflare-dns CLOUDFLARE_API_TOKEN=$TOKEN
 check "this checkout's install.sh, no image built for it: cloudflare-dns stops, naming OMEGACD_CADDY_IMAGE (Q406)" \
