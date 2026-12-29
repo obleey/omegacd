@@ -2,7 +2,8 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "config:recommended",
-    "helpers:pinGitHubActionDigests"
+    "helpers:pinGitHubActionDigests",
+    "docker:pinDigests"
   ],
   "timezone": "Europe/Ljubljana",
   "schedule": [
@@ -58,7 +59,8 @@
       "enabled": false
     },
     {
-      "description": "CI actions: minor/patch/digest merged automatically once CI passes; majors wait for review",
+      "description": "CI actions: minor/patch/digest merged automatically once CI passes and the release is 7 days old (E4); majors wait for review",
+      "minimumReleaseAge": "7 days",
       "matchManagers": [
         "github-actions"
       ],

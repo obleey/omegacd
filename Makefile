@@ -25,10 +25,14 @@ deb:
 	$(if $(DEB_BIN),install -m 0755 $(DEB_BIN) bin/deb/omegacd,CGO_ENABLED=0 GOOS=linux GOARCH=$(DEB_ARCH) go build -trimpath -ldflags "$(LDFLAGS)" -o bin/deb/omegacd ./cmd/omegacd)
 	VERSION=$(VERSION) ARCH=$(DEB_ARCH) $(NFPM) package -f packaging/nfpm.yaml -p deb -t $(DEB_OUT)
 
-# install.sh as a release ships it, into OUT: this VERSION, the omegacd-caddy image's CADDY_DIGEST (Q266, Q406); the
+# install.sh as a release ships it, into OUT: this VERSION, the omegacd-caddy image's CADDY_DIGEST (Q266, Q406), the
+# omegacd image's IMAGE_DIGEST and each deploy file's sha256 (E1); the
 # release workflow and e2e https-modes both make it here (Q495)
 release-install:
-	sed -e "s/@VERSION@/$(VERSION)/" -e "s/@CADDY_DIGEST@/$(CADDY_DIGEST)/" deploy/install.sh > $(OUT)
+	sed -e "s/@VERSION@/$(VERSION)/" -e "s/@CADDY_DIGEST@/$(CADDY_DIGEST)/" -e "s/@IMAGE_DIGEST@/$(IMAGE_DIGEST)/" \
+		-e "s/@DEPLOY_SUMS@/$$(cd deploy && find . -type f ! -name install.sh | sed 's|^\./||' | LC_ALL=C sort | \
+			xargs sha256sum | awk '{ printf "%s%s:%s", (NR > 1 ? " " : ""), $$1, $$2 }' | sed 's|/|\\/|g')/" \
+		deploy/install.sh > $(OUT)
 
 test:
 	go test ./...

@@ -43,6 +43,7 @@ jobs:
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
+      - run: pnpm audit --prod # an advisory for what the UI ships fails the build (E8, Q550)
       - run: pnpm run check
       - run: pnpm test
       - run: pnpm run build
@@ -75,6 +76,8 @@ jobs:
         run: make proto && git diff --exit-code
       - run: go vet ./...
       - run: go vet -tags integration ./...
+      # a known vulnerability in what the code reaches fails the build (E8, Q550)
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
       # the secrets tests decrypt with the sops CLI too; without it they skip, and their code goes uncovered (Q150)
       - name: age and sops (pinned, sops at the version in go.mod)
         run: |
