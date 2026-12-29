@@ -39,7 +39,7 @@ trap cleanup EXIT
 for _ in $(seq 50); do curl -sf http://127.0.0.1:18080/api/version >/dev/null && break; sleep 0.2; done
 
 . "$(dirname "$0")/admin.sh"; admin_login http://127.0.0.1:18080/api "$T/data"
-. "$(dirname "$0")/enroll.sh"; enroll box # the Control Plane's machine, a Host like any other (Q104)
+. "$(dirname "$0")/enroll.sh"; AGENT_ALLOW='[{"apps":["*"],"binds":["'$ABS'"]}]' enroll box # the Control Plane's machine, a Host like any other (Q104); its absolute bind allowed (Q568)
 check "got an API token" '[ -n "$OMEGACD_TOKEN" ]'
 
 # --- good app: file from Git, named volume, absolute path

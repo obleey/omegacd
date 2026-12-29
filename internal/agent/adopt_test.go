@@ -34,6 +34,7 @@ func TestClaim(t *testing.T) {
 	db := openDB(t, t.TempDir()+"/agent.db")
 	ctx := t.Context()
 	ag := New(db, nil, nil, nil, projects{}, nil)
+	ag.AllowAdopt = true
 	db.SaveApp(ctx, App{Name: "oldours", Revision: "r1"})
 	for _, tc := range []struct {
 		app      string
@@ -63,6 +64,15 @@ func TestClaim(t *testing.T) {
 	if _, _, err := ag.claim(ctx, App{Name: "theirs"}, "me"); err == nil || !strings.Contains(err.Error(),
 		"a Compose project theirs on this Host belongs to another OmegaCD (other): rename the Application, or set adopt: true") {
 		t.Errorf("the refusal: %v", err)
+	}
+	// adopting a project OmegaCD didn't start only while the Host's settings allow it; another OmegaCD's needs no setting
+	ag.AllowAdopt = false
+	if _, _, err := ag.claim(ctx, App{Name: "hand", Adopt: true}, "me"); !errors.Is(err, domain.ErrUnmanaged) ||
+		!strings.Contains(err.Error(), "set adopt: true in the agent: section of this Host's omegacd.yaml") {
+		t.Errorf("adopting a hand-started project unallowed: %v", err)
+	}
+	if _, _, err := ag.claim(ctx, App{Name: "theirs", Adopt: true}, "me"); err != nil {
+		t.Errorf("adopting another OmegaCD's: %v", err)
 	}
 	if _, _, err := New(db, nil, nil, nil, projects{err: errors.New("engine down")}, nil).claim(ctx, App{Name: "new"}, "me"); err == nil {
 		t.Error("an engine that can't answer let it deploy")

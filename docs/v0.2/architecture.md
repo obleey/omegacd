@@ -118,6 +118,12 @@ only the Control Plane, never Agents or users. A reverse proxy in between must p
   Agent; 1Password, LastPass, Vault, OpenBao, Ansible Vault later (paid). Their credentials live in the Agent's
   configuration, never on the Control Plane or in Git, which holds references only (Q29).
 - **Computes** Live State, per-service Diff and Health; watches engine events for drift; streams changes.
+- **Host policy** (Q568): the Agent loads each project and refuses what reaches beyond the Application's own folder
+  (binds elsewhere, the engine's socket, privileged, capabilities, host namespaces, devices, other projects' volumes
+  and networks) unless the Host's `omegacd.yaml` (`agent.allow`, no variable) allows it for that Application; the
+  state dir, work dirs, other Applications' folders and `provider:` are refused always. Every file it reads for a
+  project is in the Application's folder; containers of the last Revision writing what the new one reads or mounts
+  are stopped first and the project loaded again. The Control Plane can't change the list.
 - **Offline autonomy**: keeps apps exactly as last deployed; restores them after a reboot from the cache (the files
   before Docker starts where it can, so plaintext stays in RAM with rootful Docker too, Q59); runs
   Self-Heal from the last Desired State; never deploys anything new and never deletes an app because the Control

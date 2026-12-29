@@ -7,6 +7,7 @@ package config
 import (
 	"bytes"
 	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +19,8 @@ import (
 	"text/tabwriter"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/obleey/omegacd/internal/domain"
 )
 
 // Setting is one key of a section and the environment variable it stands for: the one table the file's check,
@@ -28,6 +31,7 @@ type Setting struct {
 	Unset    string // what it is unset when Default can't say it
 	Help     string // one line
 	Secret   bool   // shown as ••••; the only keys omegacd import encrypts (Q394)
+	Entries  bool   // a list of entries (agent.allow), set in the file only: its variable carries it to the process as JSON
 }
 
 // Section is a process's part of the file.
@@ -94,14 +98,26 @@ var Sections = []Section{
 		{Key: "secretGroup", Env: "OMEGACD_AGENT_SECRET_GROUP", Unset: "none, decrypted files 0600",
 			Help: "a group (name or gid) decrypted files belong to, 0640, for containers joining it"},
 		{Key: "allowRoot", Env: "OMEGACD_AGENT_ALLOW_ROOT", Default: "false", Help: "true runs the Agent as root"},
+		{Key: "allow", Env: "OMEGACD_AGENT_ALLOW", Unset: "none: only their own folders", Entries: true,
+			Help: "what Applications may use beyond their own folders ([a list of entries](#what-an-application-may-use))"},
 		{Key: "import", Env: "OMEGACD_AGENT_IMPORT", Default: "false",
-			Help: "true lets omegacd import read this Host's running Compose stacks, their secrets too: remove it once imported"},
+			Help: "true lets omegacd import read this Host's running Compose stacks; remove it once imported"},
+		{Key: "adopt", Env: "OMEGACD_AGENT_ADOPT", Default: "false",
+			Help: "true lets an Application's adopt: true take over a Compose project OmegaCD didn't start; remove it once adopted"},
 		{Key: "dockerHost", Env: "DOCKER_HOST", Unset: "the first engine socket found",
 			Help: "the Docker or Podman socket, e.g. unix:///run/user/1000/podman/podman.sock"},
 		{Key: "machineIdFile", Env: "OMEGACD_AGENT_MACHINE_ID_FILE", Default: "/etc/machine-id", Help: "the machine's ID: one Agent per machine"},
 		{Key: "logLevel", Env: "OMEGACD_LOG_LEVEL", Default: "info", Help: "debug, info, warn or error"},
 		{Key: "logFormat", Env: "OMEGACD_LOG_FORMAT", Default: "text", Help: "text, or json: one object per line"},
 	}},
+}
+
+// Variable is the environment variable that sets it, for the docs: none for agent.allow, the file's alone (Q568).
+func (s Setting) Variable() string {
+	if s.Entries {
+		return "omegacd.yaml only"
+	}
+	return s.Env
 }
 
 // Shown is what it is unset, said for people.
@@ -250,6 +266,14 @@ func Parse(b []byte) (map[string]map[string]string, error) {
 			if _, twice := values[sec.Name][kk.Value]; twice {
 				return nil, fmt.Errorf("line %d: %s.%s: set twice", kk.Line, k.Value, kk.Value)
 			}
+			if setting(sec, kk.Value).Entries {
+				val, err := entries(vv)
+				if err != nil {
+					return nil, fmt.Errorf("line %d: %s.%s: %w", vv.Line, k.Value, kk.Value, err)
+				}
+				values[sec.Name][kk.Value] = val
+				continue
+			}
 			val, ok := scalar(vv)
 			if !ok {
 				return nil, fmt.Errorf("line %d: %s.%s: want a value, or a list of values", vv.Line, k.Value, kk.Value)
@@ -260,6 +284,33 @@ func Parse(b []byte) (map[string]map[string]string, error) {
 		}
 	}
 	return values, nil
+}
+
+var unknownField = regexp.MustCompile(`field (\S+) not found`)
+
+// entries is n, a list of agent.allow's entries, as JSON: each key known, so a typo doesn't allow less than meant
+// without a word.
+func entries(n *yaml.Node) (string, error) {
+	if n.Kind != yaml.SequenceNode {
+		return "", errors.New("want a list of entries, each with apps:")
+	}
+	var list []domain.Allow
+	for _, e := range n.Content {
+		b, _ := yaml.Marshal(e) // a node just parsed marshals
+		dec := yaml.NewDecoder(bytes.NewReader(b))
+		dec.KnownFields(true)
+		var a domain.Allow
+		if err := dec.Decode(&a); err != nil {
+			if m := unknownField.FindStringSubmatch(err.Error()); m != nil {
+				return "", fmt.Errorf("field %s not found; an entry takes apps, socket, privileged, containers, capabilities, "+
+					"devices, hostNamespaces, binds, volumes and networks", m[1])
+			}
+			return "", fmt.Errorf("an entry: %w", err)
+		}
+		list = append(list, a)
+	}
+	b, _ := json.Marshal(list) // strings and bools always marshal
+	return string(b), nil
 }
 
 func null(n *yaml.Node) bool { return n.Kind == yaml.ScalarNode && n.Tag == "!!null" }
@@ -348,6 +399,9 @@ func (f *File) Apply(sectionName string, getenv func(string) string, setenv func
 	var set []string
 	for _, s := range section(sectionName).Settings {
 		v, ok := f.Values[sectionName][s.Key]
+		if s.Entries && getenv(s.Env) != "" { // the file's alone (Q568): its variable only carries it to the process
+			return set, fmt.Errorf("%s.%s is set in omegacd.yaml only: unset %s", sectionName, s.Key, s.Env)
+		}
 		if !ok || getenv(s.Env) != "" {
 			continue
 		}

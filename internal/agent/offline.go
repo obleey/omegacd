@@ -163,7 +163,7 @@ func reclaim(ctx context.Context, root, dir, image string) error {
 		return nil
 	}
 	rel, err := filepath.Rel(root, dir)
-	if err != nil || strings.HasPrefix(rel, "..") {
+	if err != nil || !filepath.IsLocal(rel) {
 		return fmt.Errorf("%s is not in the work dir %s", dir, root)
 	}
 	chown := []string{root}

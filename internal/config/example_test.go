@@ -19,7 +19,7 @@ func TestExample(t *testing.T) {
 	}
 	for _, sec := range Sections {
 		for _, s := range sec.Settings {
-			if !strings.Contains(string(b), "  # "+s.Key+":") || !strings.Contains(string(b), "("+s.Env+")") {
+			if !strings.Contains(string(b), "  # "+s.Key+":") || !strings.Contains(string(b), "("+s.Variable()+")") {
 				t.Errorf("%s.%s not in the example", sec.Name, s.Key)
 			}
 		}

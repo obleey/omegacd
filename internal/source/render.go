@@ -25,6 +25,7 @@ import (
 	"github.com/obleey/omegacd/internal/appdef"
 	"github.com/obleey/omegacd/internal/blob"
 	"github.com/obleey/omegacd/internal/domain"
+	"github.com/obleey/omegacd/internal/infolder"
 	"github.com/obleey/omegacd/internal/secretkey"
 	"github.com/obleey/omegacd/internal/secrets"
 	"github.com/obleey/omegacd/internal/version"
@@ -188,6 +189,15 @@ func validate(ctx context.Context, log *slog.Logger, a domain.Application, dir s
 	for i, f := range files {
 		paths[i] = filepath.Join(dir, f)
 	}
+	// D6, Q556: nothing outside the Application's folder is read, the same whether it is there or not
+	for _, p := range append(slices.Clone(paths), filepath.Join(dir, ".env")) {
+		if err := infolder.Check(dir, p); err != nil {
+			return err
+		}
+	}
+	if _, _, err := infolder.Files(dir, paths); err != nil {
+		return err
+	}
 	// interpolation sees dir/.env only (a plain one from Git), never omegacd's process env; paths as written, to
 	// tell ./data from /data
 	opts, err := cli.NewProjectOptions(paths,
@@ -197,7 +207,9 @@ func validate(ctx context.Context, log *slog.Logger, a domain.Application, dir s
 		cli.WithProfiles(a.Profiles),
 		cli.WithName(a.Name),
 		cli.WithResolvedPaths(false),
-		cli.WithLoadOptions(func(o *loader.Options) { o.SkipResolveEnvironment = true }))
+		cli.WithLoadOptions(func(o *loader.Options) {
+			o.SkipResolveEnvironment, o.SkipResolveLabels = true, true
+		}))
 	var p *types.Project
 	if err == nil {
 		p, err = opts.LoadProject(ctx)
@@ -206,6 +218,16 @@ func validate(ctx context.Context, log *slog.Logger, a domain.Application, dir s
 		log.DebugContext(ctx, "not validated on the Source Server: the compose files don't load without their secrets; the Host's render checks them",
 			"err", err)
 		return nil
+	}
+	for _, s := range p.Services {
+		for _, f := range s.LabelFiles {
+			if !filepath.IsAbs(f) {
+				f = filepath.Join(dir, f)
+			}
+			if err := infolder.Check(dir, f); err != nil {
+				return err
+			}
+		}
 	}
 	if err := checkNoBuild(p); err != nil {
 		return err
