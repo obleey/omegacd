@@ -50,6 +50,23 @@ func TestLoadIdentityAndSeal(t *testing.T) {
 	if _, err := LoadIdentity(filepath.Join(t.TempDir(), "missing")); err == nil {
 		t.Fatal("missing file should fail")
 	}
+
+	// C7: a key of OmegaCD's own only its owner reads; the person's (LoadIdentity) unchecked
+	if loaded, err := LoadKey(path); err != nil || loaded.String() != id.String() {
+		t.Fatalf("owner-only: %v", err)
+	}
+	for _, m := range []os.FileMode{0o640, 0o604, 0o620} {
+		os.Chmod(path, m)
+		if _, err := LoadKey(path); err == nil || !strings.Contains(err.Error(), "only its owner may read a key: chmod 600 "+path) {
+			t.Errorf("mode %o: %v", m, err)
+		}
+	}
+	if _, err := LoadIdentity(path); err != nil {
+		t.Errorf("a person's key, any mode: %v", err)
+	}
+	if _, _, err := LoadOrCreateIdentity(path); err == nil {
+		t.Error("LoadOrCreateIdentity takes a key others can write")
+	}
 }
 
 // Q115: a missing key is made, owner-only in a folder made for it; the next call reads the same one; what isn't a key

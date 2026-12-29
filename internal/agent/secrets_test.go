@@ -179,4 +179,27 @@ func TestHostKey(t *testing.T) {
 	if fi, _ := os.Stat(filepath.Join(state, "host.key")); fi.Mode().Perm() != 0o600 {
 		t.Fatalf("host.key mode %v", fi.Mode())
 	}
+	// C7: a Host Key others can read is refused; so is a state dir others can write, where a key could be swapped
+	os.Chmod(filepath.Join(state, "host.key"), 0o644)
+	if _, err := HostKey(state); err == nil || !strings.Contains(err.Error(), "only its owner may read a key") {
+		t.Errorf("host.key 0644: %v", err)
+	}
+	os.Chmod(state, 0o700)
+	if err := CheckStateDir(state); err != nil {
+		t.Errorf("owner-only: %v", err)
+	}
+	os.Chmod(state, 0o775)
+	if err := CheckStateDir(state); err != nil {
+		t.Errorf("its group writing it, as umask 002 makes a folder (Debian, Ubuntu): %v", err)
+	}
+	for _, m := range []os.FileMode{0o777, 0o757} {
+		os.Chmod(state, m)
+		if err := CheckStateDir(state); err == nil || !strings.Contains(err.Error(), "chmod 700 "+state) {
+			t.Errorf("mode %o: %v", m, err)
+		}
+	}
+	os.Chmod(state, 0o700)
+	if err := CheckStateDir(filepath.Join(state, "missing")); err == nil {
+		t.Error("a state dir that isn't there")
+	}
 }

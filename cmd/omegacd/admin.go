@@ -20,7 +20,7 @@ import (
 func resetAdminPassword(ctx context.Context, out io.Writer) error {
 	dataDir := cmp.Or(os.Getenv("OMEGACD_DATA"), "/data")
 	ageKeyFile := cmp.Or(os.Getenv("OMEGACD_AGE_KEY_FILE"), "/etc/omegacd/age.key")
-	id, err := crypto.LoadIdentity(ageKeyFile)
+	id, err := crypto.LoadKey(ageKeyFile)
 	if err != nil {
 		return fmt.Errorf("master key: %w (OMEGACD_AGE_KEY_FILE; run this where the server runs, with its settings)", err)
 	}
