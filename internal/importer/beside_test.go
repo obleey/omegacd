@@ -8,8 +8,14 @@ import (
 	"strings"
 	"testing"
 
+	"filippo.io/age"
+	"github.com/getsops/sops/v3/keyservice"
+	sopsdotenv "github.com/getsops/sops/v3/stores/dotenv"
+
 	"github.com/obleey/omegacd/internal/appdef"
+	"github.com/obleey/omegacd/internal/config"
 	"github.com/obleey/omegacd/internal/domain"
+	"github.com/obleey/omegacd/internal/secrets"
 )
 
 // Issue #9: what a stack references beside its folder is handled as it would be inside it, its copy going into the
@@ -161,7 +167,7 @@ func TestWriteRefusesPathsOutside(t *testing.T) {
 	repo := t.TempDir()
 	var out bytes.Buffer
 	err := Write(Options{Repo: repo, AppsDir: "apps", Definitions: "platform/apps.yaml", Out: &out},
-		[]Result{{Name: "x", Files: map[string][]byte{"../../evil": []byte("x")}, Definition: definition("x", "apps/x")}})
+		[]Result{{Name: "x", Files: map[string][]byte{"compose.yaml": []byte("services: {}\n"), "../../evil": []byte("x")}, Definition: definition("x", "apps/x")}})
 	if err == nil || !strings.Contains(out.String(), `the Agent sent "../../evil", outside apps/x`) {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
@@ -247,6 +253,161 @@ func TestWriteWithoutFrom(t *testing.T) {
 	err := Write(Options{Repo: repo, AppsDir: "apps", Definitions: "platform/apps.yaml", Out: &out},
 		[]Result{{Name: "x", Report: Report{AppDir: "apps/x"}, Files: map[string][]byte{"compose.yaml": []byte("services: {}\n")}, Definition: definition("x", "apps/x")}})
 	if err != nil || strings.Contains(out.String(), "after the takeover") {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+}
+
+// Q569: the Control Plane relays the keys to the Agent, so a secret that comes back encrypted for other keys than the
+// person accepted, or isn't SOPS, writes nothing of its stack; one for the keys is written with a new data key, made
+// with the person's key (one the Control Plane passed on opens nothing then), or kept with --host-only.
+func TestWriteRefusesOtherKeys(t *testing.T) {
+	ids := make([]*age.X25519Identity, 3)
+	keys := make([]string, 3)
+	for i := range keys {
+		ids[i], _ = age.GenerateX25519Identity()
+		keys[i] = ids[i].Recipient().String()
+	}
+	theirs, err := secrets.Encrypt([]byte("A=1\n"), "app.sops.env", keys[2:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	ours, _ := secrets.Encrypt([]byte("A=1\n"), "app.sops.env", []string{keys[1], keys[0]})
+	hostFile, _ := secrets.Encrypt([]byte("A=1\n"), "app.sops.env", keys[:1]) // the Host's key alone
+	for name, tc := range map[string]struct {
+		file     []byte
+		key      string // the person's, where sops reads it
+		hostOnly bool   // and the Host's key alone, but where a person's is among the keys
+		want     string
+	}{
+		"another key":                            {theirs, ids[0].String(), false, "app.sops.env came back encrypted for " + keys[2] + ", not the keys you accepted: nothing of x written"},
+		"not sops":                               {[]byte("A=1\n"), ids[0].String(), false, "read the keys app.sops.env"},
+		"no key of yours":                        {ours, ids[2].String(), false, "your key must be where sops reads it"},
+		"no key, --host-only":                    {hostFile, ids[2].String(), true, "apps/x/app.sops.env keeps the data key the Agent made"},
+		"--host-only, a person's key among them": {ours, ids[2].String(), true, "your key must be where sops reads it"},
+		"the keys":                               {ours, ids[0].String(), false, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("SOPS_AGE_KEY", tc.key)
+			t.Setenv("SOPS_AGE_KEY_FILE", "")
+			repo := t.TempDir()
+			var out bytes.Buffer
+			rcpt := keys[:2]
+			if bytes.Equal(tc.file, hostFile) {
+				rcpt = keys[:1]
+			}
+			err := Write(Options{Repo: repo, AppsDir: "apps", Definitions: "platform/apps.yaml", Out: &out, Recipients: rcpt, HostOnly: tc.hostOnly},
+				[]Result{{Name: "x", Files: map[string][]byte{"compose.yaml": []byte("services: {}\n"), "app.sops.env": tc.file}, Definition: definition("x", "apps/x")}})
+			written, statErr := os.ReadFile(filepath.Join(repo, "apps/x/app.sops.env"))
+			switch {
+			case tc.hostOnly && len(rcpt) == 1:
+				if err != nil || !bytes.Equal(written, hostFile) || !strings.Contains(out.String(), tc.want) {
+					t.Fatalf("%v\n%s", err, out.String())
+				}
+				// kept only as the Agent makes them: one encrypting less refused; settings their secret keys only kept
+				settings, _ := secrets.EncryptKeys([]byte("webhookSecret: x\npollInterval: 1m\n"), "omegacd.sops.yaml", keys[:1], config.SecretKeys)
+				out.Reset()
+				if err := Write(Options{Repo: repo, AppsDir: "apps", Definitions: "platform/apps.yaml", Out: &out, Recipients: keys[:1], HostOnly: true, Force: true},
+					[]Result{{Name: "x", Files: map[string][]byte{"compose.yaml": []byte("services: {}\n"), "omegacd.sops.yaml": settings}, Definition: definition("x", "apps/x")}}); err != nil {
+					t.Fatalf("%v\n%s", err, out.String())
+				}
+				little, _ := secrets.EncryptKeys([]byte("DB_PASSWORD=hunter2-topsecret\n"), "app.sops.env", keys[:1], "^NOMATCH$")
+				out.Reset()
+				err := Write(Options{Repo: repo, AppsDir: "apps", Definitions: "platform/apps.yaml", Out: &out, Recipients: keys[:1], HostOnly: true, Force: true},
+					[]Result{{Name: "x", Files: map[string][]byte{"compose.yaml": []byte("services: {}\n"), "app.sops.env": little}, Definition: definition("x", "apps/x")}})
+				if b, _ := os.ReadFile(filepath.Join(repo, "apps/x/app.sops.env")); err == nil || bytes.Contains(b, []byte("hunter2")) ||
+					!strings.Contains(out.String(), "app.sops.env doesn't encrypt what the Agent does") {
+					t.Fatalf("%v\n%s", err, out.String())
+				}
+			case tc.want == "":
+				dir := t.TempDir()
+				os.WriteFile(filepath.Join(dir, "app.sops.env"), written, 0o600)
+				_, decErr := (secrets.Decryptor{}).DecryptDir(dir, []string{ids[1].String()})
+				if err != nil || statErr != nil || decErr != nil || bytes.Equal(written, ours) {
+					t.Fatalf("%v %v %v\n%s", err, statErr, decErr, out.String())
+				}
+				if dk(t, written, ids[1]) == dk(t, ours, ids[1]) {
+					t.Fatal("written with the data key the Agent made")
+				}
+				// what is encrypted is the Agent's choice, not the relayed file's: all of it
+				chosen, _ := secrets.EncryptKeys([]byte("DB_PASSWORD=hunter2-topsecret\n"), "app.sops.env", keys[:2], "^NOMATCH$")
+				if err := Write(Options{Repo: repo, AppsDir: "apps", Definitions: "platform/apps.yaml", Out: &out, Recipients: keys[:2], Force: true},
+					[]Result{{Name: "x", Files: map[string][]byte{"compose.yaml": []byte("services: {}\n"), "app.sops.env": chosen}, Definition: definition("x", "apps/x")}}); err != nil {
+					t.Fatal(err)
+				}
+				if b, _ := os.ReadFile(filepath.Join(repo, "apps/x/app.sops.env")); bytes.Contains(b, []byte("hunter2")) || bytes.Contains(b, []byte("encrypted_regex")) {
+					t.Fatalf("a value left plain as the relayed file chose:\n%s", b)
+				}
+			default:
+				if err == nil || !strings.Contains(out.String(), tc.want) || statErr == nil {
+					t.Fatalf("%v %v\n%s", err, statErr, out.String())
+				}
+			}
+		})
+	}
+}
+
+// dk is the data key of a SOPS dotenv file, opened with id.
+func dk(t *testing.T, file []byte, id *age.X25519Identity) string {
+	t.Helper()
+	t.Setenv("SOPS_AGE_KEY", id.String())
+	tree, err := (&sopsdotenv.Store{}).LoadEncryptedFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := tree.Metadata.GetDataKeyWithKeyServices([]keyservice.KeyServiceClient{keyservice.NewLocalClient()}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(key)
+}
+
+// Q569: what the Agent encrypts never comes back in plain text but through a Control Plane relaying it: a secret's
+// file under a plain name, one in a compose file's environment, a Compose secret's file; nothing of the stack written.
+func TestWriteRefusesPlainSecrets(t *testing.T) {
+	compose := func(s string) map[string][]byte { return map[string][]byte{"compose.yaml": []byte(s)} }
+	with := func(m map[string][]byte, rel, s string) map[string][]byte { m[rel] = []byte(s); return m }
+	for name, tc := range map[string]struct {
+		files map[string][]byte
+		want  string
+	}{
+		"an env file":       {with(compose("services: {web: {image: x, env_file: [db.env]}}\n"), "db.env", "DB_PASSWORD=hunter2-topsecret\n"), "db.env came back in plain text"},
+		"a key by its name": {with(compose("services: {web: {image: x}}\n"), "tls/server.key", "k\n"), "tls/server.key came back in plain text"},
+		"environment, a map": {compose("services:\n  web:\n    image: x\n    environment: {DB_PASSWORD: hunter2-topsecret}\n"),
+			"compose.yaml: service web sets DB_PASSWORD in plain text"},
+		"environment, a list": {compose("services:\n  web:\n    image: x\n    environment: [API_TOKEN=hunter2-topsecret, MODE=prod]\n"),
+			"compose.yaml: service web sets API_TOKEN in plain text"},
+		"a Compose secret's file": {with(compose("services: {web: {image: x, secrets: [pw]}}\nsecrets:\n  pw: {file: ./pw.txt}\n"), "pw.txt", "hunter2\n"),
+			"compose.yaml: secret pw's file came back in plain text"},
+		"a compose file not YAML": {compose("services: [\n"), "compose.yaml: yaml"},
+		"export in .env":          {with(compose("services: {web: {image: x}}\n"), ".env", "export DB_PASSWORD=hunter2-topsecret\n"), ".env came back in plain text"},
+		"single-quoted, a $ kept": {with(compose("services: {web: {image: x, env_file: [app.env]}}\n"), "app.env", "DB_PASSWORD='hunter2$'\n"), "app.env came back in plain text"},
+		"an included file": {with(compose("include: [inc.yaml]\n"), "inc.yaml", "services: {web: {image: x, environment: {DB_PASSWORD: hunter2-topsecret}}}\n"),
+			"inc.yaml: service web sets DB_PASSWORD in plain text"},
+		"a compose file not sent": {compose("services: {web: {image: x}}\n"), "its definition names other.yaml, which isn't among the files"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := t.TempDir()
+			var out bytes.Buffer
+			def := definition("x", "apps/x")
+			if name == "a compose file not sent" { // ./compose.yaml is compose.yaml: checked; other.yaml isn't there
+				def, _ = appdef.MarshalAdopting(domain.Application{Name: "x", Path: "apps/x", RepoURL: "https://example.com/r.git", ComposeFiles: []string{"./compose.yaml", "other.yaml"}})
+			}
+			err := Write(Options{Repo: repo, AppsDir: "apps", Definitions: "platform/apps.yaml", Out: &out},
+				[]Result{{Name: "x", Files: tc.files, Definition: def}})
+			if _, statErr := os.Stat(filepath.Join(repo, "apps/x")); err == nil || statErr == nil ||
+				!strings.Contains(out.String(), tc.want) || !strings.Contains(out.String(), "nothing of x written") {
+				t.Fatalf("%v\n%s", err, out.String())
+			}
+		})
+	}
+	// what the Agent leaves plain passes: references, a plain setting, a secret encrypted
+	repo := t.TempDir()
+	var out bytes.Buffer
+	files := with(compose("services:\n  web:\n    image: x\n    environment:\n      - DB_PASSWORD=${DB_PASSWORD}\n      - MODE=prod\n    secrets: [pw]\nsecrets:\n  pw: {file: ./pw.txt}\n"),
+		"site.conf", "server {}\n")
+	files["list.yaml"] = []byte("- a\n- b\n") // YAML, not a compose file: none of its concern
+	if err := Write(Options{Repo: repo, AppsDir: "apps", Definitions: "platform/apps.yaml", Out: &out},
+		[]Result{{Name: "x", Files: files, Definition: definition("x", "apps/x")}}); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
 }

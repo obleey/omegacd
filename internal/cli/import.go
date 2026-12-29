@@ -7,10 +7,12 @@ import (
 	"net/url"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/obleey/omegacd/internal/importer"
+	"github.com/obleey/omegacd/internal/secrets"
 )
 
 // listFlag collects a repeatable flag.
@@ -28,6 +30,7 @@ func (c *CLI) importStacks(ctx context.Context, args []string) error {
 	var recipients listFlag
 	fs.Var(&recipients, "recipient", "age public key to encrypt secrets for, instead of the Host Key and the people's keys covering the Host (looked up on your OmegaCD); repeatable")
 	hostOnly := fs.Bool("host-only", false, "encrypt for the Host alone when no person's key covers it: nobody can edit the files again")
+	accept := acceptFlag(fs)
 	appsDir := fs.String("apps-dir", "apps", "folder for the stacks, relative to the repository root")
 	defs := fs.String("definitions", "platform/apps.yaml", "App of Apps file to add the definitions to, relative to the repository root")
 	repoURL := fs.String("repo-url", "", "repository URL for the definitions (default: the one the definitions file uses, else the origin remote)")
@@ -40,6 +43,9 @@ func (c *CLI) importStacks(ctx context.Context, args []string) error {
 	}
 	if *hostName == "" { // every Application names its Host (Q104)
 		return errors.New("import needs --host NAME: the Host in OmegaCD whose Agent runs the stacks, on its Hosts page")
+	}
+	if *hostOnly && len(recipients) > 0 { // --host-only is the Host Key alone, looked up; a key given is a person's
+		return errors.New("--host-only and --recipient: pass one; --host-only encrypts for the Host Key alone")
 	}
 
 	root, err := checkoutRoot(ctx, "import")
@@ -65,7 +71,7 @@ func (c *CLI) importStacks(ctx context.Context, args []string) error {
 	req := importer.Request{AppsDir: *appsDir, RepoURL: *repoURL, Revision: revision, HostName: *hostName, Only: only,
 		Defined: defined, Recipients: recipients}
 	if len(recipients) == 0 {
-		if req.Recipients, req.Refuse, err = c.hostRecipients(ctx, cl, *hostName, *hostOnly); err != nil {
+		if req.Recipients, req.Refuse, err = c.hostRecipients(ctx, cl, root, *hostName, *hostOnly, accept.keys()); err != nil {
 			return err
 		}
 	}
@@ -79,7 +85,7 @@ func (c *CLI) importStacks(ctx context.Context, args []string) error {
 		return err
 	}
 	return importer.Write(importer.Options{Repo: root, AppsDir: *appsDir, Definitions: *defs, Force: *force, DryRun: *dryRun,
-		Out: c.Stdout, Host: *hostName, Recipients: req.Recipients}, results)
+		Out: c.Stdout, Host: *hostName, Recipients: req.Recipients, HostOnly: *hostOnly}, results)
 }
 
 // importRepoURL is the repoURL the new definitions get (Q385): the one given, else the one the definitions file's
@@ -108,15 +114,29 @@ func (c *CLI) importRepoURL(ctx context.Context, given, defs string) (string, er
 }
 
 // hostRecipients are the Host Key and the people's keys covering the Host (Q194), on the OmegaCD the CLI is logged in
-// to; refuse says why they may not be used, a Host-only set without --host-only (Q201), which only a stack with
-// secrets is refused for (Q320).
-func (c *CLI) hostRecipients(ctx context.Context, cl *client, host string, hostOnly bool) (recipients []string, refuse string, err error) {
+// to, once a person accepted those new to root's .sops.yaml (Q555): the Agent encrypts for them and its answer comes
+// back through the Control Plane, dry run or not. refuse says why they may not be used, a Host-only set without
+// --host-only (Q201), which only a stack with secrets is refused for (Q320).
+func (c *CLI) hostRecipients(ctx context.Context, cl *client, root, host string, hostOnly bool, accepted []string) (recipients []string, refuse string, err error) {
 	k, err := c.keyring(ctx, cl)
 	if err != nil {
 		return nil, "", fmt.Errorf("look up the keys of %s: %w (or pass --recipient)", host, err)
 	}
 	if recipients, err = k.recipients(host, true); err != nil {
 		return nil, "", err
+	}
+	old, err := secrets.SOPS{}.Rules(root)
+	if err != nil {
+		return nil, "", err
+	}
+	if err := c.approve(cl, k, old, []secrets.Rule{{Host: host, Recipients: recipients}}, accepted); err != nil {
+		return nil, "", err
+	}
+	for _, r := range old { // --host-only keeps the Agent's data key: only for a key the repository gives the Host alone
+		if r.Host == host && hostOnly && len(recipients) == 1 && slices.ContainsFunc(r.Recipients, func(k string) bool { return k != recipients[0] }) {
+			return nil, "", fmt.Errorf("--host-only: .sops.yaml lists more keys for Host %s than the one your OmegaCD gives, %s: "+
+				"import without --host-only, or check the keys on your OmegaCD", host, recipients[0])
+		}
 	}
 	if _, err := k.recipients(host, hostOnly); err != nil {
 		refuse = err.Error() + " (or pass --recipient)"

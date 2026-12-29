@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"net/url"
 	"slices"
@@ -47,6 +49,80 @@ func (k keyring) recipients(host string, hostOnly bool) ([]string, error) {
 	return r, nil
 }
 
+// approve goes on only once a person accepted each key the rules give a Host that the repository's .sops.yaml doesn't
+// list for it yet (Q555): the keys in Git are the trusted record, and a Control Plane could serve its own. accepted
+// are --accept-keys'; without them, a terminal asks.
+func (c *CLI) approve(cl *client, k keyring, old, rules []secrets.Rule, accepted []string) error {
+	known, want := map[string][]string{}, map[string][]string{}
+	for _, r := range old {
+		known[r.Host] = append(known[r.Host], r.Recipients...)
+	}
+	for _, r := range rules {
+		want[r.Host] = append(want[r.Host], r.Recipients...)
+	}
+	var added, gone, ask []string
+	for host, keys := range want {
+		for _, key := range keys {
+			if line := "  Host " + host + "  " + key + "  " + k.names([]string{key}); !slices.Contains(known[host], key) && !slices.Contains(added, line) {
+				added = append(added, line)
+				if !slices.Contains(accepted, key) && !slices.Contains(ask, key) {
+					ask = append(ask, key)
+				}
+			}
+		}
+		for _, key := range known[host] {
+			if line := "  Host " + host + "  " + key; !slices.Contains(keys, key) && !slices.Contains(gone, line) {
+				gone = append(gone, line)
+			}
+		}
+	}
+	slices.Sort(added)
+	slices.Sort(ask)
+	if len(gone) > 0 {
+		slices.Sort(gone)
+		fmt.Fprintf(c.Stderr, "No longer encrypted for:\n%s\n", strings.Join(gone, "\n"))
+	}
+	if len(added) == 0 {
+		cl.log.Debug("every key is one .sops.yaml lists for its Host already")
+		return nil
+	}
+	fmt.Fprintf(c.Stderr, "Keys your OmegaCD serves that .sops.yaml doesn't list for their Host yet: secrets will be encrypted "+
+		"for them. Their names come from OmegaCD too, so check each key itself: a Host Key with the hostKey= its Agent logs "+
+		"when it starts, a person's with the one their omegacd keygen printed.\n%s\n", strings.Join(added, "\n"))
+	switch {
+	case len(ask) == 0:
+		cl.log.Debug("the new keys are all accepted by --accept-keys", "keys", len(added))
+		return nil
+	case !c.StdinTTY:
+		return fmt.Errorf("%d key(s) not accepted: once you checked each, pass --accept-keys %s", len(ask), strings.Join(ask, ","))
+	}
+	fmt.Fprint(c.Stderr, "Encrypt for them? [y/N] ")
+	ans, _ := bufio.NewReader(c.Stdin).ReadString('\n')
+	if a := strings.ToLower(strings.TrimSpace(ans)); a != "y" && a != "yes" {
+		return &exitError{1, "nothing written"}
+	}
+	cl.log.Debug("the new keys accepted at the terminal", "keys", len(added))
+	return nil
+}
+
+// acceptFlag is --accept-keys: age public keys, repeatable or comma-separated.
+func acceptFlag(fs *flag.FlagSet) *listFlag {
+	var l listFlag
+	fs.Var(&l, "accept-keys", "age public keys new to .sops.yaml to encrypt for without asking, once you checked each; comma-separated or repeatable")
+	return &l
+}
+
+func (l listFlag) keys() (out []string) {
+	for _, v := range l {
+		for k := range strings.SplitSeq(v, ",") {
+			if k = strings.TrimSpace(k); k != "" {
+				out = append(out, k)
+			}
+		}
+	}
+	return out
+}
+
 // secretSource is the --source named.
 func secretSource(name string) (secrets.Source, error) {
 	if s, ok := secrets.Sources[name]; ok {
@@ -86,6 +162,7 @@ func (c *CLI) secretsInit(ctx context.Context, args []string) error {
 	src := fs.String("source", "sops", "the secret source: sops")
 	repoURL := fs.String("repo-url", "", "the repository's URL as OmegaCD's Applications name it (default: the origin remote)")
 	hostOnly := fs.Bool("host-only", false, "encrypt for the Host alone when no person's key covers it: nobody can edit the files again")
+	accept := acceptFlag(fs)
 	if _, err := parse(fs, args, 0, 0); err != nil {
 		return err
 	}
@@ -132,6 +209,13 @@ func (c *CLI) secretsInit(ctx context.Context, args []string) error {
 	if len(rules) == 0 {
 		return fmt.Errorf("no Application of Host %s comes from %s: create them first, or name folders with --path", *host, repo)
 	}
+	old, err := s.Rules(root)
+	if err != nil {
+		return err
+	}
+	if err := c.approve(cl, k, old, rules, accept.keys()); err != nil {
+		return err
+	}
 	if err := s.WriteRules(root, rules); err != nil {
 		return err
 	}
@@ -164,6 +248,7 @@ func (c *CLI) secretsRekey(ctx context.Context, args []string) error {
 	fs := c.flags("secrets rekey", &o)
 	src := fs.String("source", "sops", "the secret source: sops")
 	hostOnly := fs.Bool("host-only", false, "rekey for a Host alone when no person's key covers it: nobody can edit the files again")
+	accept := acceptFlag(fs)
 	if _, err := parse(fs, args, 0, 0); err != nil {
 		return err
 	}
@@ -190,10 +275,14 @@ func (c *CLI) secretsRekey(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	old := slices.Clone(rules)
 	for i, r := range rules {
 		if rules[i].Recipients, err = k.recipients(r.Host, *hostOnly); err != nil {
 			return fmt.Errorf("the rule for %s: %w", r.Path, err)
 		}
+	}
+	if err := c.approve(cl, k, old, rules, accept.keys()); err != nil {
+		return err
 	}
 	if err := s.WriteRules(root, rules); err != nil {
 		return err

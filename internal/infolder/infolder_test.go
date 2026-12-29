@@ -1,0 +1,72 @@
+package infolder
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+)
+
+func TestFiles(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(filepath.Dir(dir), "outside.yaml")
+	for name, body := range map[string]string{
+		"compose.yaml": "include:\n  - path: [c.yaml, c.yaml, a.yaml]\n    env_file: [x.env, 1]\n",
+		"a.yaml":       "include: [b.yaml, bad.yaml]\n",
+		"c.yaml":       "services: {}\n",
+		"b.yaml":       "include: [" + out + "]\n",
+		"bad.yaml":     "services: [\n",
+	} {
+		os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644)
+	}
+	if _, _, err := Files(dir, []string{filepath.Join(dir, "compose.yaml")}); err == nil {
+		t.Error("an include's include outside the folder: want a refusal")
+	}
+	if _, _, err := Files(dir, []string{filepath.Join(dir, "bad.yaml")}); err == nil {
+		t.Error("YAML that doesn't parse: want an error")
+	}
+	if _, _, err := Files(dir, []string{filepath.Join(dir, "none.yaml")}); err == nil {
+		t.Error("a compose file that isn't there: want an error")
+	}
+	// /dev/null compose skips; an include's own .env is among those it reads
+	os.WriteFile(filepath.Join(dir, "null.yaml"), []byte("include: [{path: c.yaml, env_file: /dev/null}, sub/c.yaml]\n"), 0o644)
+	envs, _, err := Files(dir, []string{filepath.Join(dir, "null.yaml")})
+	if err != nil || !slices.Contains(envs, filepath.Join(dir, "sub", ".env")) || slices.Contains(envs, "/dev/null") {
+		t.Errorf("the env files compose reads: %v, %v", envs, err)
+	}
+}
+
+func TestDirs(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{"data", "public/etc"} {
+		os.MkdirAll(filepath.Join(root, d), 0o755)
+	}
+	os.Symlink("data/m", filepath.Join(root, "cfg"))          // a link of the folder's own...
+	os.Symlink("../public", filepath.Join(root, "data", "m")) // ...through one in data, to public
+	os.Symlink(root+"/public", filepath.Join(root, "abs"))
+	os.Symlink("loop", filepath.Join(root, "loop"))
+	for p, want := range map[string][]string{
+		root + "/cfg/etc":      {root, root + "/data", root + "/public"},
+		root + "/abs/etc":      {root, "/", root + "/public"},
+		root + "/data/../cfg":  {root, root + "/data"},
+		root + "/./none/x":     {root, root + "/none"},
+		root + "/loop/x":       {root},
+		root + "//public/etc/": {root, root + "/public"},
+	} {
+		got := Dirs(p)
+		for _, w := range want {
+			if !slices.Contains(got, w) {
+				t.Errorf("%s: %v lacks %s", p, got, w)
+			}
+		}
+		if slices.Contains(got, root+"/public/etc") {
+			t.Errorf("%s: %v holds the path itself", p, got)
+		}
+	}
+}

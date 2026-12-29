@@ -105,12 +105,12 @@ func TestConfigDefaults(t *testing.T) {
 func TestConfigSettings(t *testing.T) {
 	c, err := LoadConfig(env(map[string]string{"HOME": "/h", "OMEGACD_AGENT_CONTROL_PLANE": "https://cp.example.com",
 		"OMEGACD_AGENT_INVITE": " inv-123 ", "DOCKER_HOST": "unix:///run/user/1000/docker.sock", "OMEGACD_AGENT_CACHE_REVISIONS": "25",
-		"OMEGACD_AGENT_IMPORT": "true"}), 1000, false)
+		"OMEGACD_AGENT_IMPORT": "true", "OMEGACD_AGENT_ADOPT": "true"}), 1000, false)
 	if err != nil || c.SecretGroup != -1 || c.ControlPlane != "https://cp.example.com" || c.Invite != "inv-123" ||
-		c.DockerHost != "unix:///run/user/1000/docker.sock" || c.CacheRevisions != 25 || !c.Import {
+		c.DockerHost != "unix:///run/user/1000/docker.sock" || c.CacheRevisions != 25 || !c.Import || !c.Adopt {
 		t.Fatalf("got %+v, %v", c, err)
 	}
-	if c, _ := LoadConfig(env(map[string]string{"HOME": "/h"}), 1000, false); c.Import {
+	if c, _ := LoadConfig(env(map[string]string{"HOME": "/h"}), 1000, false); c.Import || c.Adopt {
 		t.Fatal("import allowed by default")
 	}
 }
@@ -151,6 +151,21 @@ func TestConfigWorkDirAllow(t *testing.T) {
 	for _, bad := range []string{"srv/apps", "/srv,data", "/"} {
 		if _, err := LoadConfig(env(map[string]string{"HOME": "/h", "OMEGACD_AGENT_WORKDIR_ALLOW": bad}), 1000, false); err == nil ||
 			!strings.Contains(err.Error(), "OMEGACD_AGENT_WORKDIR_ALLOW") {
+			t.Errorf("%q accepted: %v", bad, err)
+		}
+	}
+}
+
+// Q568: what Applications may use beyond their folders, from the Host's own settings; an entry naming no Application,
+// or a bind root that isn't absolute, is refused at start.
+func TestConfigAllow(t *testing.T) {
+	c, err := LoadConfig(env(map[string]string{"HOME": "/h", "OMEGACD_AGENT_ALLOW": `[{"apps":["traefik"],"socket":true},{"apps":["*"],"binds":["/srv/"]}]`}), 1000, false)
+	if err != nil || len(c.Allow) != 2 || !c.Allow[0].Socket || c.Allow[1].Apps[0] != "*" || c.Allow[1].Binds[0] != "/srv" {
+		t.Fatalf("got %+v, %v", c.Allow, err)
+	}
+	for _, bad := range []string{`{`, `[{"socket":true}]`, `[{"apps":["web"],"binds":["srv"]}]`, `[{"apps":["web"],"sokcet":true}]`} {
+		if _, err := LoadConfig(env(map[string]string{"HOME": "/h", "OMEGACD_AGENT_ALLOW": bad}), 1000, false); err == nil ||
+			!strings.Contains(err.Error(), "agent.allow") {
 			t.Errorf("%q accepted: %v", bad, err)
 		}
 	}

@@ -46,10 +46,11 @@ imports() {
   local engine=$1 n=$2 sock=$3 out rc mp
   ENGINES="$ENGINES $n=$sock"
   export DOCKER_HOST=$sock
-  AGENT_SECRET_GROUP=$(id -g) AGENT_IMPORT=true enroll box$n # a Control Plane's stack needs it (Q438)
+  # a Control Plane's stack needs the secret group (Q438); its data folder stays where it is, a bind allowed (Q568)
+  AGENT_SECRET_GROUP=$(id -g) AGENT_IMPORT=true AGENT_ADOPT=true AGENT_ALLOW='[{"apps":["*"],"binds":["'$T/stacks$n'"]}]' enroll box$n
   AGENTS="$AGENTS $AGENT"
   check "$engine: an Agent allowing imports warns so in its log (Q557)" \
-    'grep -q "import allowed: remove OMEGACD_AGENT_IMPORT once" "$AGENT_LOG"'
+    'grep -q "import allowed: the Control Plane can read this Host.s stacks and their secrets; remove OMEGACD_AGENT_IMPORT once" "$AGENT_LOG"'
   local S=$T/stacks$n
   mkdir -p "$S/imp$n/data" "$S/shared"
   cat > "$S/imp$n/compose.yaml" <<'EOF'
@@ -78,17 +79,20 @@ EOF
     busybox:1.36 sleep 3600 >/dev/null
 
   if [ -z "$n" ]; then # before anyone's key is on the list
-    out=$(cd "$T/repo" && "$BIN" import --host box$n imp$n 2>&1); rc=$?
+    out=$(cd "$T/repo" && "$BIN" import --host box$n --dry-run imp$n 2>&1); rc=$?
+    check "$engine: keys .sops.yaml doesn't list yet are refused before the Agent is asked, unless accepted (Q555)" \
+      '[ $rc -ne 0 ] && echo "$out" | grep -qF -- "--accept-keys $RCPT" && ! echo "$out" | grep -q "would go to" || { echo "$out" >&2; false; }'
+    out=$(cd "$T/repo" && "$BIN" import --host box$n --accept-keys "$RCPT" imp$n 2>&1); rc=$?
     check "$engine: a stack with secrets is refused when only the Host could open them (Q201, Q320)" \
       '[ $rc -ne 0 ] && echo "$out" | grep -q "or pass --host-only" && [ ! -e "$T/repo/apps/imp$n" ] || { echo "$out" >&2; false; }'
     "$BIN" secrets key add me "$ME" >/dev/null # for all Hosts
   fi
-  out=$(cd "$T/repo" && "$BIN" import --host box$n --dry-run 2>&1); rc=$?
+  out=$(cd "$T/repo" && "$BIN" import --host box$n --dry-run --accept-keys "$RCPT,$ME" 2>&1); rc=$?
   check "$engine: --dry-run reports the stack, writing nothing" \
     'echo "$out" | grep -q "✓ imp$n would go to apps/imp$n" && [ ! -e "$T/repo/apps/imp$n" ] || { echo "$out" >&2; false; }'
   check "$engine: a stack whose data is inside a volume is refused, naming it (Q325)" \
     '[ $rc -ne 0 ] && echo "$out" | grep -q "✗ imp-store$n: data is $mp/app/data, inside the volume imp-store$n" || { echo "$out" >&2; false; }'
-  out=$(cd "$T/repo" && "$BIN" import --host box$n imp$n 2>&1); rc=$?
+  out=$(cd "$T/repo" && "$BIN" import --host box$n --accept-keys "$RCPT,$ME" imp$n 2>&1); rc=$?
   local A=$T/repo/apps/imp$n
   check "$engine: import writes the stack through its Agent, the files beside it copied in without the ../ (Q323)" \
     '[ $rc -eq 0 ] && grep -q "env_file: ./shared/app.env" "$A/compose.yaml" && grep -q "./shared/site.conf:/etc/nginx/conf.d/default.conf:ro" "$A/compose.yaml" &&
@@ -99,6 +103,8 @@ EOF
   check "$engine: omegacd.yaml becomes omegacd.sops.yaml, only its secret encrypted (Q394)" \
     'grep -q "pollInterval: 1m" "$A/omegacd.sops.yaml" && grep -q "webhookSecret: ENC\[" "$A/omegacd.sops.yaml" && ! grep -q "$WHS" "$A/omegacd.sops.yaml" &&
      [ ! -e "$A/omegacd.yaml" ] && echo "$out" | grep -q "omegacd.yaml → omegacd.sops.yaml"'
+  check "$engine: the takeover names the entry its Host's Agent needs for its data folder (Q568)" \
+    'echo "$out" | grep -qF "binds: [$S/imp$n/data]" && echo "$out" | grep -qF "        adopt: true" || { echo "$out" >&2; false; }'
   check "$engine: the takeover names the host's plain-text copies of what is now encrypted, to remove (M7-04 finding 75, Q496)" \
     'echo "$out" | grep -qF "encrypted in Git, remove them: rm $S/imp$n/omegacd.yaml $S/shared/app.env" || { echo "$out" >&2; false; }'
   check "$engine: .env names the Agent's secret group, which the containers read the settings through; a rule for the Host in .sops.yaml (Q438, M7-04 finding 56)" \

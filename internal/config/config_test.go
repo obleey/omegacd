@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -117,6 +118,9 @@ func TestParse(t *testing.T) {
 		"agent:\n  invite: {a: b}\n":         "line 2: agent.invite: want a value, or a list of values",
 		"agent:\n  workDirAllow: [[a]]\n":    "line 2: agent.workDirAllow: want a value, or a list of values",
 		"sourceServer:\n  PollInterval: 1\n": "line 2: sourceServer.PollInterval: no such setting; did you mean logLevel?",
+		"agent:\n  allow: x\n":               "line 2: agent.allow: want a list of entries, each with apps:",
+		"agent:\n  allow:\n    - apps: [web]\n      sokcet: true\n":      "line 3: agent.allow: field sokcet not found",
+		"agent:\n  allow:\n    - apps: [web]\n      privileged: often\n": "line 3: agent.allow: an entry: yaml: unmarshal errors",
 	} {
 		v, err := Parse([]byte(in))
 		if want == "" {
@@ -137,6 +141,11 @@ sourceServer:
 agent:
   invite:
   allowRoot: true
+  allow:
+    - apps: [traefik]
+      socket: true
+    - apps: ["*"]
+      binds: [/srv/shared]
 `))
 	if err != nil {
 		t.Fatal(err)
@@ -144,6 +153,7 @@ agent:
 	for k, want := range map[[2]string]string{
 		{"controlPlane", "webhookSecret"}: "a b", {"controlPlane", "pollInterval"}: "0",
 		{"controlPlane", "trustedProxies"}: "10.0.0.1,10.0.0.0/8", {"sourceServer", "addr"}: ":9091", {"agent", "allowRoot"}: "true",
+		{"agent", "allow"}: `[{"apps":["traefik"],"socket":true},{"apps":["*"],"binds":["/srv/shared"]}]`,
 	} {
 		if v[k[0]][k[1]] != want {
 			t.Errorf("%s.%s = %q, want %q", k[0], k[1], v[k[0]][k[1]], want)
@@ -168,6 +178,13 @@ func TestApply(t *testing.T) {
 	_, err = f.Apply("controlPlane", env(nil), func(string, string) error { return errors.New("no") })
 	if err == nil || err.Error() != "OMEGACD_ADDR: no" {
 		t.Errorf("setenv failing: %v", err)
+	}
+	_, err = f.Apply("agent", env(map[string]string{"OMEGACD_AGENT_ALLOW": `[{"apps":["*"],"privileged":true}]`}), func(string, string) error { return nil })
+	if err == nil || err.Error() != "agent.allow is set in omegacd.yaml only: unset OMEGACD_AGENT_ALLOW" {
+		t.Errorf("agent.allow from the environment: %v", err)
+	}
+	if s := section("agent").Settings; !slices.ContainsFunc(s, func(s Setting) bool { return s.Key == "allow" && s.Variable() == "omegacd.yaml only" }) {
+		t.Error("agent.allow has no variable to show")
 	}
 }
 

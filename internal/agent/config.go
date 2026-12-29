@@ -3,6 +3,7 @@ package agent
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/netip"
@@ -13,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/obleey/omegacd/internal/config"
+	"github.com/obleey/omegacd/internal/domain"
 )
 
 type Config struct {
@@ -26,7 +28,9 @@ type Config struct {
 	CacheRevisions int      // per Application, besides the deployed one
 	SecretGroup    int      // gid decrypted files belong to (mode 0640); -1: none, they are 0600
 	AllowRoot      bool
-	Import         bool // the Control Plane may import this Host's running stacks (omegacd import, Q557)
+	Import         bool           // the Control Plane may import this Host's running stacks (omegacd import, Q557)
+	Adopt          bool           // adopt: true may take over a Compose project OmegaCD didn't start
+	Allow          []domain.Allow // what Applications may use beyond their folders (agent.allow, Q568)
 }
 
 // Usage documents every setting.
@@ -46,7 +50,7 @@ func Usage(w io.Writer) {
 			continue
 		}
 		for _, s := range sec.Settings {
-			fmt.Fprintf(w, "\n  %s (%s)\n      %s\n      default: %s\n", s.Key, s.Env, s.Help, s.Shown())
+			fmt.Fprintf(w, "\n  %s (%s)\n      %s\n      default: %s\n", s.Key, s.Variable(), s.Help, s.Shown())
 		}
 	}
 	fmt.Fprintln(w, "\nSecrets: SOPS with age, decrypted with the Host Key the Agent creates in its state dir (host.key).")
@@ -70,6 +74,7 @@ func LoadConfig(getenv func(string) string, euid int, rootlessContainer bool) (C
 		DockerHost:   getenv("DOCKER_HOST"),
 		AllowRoot:    getenv("OMEGACD_AGENT_ALLOW_ROOT") == "true",
 		Import:       getenv("OMEGACD_AGENT_IMPORT") == "true",
+		Adopt:        getenv("OMEGACD_AGENT_ADOPT") == "true",
 	}
 	if euid == 0 && !c.AllowRoot && !rootlessContainer {
 		return c, fmt.Errorf("refusing to run as root: run the Agent as a user in the docker group, or with rootless Docker or Podman " +
@@ -122,6 +127,25 @@ func LoadConfig(getenv func(string) string, euid int, rootlessContainer bool) (C
 			return c, fmt.Errorf("OMEGACD_AGENT_WORKDIR_ALLOW: %q must be an absolute path, not /", r)
 		}
 		c.WorkDirAllow = append(c.WorkDirAllow, filepath.Clean(r))
+	}
+
+	if v := getenv("OMEGACD_AGENT_ALLOW"); v != "" {
+		dec := json.NewDecoder(strings.NewReader(v))
+		dec.DisallowUnknownFields() // a misspelt key would allow less than meant without a word
+		if err := dec.Decode(&c.Allow); err != nil {
+			return c, fmt.Errorf("agent.allow (OMEGACD_AGENT_ALLOW): %w", err)
+		}
+		for i, a := range c.Allow {
+			if len(a.Apps) == 0 {
+				return c, fmt.Errorf("agent.allow: entry %d names no Application: apps: [NAME], or [\"*\"] for every one", i+1)
+			}
+			for j, r := range a.Binds {
+				if !filepath.IsAbs(r) {
+					return c, fmt.Errorf("agent.allow: entry %d: binds: %q must be an absolute path", i+1, r)
+				}
+				c.Allow[i].Binds[j] = filepath.Clean(r)
+			}
+		}
 	}
 
 	c.CacheRevisions = 10
