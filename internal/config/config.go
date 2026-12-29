@@ -101,7 +101,7 @@ var Sections = []Section{
 		{Key: "allow", Env: "OMEGACD_AGENT_ALLOW", Unset: "none: only their own folders", Entries: true,
 			Help: "what Applications may use beyond their own folders ([a list of entries](#what-an-application-may-use))"},
 		{Key: "import", Env: "OMEGACD_AGENT_IMPORT", Default: "false",
-			Help: "true lets omegacd import read this Host's running Compose stacks; remove it once imported"},
+			Help: "true lets omegacd import read this Host's running Compose stacks, their secrets too: remove it once imported"},
 		{Key: "adopt", Env: "OMEGACD_AGENT_ADOPT", Default: "false",
 			Help: "true lets an Application's adopt: true take over a Compose project OmegaCD didn't start; remove it once adopted"},
 		{Key: "dockerHost", Env: "DOCKER_HOST", Unset: "the first engine socket found",
