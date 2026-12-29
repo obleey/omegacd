@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,13 +14,16 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/compose-spec/compose-go/v2/cli"
+	"github.com/compose-spec/compose-go/v2/dotenv"
 	"github.com/compose-spec/compose-go/v2/loader"
 	"github.com/compose-spec/compose-go/v2/types"
 	cerrdefs "github.com/containerd/errdefs"
@@ -38,6 +42,7 @@ import (
 	"github.com/moby/moby/client"
 
 	"github.com/obleey/omegacd/internal/domain"
+	"github.com/obleey/omegacd/internal/infolder"
 	"github.com/obleey/omegacd/internal/logging"
 )
 
@@ -45,6 +50,11 @@ var _ domain.Engine = (*Engine)(nil)
 
 type Config struct {
 	Log *slog.Logger // nil: nothing logged
+	// What the Host's own settings let Applications use beyond their folders (Q568), and the paths no Application may
+	// bind: the Agent's state dir and its work dirs (another Application's folder is in one).
+	Allow     []domain.Allow
+	StateDir  string
+	WorkRoots []string
 }
 
 // hostConn is a Docker CLI and Compose service bound to this machine's engine.
@@ -89,9 +99,12 @@ func newCompose(c command.Cli, progress func(domain.ProgressEvent)) (api.Compose
 }
 
 func (e *Engine) load(ctx context.Context, app domain.Application, dir string) (*types.Project, error) {
-	p, err := loadProject(ctx, app, dir, true)
+	p, err := loadProject(ctx, app, dir)
 	if err != nil {
-		return nil, err
+		return nil, redacted(app, dir, err) // a path refused, interpolated
+	}
+	if err := e.checkPolicy(ctx, app.Name, p, dir); err != nil {
+		return nil, redacted(app, dir, err) // the refusal quotes what it refuses, interpolated
 	}
 	// Same labels compose's own LoadProject sets, plus ours. CustomLabels are not hashed.
 	for name, s := range p.Services {
@@ -132,11 +145,20 @@ func (e *Engine) load(ctx context.Context, app domain.Application, dir string) (
 	return p, nil
 }
 
-func loadProject(ctx context.Context, app domain.Application, dir string, resolvePaths bool) (*types.Project, error) {
+func loadProject(ctx context.Context, app domain.Application, dir string) (*types.Project, error) {
 	files := app.ComposeFilesIn(dir)
 	paths := make([]string, len(files))
 	for i, f := range files {
 		paths[i] = filepath.Join(dir, f)
+	}
+	// Q556: every file read for the project is in its folder; these are read before anything else, .env with the options
+	for _, p := range append(slices.Clone(paths), filepath.Join(dir, ".env")) {
+		if err := infolder.Check(dir, p); err != nil {
+			return nil, err
+		}
+	}
+	if _, _, err := infolder.Files(dir, paths); err != nil {
+		return nil, err
 	}
 	// Interpolation sees dir/.env only, never omegacd's process env (unlike compose's
 	// default WithOsEnv): the Desired State must come from Git alone, and our env holds secrets.
@@ -146,18 +168,149 @@ func loadProject(ctx context.Context, app domain.Application, dir string, resolv
 		cli.WithDotEnv,
 		cli.WithProfiles(app.Profiles),
 		cli.WithName(app.Name),
-		cli.WithResolvedPaths(resolvePaths),
-		// unresolved env_file paths would be read relative to omegacd's own cwd; that read only needs paths
-		cli.WithLoadOptions(func(o *loader.Options) { o.SkipResolveEnvironment = !resolvePaths }))
+		cli.WithResolvedPaths(true),
+		// env_file and label_file are read once their paths are checked, below; include and extends are checked above
+		cli.WithLoadOptions(func(o *loader.Options) {
+			o.SkipResolveEnvironment, o.SkipResolveLabels = true, true
+		}))
 	if err != nil {
-		return nil, err
+		return nil, unquoted(app, dir, err)
 	}
 	p, err := opts.LoadProject(ctx)
 	if err != nil {
-		return nil, err
+		return nil, unquoted(app, dir, err)
+	}
+	for _, s := range p.Services {
+		specs := []types.ContainerSpec{s.ContainerSpec}
+		for _, h := range s.PreStart { // a hook's files are read alike
+			specs = append(specs, h.ContainerSpec)
+		}
+		for _, c := range specs {
+			for _, f := range c.EnvFiles {
+				if err := infolder.Check(dir, f.Path); err != nil {
+					return nil, err
+				}
+			}
+			for _, f := range c.LabelFiles {
+				if err := infolder.Check(dir, f); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+	var objFiles []string
+	for _, o := range p.Configs {
+		objFiles = append(objFiles, o.File)
+	}
+	for _, o := range p.Secrets {
+		objFiles = append(objFiles, o.File)
+	}
+	for _, f := range objFiles {
+		if f != "" {
+			if err := infolder.Check(dir, f); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if p, err = p.WithServicesEnvironmentResolved(false); err != nil {
+		return nil, unquoted(app, dir, err)
+	}
+	if p, err = p.WithServicesLabelsResolved(false); err != nil {
+		return nil, unquoted(app, dir, err)
 	}
 	return p.WithoutUnnecessaryResources(), nil
 }
+
+// dotenvLine is how compose tells a .env or env_file it can't parse: the file, the line, then the line's content.
+var dotenvLine = regexp.MustCompile(`failed to read (.+?): line (\d+)`)
+
+// unquoted is err without what compose quotes of a .env or env_file (C4): the file may be decrypted, so only its name
+// and line go to the Control Plane, and nowhere else.
+func unquoted(app domain.Application, dir string, err error) error {
+	m := dotenvLine.FindStringSubmatch(err.Error())
+	if m == nil {
+		return redacted(app, dir, err)
+	}
+	name, _ := filepath.Rel(dir, m[1]) // inside: what the Agent reads is checked first
+	return fmt.Errorf("%w: %s doesn't parse as KEY=value (line %s)", domain.ErrInvalid, name, m[2])
+}
+
+// redacted is err with every value of dir's .env compose quotes in it (an interpolated port, an image) told as the
+// variable it came from: .env may be decrypted, and the error goes to the Control Plane.
+func redacted(app domain.Application, dir string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if msg := scrubber(app, dir)(err.Error()); msg != err.Error() {
+		return redactedError{msg, err}
+	}
+	return err
+}
+
+// scrubber tells a text without the values of the .env files compose reads for app's project in dir (its folder's,
+// an include's), as they are written or as Go, JSON and YAML quote them; a value Compose or the engine changes first
+// (an image told without its tag) it doesn't know. Others, a container's, it leaves alone: they'd garble the message.
+func scrubber(app domain.Application, dir string) func(string) string {
+	var paths []string
+	for _, f := range app.ComposeFilesIn(dir) {
+		paths = append(paths, filepath.Join(dir, f))
+	}
+	envs, _, _ := infolder.Files(dir, paths) // one refused: the load said so; its files aren't read
+	type pair struct{ k, v string }
+	var env []pair // every file's, a name in two told by each value
+	for _, f := range append([]string{filepath.Join(dir, ".env")}, envs...) {
+		for k, v := range readEnv(dir, f) {
+			env = append(env, pair{k, v})
+		}
+	}
+	slices.SortFunc(env, func(a, b pair) int { return cmp.Or(len(b.v)-len(a.v), strings.Compare(a.k, b.k)) })
+	return func(msg string) string {
+		for _, e := range env {
+			k, v := e.k, e.v
+			if len(v) < 3 { // shorter ones would garble the message more than they tell
+				continue
+			}
+			q, _ := json.Marshal(v)
+			for _, form := range []string{v, strconv.Quote(v)[1 : len(strconv.Quote(v))-1], string(q[1 : len(q)-1]), strings.ReplaceAll(v, "'", "''")} {
+				msg = strings.ReplaceAll(msg, form, "${"+k+"}")
+			}
+		}
+		return msg
+	}
+}
+
+// readEnv is the values of the env file f, read only as a regular file in dir and through no link out of it, a MiB
+// at most: a container may have put anything there since the load checked it. None when it isn't, or doesn't parse.
+func readEnv(dir, f string) map[string]string {
+	rel, err := filepath.Rel(dir, f)
+	if err != nil || !filepath.IsLocal(rel) {
+		return nil
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil
+	}
+	defer root.Close()
+	r, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0) // a FIFO doesn't hold it
+	if err != nil {
+		return nil
+	}
+	defer r.Close()
+	if fi, err := r.Stat(); err != nil || !fi.Mode().IsRegular() {
+		return nil
+	}
+	vals, _ := dotenv.Parse(io.LimitReader(r, 1<<20)) // one that doesn't parse: unquoted told that
+	return vals
+}
+
+// redactedError is an error told without .env's values, still what it was for errors.Is.
+type redactedError struct {
+	msg string
+	err error
+}
+
+func (r redactedError) Error() string { return r.msg }
+func (r redactedError) Unwrap() error { return r.err }
 
 // contentHashLabel carries a hash of the files a service reads but compose does not hash:
 // file-based configs and secrets, and bind-mounted regular files inside the project dir.
@@ -233,7 +386,9 @@ func (e *Engine) remember(app domain.Application, p *types.Project) {
 // Validate loads the project as Sync would: the final render, with secrets decrypted. What can be refused
 // without them, the Source Server's Render refuses.
 func (e *Engine) Validate(ctx context.Context, app domain.Application, dir string) error {
-	if _, err := e.load(ctx, app, dir); err != nil {
+	if _, err := e.load(ctx, app, dir); errors.Is(err, domain.ErrInvalid) {
+		return err
+	} else if err != nil {
 		return fmt.Errorf("%w: %v", domain.ErrInvalid, err)
 	}
 	return nil
@@ -243,7 +398,7 @@ func (e *Engine) Validate(ctx context.Context, app domain.Application, dir strin
 // a staging dir to the app's working dir, or the local working dir to the app dir on a remote Host.
 func rebase(p *types.Project, from, to string) {
 	re := func(path string) string {
-		if rel, err := filepath.Rel(from, path); err == nil && !strings.HasPrefix(rel, "..") {
+		if rel, err := filepath.Rel(from, path); err == nil && filepath.IsLocal(rel) {
 			return filepath.Join(to, rel)
 		}
 		return path
@@ -418,13 +573,56 @@ func canonicalName(c container.Summary) string {
 	return strings.TrimPrefix(c.Names[0], "/")
 }
 
+// Sync deploys app from dir; its error and what it streams on the way, which go to the Control Plane, tell no value of
+// dir's .env (C4).
 func (e *Engine) Sync(ctx context.Context, app domain.Application, dir string, opts domain.SyncOptions) error {
+	if progress := opts.Progress; progress != nil {
+		scrub := scrubber(app, dir)
+		opts.Progress = func(ev domain.ProgressEvent) {
+			ev.Resource, ev.Status, ev.Text = scrub(ev.Resource), scrub(ev.Status), scrub(ev.Text)
+			progress(ev)
+		}
+	}
+	return redacted(app, dir, e.sync(ctx, app, dir, opts))
+}
+
+// afterLoad runs between a Sync's first load and its look for writers; tests change the folder there.
+var afterLoad = func() {}
+
+func (e *Engine) sync(ctx context.Context, app domain.Application, dir string, opts domain.SyncOptions) (err error) {
 	hc := e.hc
+	// what the load read, a container of the last Revision that can write it may have swapped since the Agent checked
+	// it (Q568): such containers stop before anything of the project leaves the Agent, and it is loaded again, until
+	// what it reads and mounts no running one writes. A load that fails stops nothing: a broken Revision keeps the app.
+	var stopped []string
+	upDone := false
+	defer func() {
+		if err != nil && !upDone && len(stopped) > 0 { // M2-11: a Sync that fails leaves the app as it ran
+			e.restart(ctx, stopped)
+		}
+	}()
 	p, err := e.load(ctx, app, dir)
 	if err != nil {
 		return fmt.Errorf("load compose project: %w", err)
 	}
+	afterLoad()
+	for {
+		more, err := e.stopWriters(ctx, app.Name, through(app, p, dir))
+		stopped = append(stopped, more...)
+		if err != nil {
+			return err
+		}
+		if len(more) == 0 {
+			break
+		}
+		if p, err = e.load(ctx, app, dir); err != nil {
+			return fmt.Errorf("load compose project: %w\n  (a container of its last Revision changed where a path leads once its Agent had checked it)", err)
+		}
+	}
 	if err := checkNoBuild(p); err != nil {
+		return err
+	}
+	if err := e.owned(ctx, app.Name, p, dir); err != nil {
 		return err
 	}
 	e.remember(app, p)
@@ -496,6 +694,7 @@ func (e *Engine) Sync(ctx context.Context, app domain.Application, dir string, o
 	if err != nil {
 		return fmt.Errorf("compose up: %w", pullRefused(ctx, hc.cli.Client(), up, opts.Registries, err))
 	}
+	upDone = true // what it stopped Compose replaced, or settles now
 	if err := settleUndeclared(ctx, e.cfg.Log, hc.cli.Client(), p, opts.Prune); err != nil {
 		return err
 	}

@@ -120,6 +120,37 @@ func TestRenderRejectsLinksLeadingOutside(t *testing.T) {
 	}
 }
 
+// D6, Q556: validating a project, the Source Server reads nothing outside its folder: an include, an extends or a
+// label_file naming a file outside is refused before it is read, the same whether the file is there or not.
+func TestRenderReadsOnlyTheFolder(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "outside.yaml")
+	os.WriteFile(outside, []byte("services: {x: {image: x}}\nTOKEN=hush\n"), 0o644)
+	for name, compose := range map[string]string{
+		"an include":            "include: [" + outside + "]\nservices: {a: {image: x}}\n",
+		"an include gone":       "include: [" + outside + ".gone]\nservices: {a: {image: x}}\n",
+		"an extends":            "services: {a: {extends: {file: " + outside + ", service: x}}}\n",
+		"a label_file":          "services: {a: {image: x, label_file: [" + outside + "]}}\n",
+		"a label_file climbing": "services: {a: {image: x, label_file: [../../x.env]}}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			sha := f.commit(map[string]string{"app/compose.yaml": compose})
+			r, err := server(t).Render(context.Background(), domain.RenderSpec{RepoURL: f.dir, Revision: sha, Path: "app"})
+			if err != nil || !errors.Is(r.Invalid, domain.ErrInvalid) || !strings.Contains(r.Invalid.Error(), "is outside the Application's folder") ||
+				strings.Contains(r.Invalid.Error(), "hush") {
+				t.Fatalf("want a refusal, nothing of the file told: %v, %v", r.Invalid, err)
+			}
+		})
+	}
+	// D7: a compose file the Control Plane names outside the folder, too
+	f := newFixture(t)
+	sha := f.commit(map[string]string{"app/compose.yaml": "services: {a: {image: x}}\n", "other/compose.yaml": "services: {b: {image: x}}\n"})
+	r, err := server(t).Render(context.Background(), domain.RenderSpec{RepoURL: f.dir, Revision: sha, Path: "app", ComposeFiles: []string{"../other/compose.yaml"}})
+	if err != nil || !errors.Is(r.Invalid, domain.ErrInvalid) || !strings.Contains(r.Invalid.Error(), "is outside the Application's folder") {
+		t.Fatalf("a compose file outside: %v, %v", r.Invalid, err)
+	}
+}
+
 func TestRenderApps(t *testing.T) {
 	f := newFixture(t)
 	c := f.commit(map[string]string{"apps/web.yaml": "name: web\nrepoURL: x\nhost: local\n"})

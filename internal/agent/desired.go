@@ -170,6 +170,10 @@ func (ag *Agent) claim(ctx context.Context, a App, owner string) (recreate bool,
 	case !st.Managed && !a.Adopt:
 		return false, nil, fmt.Errorf("%w: a Compose project %s runs on this Host that OmegaCD didn't start: set adopt: true to take it over",
 			domain.ErrUnmanaged, a.Name)
+	case !st.Managed && !ag.AllowAdopt: // the Host's admin decides, not the Control Plane: its data becomes the Application's
+		return false, nil, fmt.Errorf("%w: a Compose project %s runs on this Host that OmegaCD didn't start: to let adopt: true take it "+
+			"over, set adopt: true in the agent: section of this Host's omegacd.yaml (or OMEGACD_AGENT_ADOPT=true) and restart the Agent",
+			domain.ErrUnmanaged, a.Name)
 	case len(others) > 0 && !a.Adopt:
 		return false, nil, fmt.Errorf("%w: a Compose project %s on this Host belongs to another OmegaCD (%s): rename the Application, "+
 			"or set adopt: true to take it over", domain.ErrOwned, a.Name, strings.Join(others, ", "))

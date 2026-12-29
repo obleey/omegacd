@@ -29,7 +29,7 @@ OMEGACD_ADDR=127.0.0.1:18080 OMEGACD_DATA=$T/data OMEGACD_AGE_KEY_FILE=$T/age.ke
 SRV=$!
 for _ in $(seq 50); do curl -sf $API/version >/dev/null && break; sleep 0.2; done
 admin_login "$API" "$T/data"
-. "$(dirname "$0")/enroll.sh"; enroll box
+. "$(dirname "$0")/enroll.sh"; AGENT_ADOPT=true enroll box
 
 cat > "$REPO/web/compose.yaml" <<'EOF'
 services:

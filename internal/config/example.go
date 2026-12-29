@@ -68,6 +68,7 @@ func Update(old []byte, values, defaults map[string]string, only []string, versi
 		for _, s := range sec.Settings {
 			i, there := present[s.Key]
 			v, set := values[s.Env]
+			set = set && !s.Entries // the file's alone
 			if d, ok := defaults[s.Env]; ok && apply && !set {
 				used[s.Env] = true
 				v, set = d, !there || commented(lines[i])
@@ -133,12 +134,12 @@ func line(s Setting, v string, set bool) string {
 		help += "; unset: " + s.Unset
 	}
 	if set {
-		return fmt.Sprintf("  %s: %s # %s (%s)", s.Key, quote(v), help, s.Env)
+		return fmt.Sprintf("  %s: %s # %s (%s)", s.Key, quote(v), help, s.Variable())
 	}
 	if s.Default == "" {
-		return fmt.Sprintf("  # %s: # %s (%s)", s.Key, help, s.Env)
+		return fmt.Sprintf("  # %s: # %s (%s)", s.Key, help, s.Variable())
 	}
-	return fmt.Sprintf("  # %s: %s # %s (%s)", s.Key, quote(s.Default), help, s.Env)
+	return fmt.Sprintf("  # %s: %s # %s (%s)", s.Key, quote(s.Default), help, s.Variable())
 }
 
 // quote is v as a YAML scalar whose text reads back as v: as it is where it does, as the file's values are read.
@@ -169,7 +170,7 @@ func Markdown() string {
 			if s.Secret {
 				help += " (a secret)"
 			}
-			fmt.Fprintf(&b, "| `%s` | `%s` | %s | %s |\n", s.Key, s.Env, def, strings.ReplaceAll(help, "|", `\|`))
+			fmt.Fprintf(&b, "| `%s` | `%s` | %s | %s |\n", s.Key, s.Variable(), def, strings.ReplaceAll(help, "|", `\|`))
 		}
 	}
 	return b.String()

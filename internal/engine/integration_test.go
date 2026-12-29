@@ -50,7 +50,8 @@ volumes:
 
 func newTestEngine(t *testing.T) *Engine {
 	t.Helper()
-	e, err := New(Config{})
+	// these tests bind folders of their own outside the project; policy_test.go tests what is refused
+	e, err := New(Config{Allow: []domain.Allow{{Apps: []string{"*"}, Binds: []string{"/"}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -458,7 +459,7 @@ services:
     image: busybox
     command: ["sleep", "3600"]
     env_file: [web.env]
-    volumes: [data:/data, ./site.conf:/etc/site.conf, ./html:/html, /tmp:/host-tmp]
+    volumes: [data:/data, ./site.conf:/etc/site.conf, ./html:/html, /etc:/host-etc:ro] # a Host path: not among its files
     configs: [{source: app, target: /etc/app.yaml}]
     secrets: [pw]
 configs:
@@ -686,6 +687,7 @@ func TestPruneSkipsNetworkInUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := app.Name + "_front"
+	e.cfg.Allow = append(e.cfg.Allow, domain.Allow{Apps: []string{other.Name}, Networks: []string{old}})
 	// a container of another project joins the app's network
 	write(t, odir, "compose.yaml", fmt.Sprintf("services:\n  peer:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    networks: [shared]\nnetworks:\n  shared:\n    external: true\n    name: %s\n", old))
 	if err := e.Sync(ctx, other, odir, domain.SyncOptions{}); err != nil {
@@ -724,6 +726,7 @@ func TestPruneVolumes(t *testing.T) {
 	dir, data := enginetest.TempDir(t), enginetest.TempDir(t)
 	write(t, data, "keep.txt", "host data")
 	ext := app.Name + "-ext"
+	e.cfg.Allow = append(e.cfg.Allow, domain.Allow{Apps: []string{app.Name}, Volumes: []string{ext}})
 	if out, err := dockerCmd("volume", "create", ext); err != nil {
 		t.Fatal(out)
 	}
@@ -948,5 +951,273 @@ func TestWatchReconnects(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "watch: engine reachable again") {
 		t.Fatalf("logs:\n%s", logs.String())
+	}
+}
+
+// Q568: a volume of the project's own name that already exists for another project, or that a container of
+// another project uses, isn't the Application's: Sync refuses it unless the Host allows that volume by name. Its own
+// project's containers, hand-started ones an adopt takes over among them, are the claim's to judge.
+func TestVolumeOfAnother(t *testing.T) {
+	ctx := context.Background()
+	e := newTestEngine(t)
+	app := testApp(t, e)
+	other := app.Name + "_x" // its volume data is app's x_data
+	if out, err := dockerCmd("volume", "create", "--label", "com.docker.compose.project="+other, other+"_data"); err != nil {
+		t.Fatal(out)
+	}
+	t.Cleanup(func() { dockerCmd("volume", "rm", "-f", other+"_data") })
+	dir := enginetest.TempDir(t)
+	write(t, dir, "compose.yaml", "services:\n  web:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    volumes: [\"x_data:/d\"]\nvolumes:\n  x_data: {}\n")
+	err := e.Sync(ctx, app, dir, domain.SyncOptions{})
+	if !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "volume "+other+"_data exists for another project") ||
+		!strings.Contains(err.Error(), "volumes:\n        - "+other+"_data") {
+		t.Fatalf("want a refusal naming the volume and its entry: %v", err)
+	}
+	e.cfg.Allow = append(e.cfg.Allow, domain.Allow{Apps: []string{app.Name}, Volumes: []string{other + "_data"}})
+	if err := e.Sync(ctx, app, dir, domain.SyncOptions{}); err != nil {
+		t.Fatalf("allowed by name: %v", err)
+	}
+	e.Remove(ctx, app, false)
+
+	// its own project's label, but a container of another's uses it
+	own := app.Name + "_own"
+	if out, err := dockerCmd("volume", "create", "--label", "com.docker.compose.project="+app.Name, own); err != nil {
+		t.Fatal(out)
+	}
+	if out, err := dockerCmd("run", "-d", "--name", own, "-v", own+":/o", "busybox", "sleep", "3600"); err != nil {
+		t.Fatal(out)
+	}
+	t.Cleanup(func() { dockerCmd("rm", "-f", own); dockerCmd("volume", "rm", "-f", own) })
+	write(t, dir, "compose.yaml", "services:\n  web:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    volumes: [\"own:/d\"]\nvolumes:\n  own: {}\n")
+	if err := e.Sync(ctx, app, dir, domain.SyncOptions{}); !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "volume "+own+" is used by container "+own) {
+		t.Fatalf("want a refusal naming the container: %v", err)
+	}
+	// a container of its own project, as a hand-started stack an adopt takes over has
+	dockerCmd("rm", "-f", own)
+	if out, err := dockerCmd("run", "-d", "--name", own, "--label", "com.docker.compose.project="+app.Name, "-v", own+":/o", "busybox", "sleep", "3600"); err != nil {
+		t.Fatal(out)
+	}
+	if err := e.Sync(ctx, app, dir, domain.SyncOptions{}); err != nil {
+		t.Fatalf("its own project's container: %v", err)
+	}
+	e.Remove(ctx, app, false)
+
+	// a network of another project's, met by name
+	if out, err := dockerCmd("network", "create", "--label", "com.docker.compose.project="+other, other+"_net"); err != nil {
+		t.Fatal(out)
+	}
+	t.Cleanup(func() { dockerCmd("network", "rm", other+"_net") })
+	write(t, dir, "compose.yaml", "services:\n  web:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    networks: [x_net]\nnetworks:\n  x_net: {}\n")
+	if err := e.Sync(ctx, app, dir, domain.SyncOptions{}); !errors.Is(err, domain.ErrInvalid) ||
+		!strings.Contains(err.Error(), "network "+other+"_net exists for another project") || !strings.Contains(err.Error(), "networks:\n        - "+other+"_net") {
+		t.Fatalf("want a refusal naming the network and its entry: %v", err)
+	}
+}
+
+// Q568: a container still running from the last Revision could swap a link in where the new one mounts, after the
+// policy checked it: the Sync stops it before Compose mounts anything, checks again, and starts it again if it fails.
+func TestNestedUnderRunning(t *testing.T) {
+	ctx := context.Background()
+	strict, err := New(Config{}) // the Host allows nothing beyond the folder
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { strict.Close() })
+	noB := func(app domain.Application) {
+		t.Helper()
+		if ctrs, _ := strict.local().cli.Client().ContainerList(ctx, client.ContainerListOptions{All: true, Filters: projectFilter(app.Name).Add("label", api.ServiceLabel+"=b")}); len(ctrs.Items) > 0 {
+			t.Fatal("b was created on the link")
+		}
+	}
+	running := func(app domain.Application, svc string) bool {
+		ctrs, _ := strict.local().cli.Client().ContainerList(ctx, client.ContainerListOptions{Filters: projectFilter(app.Name).Add("label", api.ServiceLabel+"="+svc)})
+		return len(ctrs.Items) == 1
+	}
+	rev2 := "services:\n  b:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    volumes: [\"./data/x:/host\"]\n"
+	syncPlanting := func(app domain.Application, dir string, plant func()) error { // plant: what the writer does after the check
+		afterLoad = plant
+		defer func() { afterLoad = func() {} }()
+		return strict.Sync(ctx, app, dir, domain.SyncOptions{})
+	}
+
+	// it plants the link as it is stopped, through a volume binding the folder: refused, and it runs again
+	app := testApp(t, strict)
+	dir := enginetest.TempDir(t)
+	os.MkdirAll(filepath.Join(dir, "data", "x"), 0o755)
+	if err := os.Chmod(filepath.Join(dir, "data"), 0o777); err != nil { // the container replaces x: an engine's user isn't the test's on CI
+		t.Fatal(err)
+	}
+	write(t, dir, "compose.yaml", "services:\n  a:\n    image: busybox\n"+
+		"    command: [\"sh\", \"-c\", \"trap 'rm -rf /data/x; ln -s / /data/x; exit 0' TERM; while true; do sleep 1; done\"]\n"+
+		"    volumes: [\"vd:/data\"]\nvolumes:\n  vd:\n    driver_opts: {type: none, o: bind, device: "+dir+"/data}\n")
+	if err := strict.Sync(ctx, app, dir, domain.SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, "compose.yaml", rev2)
+	err = strict.Sync(ctx, app, dir, domain.SyncOptions{})
+	if !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "doesn't allow it") {
+		t.Fatalf("want a refusal of the link: %v", err)
+	}
+	noB(app)
+	if !running(app, "a") {
+		t.Error("a refused Sync left the app stopped")
+	}
+
+	// it plants the link after the policy checked the Revision, before the Sync looks for writers
+	app = testApp(t, strict)
+	dir = enginetest.TempDir(t)
+	os.MkdirAll(filepath.Join(dir, "data", "x"), 0o755)
+	write(t, dir, "compose.yaml", "services:\n  a:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    volumes: [\"./data:/data\"]\n")
+	if err := strict.Sync(ctx, app, dir, domain.SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, "compose.yaml", rev2)
+	err = syncPlanting(app, dir, func() {
+		os.Remove(filepath.Join(dir, "data", "x"))
+		os.Symlink("/", filepath.Join(dir, "data", "x"))
+	})
+	if !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "doesn't allow it") {
+		t.Fatalf("want a refusal of the link: %v", err)
+	}
+	noB(app)
+
+	// it re-points a link the path passes through, though the path ends outside its folder (cfg -> data/m -> ../public)
+	app = testApp(t, strict)
+	dir = enginetest.TempDir(t)
+	os.MkdirAll(filepath.Join(dir, "data"), 0o755)
+	os.MkdirAll(filepath.Join(dir, "public", "etc"), 0o755)
+	os.Symlink("data/m", filepath.Join(dir, "cfg"))
+	os.Symlink("../public", filepath.Join(dir, "data", "m"))
+	write(t, dir, "compose.yaml", "services:\n  a:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    volumes: [\"./data:/data\"]\n")
+	if err := strict.Sync(ctx, app, dir, domain.SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, "compose.yaml", "services:\n  b:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    volumes: [\"./cfg/etc:/host:ro\"]\n")
+	err = syncPlanting(app, dir, func() {
+		os.Remove(filepath.Join(dir, "data", "m"))
+		os.Symlink("/", filepath.Join(dir, "data", "m"))
+	})
+	if !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "changed where a path leads") {
+		t.Fatalf("want a refusal of the link: %v", err)
+	}
+	noB(app)
+
+	// it swaps an env_file of the new Revision for a link out once the Agent checked it: compose reads it again,
+	// the writer stopped, and refuses
+	app = testApp(t, strict)
+	dir = enginetest.TempDir(t)
+	os.MkdirAll(filepath.Join(dir, "data"), 0o755)
+	write(t, dir, "data/x.env", "A=1\n")
+	outside := filepath.Join(enginetest.TempDir(t), "o.env")
+	os.WriteFile(outside, []byte("SECRET=outside-value\n"), 0o600)
+	write(t, dir, "compose.yaml", "services:\n  a:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    volumes: [\"./data:/data\"]\n")
+	if err := strict.Sync(ctx, app, dir, domain.SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, "compose.yaml", "services:\n  b:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    env_file: [./data/x.env]\n")
+	err = syncPlanting(app, dir, func() {
+		os.Remove(filepath.Join(dir, "data", "x.env"))
+		os.Symlink(outside, filepath.Join(dir, "data", "x.env"))
+	})
+	if !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "changed where a path leads") || strings.Contains(err.Error(), "outside-value") {
+		t.Fatalf("want a refusal of the env_file: %v", err)
+	}
+	noB(app)
+
+	// a Sync that fails after it stopped one starts it again (M2-11)
+	app = testApp(t, strict)
+	dir = enginetest.TempDir(t)
+	os.MkdirAll(filepath.Join(dir, "data", "x"), 0o755)
+	write(t, dir, "compose.yaml", "services:\n  a:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    volumes: [\"./data:/data\"]\n")
+	if err := strict.Sync(ctx, app, dir, domain.SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, "compose.yaml", "services:\n  m:\n    image: busybox\n    command: [\"false\"]\n"+
+		"  a:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    volumes: [\"./data/x:/x\"]\n"+
+		"    depends_on: {m: {condition: service_completed_successfully}}\n")
+	if err := strict.Sync(ctx, app, dir, domain.SyncOptions{}); err == nil {
+		t.Fatal("want the migration's failure")
+	}
+	if !running(app, "a") {
+		t.Error("a failed Sync left the app stopped")
+	}
+
+	// a Revision refused while one writes its folder: nothing stops, the refusal told as it is
+	write(t, dir, "compose.yaml", "services:\n  a:\n    image: busybox\n    privileged: true\n")
+	if err := strict.Sync(ctx, app, dir, domain.SyncOptions{}); !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "privileged") ||
+		strings.Contains(err.Error(), "changed where a path leads") {
+		t.Fatalf("want the refusal: %v", err)
+	}
+	if !running(app, "a") {
+		t.Error("a refused Sync left the app stopped")
+	}
+
+	// the writer stopped first changes what the project mounts as it stops: the one writing that stops too, before
+	// Compose mounts it
+	app = testApp(t, strict)
+	dir = enginetest.TempDir(t)
+	for _, d := range []string{"data", "s/x", "t/x"} { // x made here: an engine's user isn't the test's on CI
+		os.MkdirAll(filepath.Join(dir, d), 0o755)
+	}
+	write(t, dir, "data/e.env", "D=./t\n")
+	if err := errors.Join(os.Chmod(filepath.Join(dir, "data"), 0o777), os.Chmod(filepath.Join(dir, "data", "e.env"), 0o666)); err != nil { // b writes it
+		t.Fatal(err)
+	}
+	write(t, dir, "compose.yaml", "services:\n  a:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    volumes: [\"./s:/s\"]\n"+
+		"  b:\n    image: busybox\n"+
+		"    command: [\"sh\", \"-c\", \"trap 'echo D=./s > /data/e.env; exit 0' TERM; while true; do sleep 1; done\"]\n"+
+		"    volumes: [\"./data:/data\"]\n")
+	if err := strict.Sync(ctx, app, dir, domain.SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, "inc.yaml", "services:\n  c:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    volumes: [\"${D}/x:/host:ro\"]\n")
+	write(t, dir, "compose.yaml", "include: [{path: inc.yaml, env_file: data/e.env}]\n")
+	var logs bytes.Buffer
+	strict.cfg.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	t.Cleanup(func() { strict.cfg.Log = slog.Default() })
+	if err := strict.Sync(ctx, app, dir, domain.SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(logs.String(), app.Name+"-b-1") || !strings.Contains(logs.String(), app.Name+"-a-1") {
+		t.Errorf("want both writers stopped before Compose mounted:\n%s", logs.String())
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "data", "e.env")); string(b) != "D=./s\n" {
+		t.Errorf("b didn't change what the project mounts: %q", b)
+	}
+	e := newTestEngine(t)
+
+	// a service that bound its whole folder writable binds one file of it now: its old container stops first
+	app = testApp(t, e)
+	dir = enginetest.TempDir(t)
+	write(t, dir, "config.yaml", "a: 1\n")
+	// a container that writes elsewhere, or nothing of the Host's, is left running
+	keep := "  c:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n" +
+		"    volumes: [\"" + enginetest.TempDir(t) + ":/o\", \"/etc/hosts:/h:ro\", \"cache:/c\", {type: tmpfs, target: /t}]\nvolumes:\n  cache: {}\n"
+	write(t, dir, "compose.yaml", "services:\n  a:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n"+
+		"    volumes: [\"./:/app\"]\n"+keep)
+	if err := e.Sync(ctx, app, dir, domain.SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, "compose.yaml", "services:\n  a:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    volumes: [\"./config.yaml:/app/config.yaml:ro\"]\n"+keep)
+	if err := e.Sync(ctx, app, dir, domain.SyncOptions{}); err != nil {
+		t.Fatalf("a redeploy binding less of its folder: %v", err)
+	}
+}
+
+// C4: what Compose streams while it deploys tells no value of .env, as the Sync's error doesn't.
+func TestProgressRedacted(t *testing.T) {
+	ctx := context.Background()
+	e := newTestEngine(t)
+	app := testApp(t, e)
+	dir := enginetest.TempDir(t)
+	write(t, dir, ".env", "IMG=omegacd-it-hunter2-none\n")
+	write(t, dir, "compose.yaml", "services:\n  web:\n    image: ${IMG}\n")
+	var events []string
+	err := e.Sync(ctx, app, dir, domain.SyncOptions{Progress: func(ev domain.ProgressEvent) {
+		events = append(events, ev.Resource+" "+ev.Status+" "+ev.Text)
+	}})
+	all := strings.Join(events, "\n")
+	if err == nil || strings.Contains(err.Error(), "hunter2") || strings.Contains(all, "hunter2") || !strings.Contains(all, "${IMG}") {
+		t.Fatalf("a .env value told: %v\n%s", err, all)
 	}
 }

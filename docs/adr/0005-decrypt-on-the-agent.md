@@ -13,3 +13,8 @@ An Agent generates its own age Host Key and decrypts Encrypted Secrets in memory
 ## Amended (2026-12-23, M7-05)
 
 "A compromised Control Plane can't read any secret" holds for its own data only: it keeps no key that decrypts one. It decides what every Agent deploys, so it can deploy a container that reads a Host's Host Key, on any engine (Q546). [SECURITY.md](../../SECURITY.md#the-security-model) says so; issue [#217](https://github.com/obleey/omegacd/issues/217) narrows it.
+
+## Amended (2026-12-27, #217)
+
+An Application gets of its Host only what that Host's own settings allow it (`agent.allow`, Q568); the Agent's state
+dir never. A compromised Control Plane deploys within that.

@@ -51,9 +51,9 @@ func TestLoadFailures(t *testing.T) {
 	ctx := t.Context()
 	app := domain.Application{Name: "p"}
 	for want, files := range map[string]map[string]string{
-		`config "c:"`:               {"compose.yaml": "services:\n  a:\n    image: x\n    configs: [c]\nconfigs:\n  c:\n    file: ./nope.txt\n"},
-		`secret "c:/run/secrets/c"`: {"compose.yaml": "services:\n  a:\n    image: x\n    secrets: [c]\nsecrets:\n  c:\n    file: ./nope.txt\n"},
-		"unterminated quoted value": {"compose.yaml": "services:\n  a:\n    image: x\n", ".env": "A='unterminated\n"},
+		`config "c:"`:                     {"compose.yaml": "services:\n  a:\n    image: x\n    configs: [c]\nconfigs:\n  c:\n    file: ./nope.txt\n"},
+		`secret "c:/run/secrets/c"`:       {"compose.yaml": "services:\n  a:\n    image: x\n    secrets: [c]\nsecrets:\n  c:\n    file: ./nope.txt\n"},
+		".env doesn't parse as KEY=value": {"compose.yaml": "services:\n  a:\n    image: x\n", ".env": "A='unterminated\n"},
 	} {
 		dir := project(t, files)
 		if err := e.Validate(ctx, app, dir); err == nil || !strings.Contains(err.Error(), want) {
