@@ -16,8 +16,8 @@ var (
 )
 
 // Plain reports whether key=value, as written in a compose file or an env file, looks like a secret written out
-// literally: a secret-like name (not a *_FILE or *_PATH path), a real value (not empty or a flag), and no $ (${VAR}
-// filled in from elsewhere, or a template the app fills in itself).
+// literally: a secret-like name (not a *_FILE or *_PATH path) or a URL holding a password, a real value (not empty or
+// a flag), and no $ (${VAR} filled in from elsewhere, or a template the app fills in itself).
 func Plain(key, value string) bool {
 	return Literal(key, value) && !strings.Contains(value, "$")
 }
@@ -25,5 +25,6 @@ func Plain(key, value string) bool {
 // Literal is Plain for a value already read, nothing left to fill in: single-quoted, or parsed from an env file.
 func Literal(key, value string) bool {
 	key, value = strings.TrimSpace(key), strings.TrimSpace(value)
-	return secretName.MatchString(key) && !pathName.MatchString(key) && !flagValue.MatchString(value)
+	named := secretName.MatchString(key) && !shellDir.MatchString(key) && !pathName.MatchString(key)
+	return (named || urlPass.MatchString(value)) && !flagValue.MatchString(value)
 }
