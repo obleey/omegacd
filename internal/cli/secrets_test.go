@@ -51,7 +51,7 @@ func TestSecretsInitAndRekey(t *testing.T) {
 	oldHost, host, ana := newIdentity(t), newIdentity(t), newIdentity(t)
 	repo := gitRepo(t)
 	srv := keysAPI(t, oldHost.Recipient().String(), ana.Recipient().String())
-	r := run(t, srv, nil, "", "secrets", "init", "--host", "web", "--path", "/extra/")
+	r := run(t, srv, nil, "", "secrets", "init", "--host", "web", "--path", "/extra/", "--accept-keys", oldHost.Recipient().String()+","+ana.Recipient().String())
 	if r.code != 0 || r.stdout != `^apps/shop/.*\.sops\.  Host web, ana`+"\n"+`^.*\.sops\.  Host web, ana`+"\n"+`^extra/.*\.sops\.  Host web, ana`+"\n" ||
 		!strings.Contains(r.stderr, "Wrote 3 rule(s) for Host web") {
 		t.Fatalf("%+v", r)
@@ -74,7 +74,7 @@ func TestSecretsInitAndRekey(t *testing.T) {
 	os.WriteFile(keys, []byte(ana.String()+"\n"), 0o600)
 	t.Setenv("SOPS_AGE_KEY_FILE", keys)
 	t.Setenv("SOPS_AGE_KEY", "")
-	r = run(t, srv, nil, "", "secrets", "rekey")
+	r = run(t, srv, nil, "", "secrets", "rekey", "--accept-keys", host.Recipient().String())
 	if r.code != 0 || r.stdout != "rekeyed     apps/shop/.sops.env\n" || !strings.Contains(r.stderr, "Rekeyed 1 file(s)") {
 		t.Fatalf("rekey: %+v", r)
 	}
@@ -104,7 +104,7 @@ func TestSecretsSecondSource(t *testing.T) {
 	t.Cleanup(func() { delete(secrets.Sources, "dummy") })
 	gitRepo(t)
 	srv := keysAPI(t, newIdentity(t).Recipient().String(), newIdentity(t).Recipient().String())
-	if r := run(t, srv, nil, "", "secrets", "init", "--host", "other", "--source", "dummy"); r.code != 0 || len(d.written) != 1 ||
+	if r := runCLI(t, srv, nil, "y\n", tty, "secrets", "init", "--host", "other", "--source", "dummy"); r.code != 0 || len(d.written) != 1 ||
 		d.written[0].Path != `^apps/cache/.*\.sops\.` || len(d.written[0].Recipients) != 3 {
 		t.Fatalf("%+v %+v", r, d.written)
 	}
@@ -165,7 +165,7 @@ func TestSecretsRefused(t *testing.T) {
 	os.WriteFile(filepath.Join(repo, "a.sops.env"), []byte("not sops\n"), 0o644)
 	os.MkdirAll(filepath.Join(repo, "a"), 0o755)
 	os.WriteFile(filepath.Join(repo, "a", "b.sops.env"), []byte("not sops\n"), 0o644)
-	if r := run(t, url, nil, "", "secrets", "rekey"); r.code != 1 || !strings.Contains(r.stderr, "a/b.sops.env") {
+	if r := runCLI(t, url, nil, "y\n", tty, "secrets", "rekey"); r.code != 1 || !strings.Contains(r.stderr, "a/b.sops.env") {
 		t.Errorf("a file that isn't SOPS: %+v", r)
 	}
 
@@ -173,8 +173,11 @@ func TestSecretsRefused(t *testing.T) {
 		os.Remove(filepath.Join(repo, "a.sops.env"))
 		os.RemoveAll(filepath.Join(repo, "a"))
 		os.Chmod(filepath.Join(repo, ".sops.yaml"), 0o444)
-		if r := run(t, url, nil, "", "secrets", "rekey"); r.code != 1 || !strings.Contains(r.stderr, "permission denied") {
+		if r := runCLI(t, url, nil, "y\n", tty, "secrets", "rekey"); r.code != 1 || !strings.Contains(r.stderr, "permission denied") {
 			t.Errorf("a .sops.yaml it can't write: %+v", r)
+		}
+		if r := runCLI(t, url, nil, "y\n", tty, "secrets", "init", "--host", "web"); r.code != 1 || !strings.Contains(r.stderr, "permission denied") {
+			t.Errorf("init, a .sops.yaml it can't write: %+v", r)
 		}
 	}
 
@@ -240,5 +243,68 @@ func TestSecretsKeys(t *testing.T) {
 		if r := run(t, broken, nil, "", args...); r.code != 1 || !strings.Contains(r.stderr, "not found") {
 			t.Errorf("%v: %+v", args, r)
 		}
+	}
+}
+
+// tty is a person at a terminal.
+func tty(c *CLI) { c.StdinTTY = true }
+
+// Q555: a key the server serves that .sops.yaml doesn't list for its Host yet is written only once a person accepted
+// it, at a terminal or by --accept-keys; one it lists already needs nothing; one dropped is said.
+func TestSecretsKeysApproved(t *testing.T) {
+	anaID := newIdentity(t)
+	host, ana, served := newIdentity(t).Recipient().String(), anaID.Recipient().String(), newIdentity(t).Recipient().String()
+	t.Setenv("SOPS_AGE_KEY", anaID.String())
+	t.Setenv("SOPS_AGE_KEY_FILE", "")
+	repo := gitRepo(t)
+	srv := keysAPI(t, host, ana)
+	r := run(t, srv, nil, "", "secrets", "init", "--host", "web")
+	if _, err := os.Stat(filepath.Join(repo, ".sops.yaml")); r.code != 1 || err == nil || !strings.Contains(r.stderr, "Host web  "+host+"  Host web") ||
+		!strings.Contains(r.stderr, "Host web  "+ana+"  ana") || !strings.Contains(r.stderr, "2 key(s) not accepted: once you checked each, pass --accept-keys ") {
+		t.Fatalf("without a terminal: %+v %v", r, err)
+	}
+	if r := run(t, srv, nil, "", "secrets", "init", "--host", "web", "--accept-keys", host); r.code != 1 || !strings.Contains(r.stderr, "--accept-keys "+ana) {
+		t.Fatalf("one accepted: %+v", r)
+	}
+	if r := runCLI(t, srv, nil, "n\n", tty, "secrets", "init", "--host", "web"); r.code != 1 || !strings.Contains(r.stderr, "Encrypt for them? [y/N] error: nothing written") {
+		t.Fatalf("declined: %+v", r)
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".sops.yaml")); err == nil {
+		t.Fatal("written though declined")
+	}
+	if r := runCLI(t, srv, nil, "y\n", tty, "secrets", "init", "--host", "web"); r.code != 0 {
+		t.Fatalf("accepted: %+v", r)
+	}
+	if r := run(t, srv, nil, "", "secrets", "init", "--host", "web"); r.code != 0 || strings.Contains(r.stderr, "doesn't list") {
+		t.Fatalf("keys .sops.yaml lists already: %+v", r)
+	}
+
+	// the server serves another Host Key for web: the rekey shows it, and the one it replaces
+	srv = keysAPI(t, served, ana)
+	r = run(t, srv, nil, "", "secrets", "rekey")
+	if b, _ := os.ReadFile(filepath.Join(repo, ".sops.yaml")); r.code != 1 || strings.Contains(string(b), served) ||
+		!strings.Contains(r.stderr, "No longer encrypted for:\n  Host web  "+host+"\n") || !strings.Contains(r.stderr, "--accept-keys "+served) {
+		t.Fatalf("rekey: %+v\n%s", r, b)
+	}
+	if r := run(t, srv, nil, "", "secrets", "rekey", "--accept-keys", served); r.code != 0 {
+		t.Fatalf("rekey accepted: %+v", r)
+	}
+
+	// import encrypts on the Agent and its answer comes back through the server: asked before it is sent
+	_, imp := newAPI(t, map[string]any{"GET /api/settings/hosts": []domain.HostView{{Host: domain.Host{Name: "vps", AgeRecipient: host}}},
+		"GET /api/settings/encryption-keys":   []domain.EncryptionKey{{Name: "ana", Recipient: ana, AllHosts: true}},
+		"POST /api/settings/hosts/vps/import": fakeAgent(importHost{})})
+	if r := run(t, imp, nil, "", "import", "--host", "vps", "--dry-run"); r.code != 1 || !strings.Contains(r.stderr, "2 key(s) not accepted") {
+		t.Fatalf("import: %+v", r)
+	}
+	if r := runCLI(t, imp, nil, "y\n", tty, "import", "--host", "vps"); r.code != 0 {
+		t.Fatalf("import accepted: %+v", r)
+	}
+	if r := run(t, imp, nil, "", "import", "--host", "vps", "--dry-run"); r.code != 0 {
+		t.Fatalf("import, keys .sops.yaml lists: %+v", r)
+	}
+	os.WriteFile(filepath.Join(repo, ".sops.yaml"), []byte("- not a mapping\n"), 0o644)
+	if r := run(t, imp, nil, "", "import", "--host", "vps"); r.code != 1 || !strings.Contains(r.stderr, "not a mapping") {
+		t.Fatalf("import, a .sops.yaml it can't read: %+v", r)
 	}
 }

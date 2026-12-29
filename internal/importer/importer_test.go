@@ -155,6 +155,9 @@ func run(t *testing.T, h Host, o opts) (string, error) {
 			req.Refuse = err.Error()
 		}
 		req.Recipients = r
+		if len(r) > 0 && !slices.Contains(r, "not a recipient") { // the person importing, whose key import re-encrypts with
+			req.Recipients = append(slices.Clone(r), person(t))
+		}
 	}
 	defined, err := ExistingNames(filepath.Join(o.Repo, "platform", "apps.yaml"))
 	if err != nil {
@@ -462,4 +465,13 @@ func TestSetEnv(t *testing.T) {
 			t.Errorf("setEnv(%q) = %q, want %q", in, got, want)
 		}
 	}
+}
+
+// person is the key of the person running import, where sops reads it: import gives each secret a new data key with it.
+func person(t *testing.T) string {
+	t.Helper()
+	id, _ := age.GenerateX25519Identity()
+	t.Setenv("SOPS_AGE_KEY", id.String())
+	t.Setenv("SOPS_AGE_KEY_FILE", "")
+	return id.Recipient().String()
 }

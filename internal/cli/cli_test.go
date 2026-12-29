@@ -551,13 +551,15 @@ func gitRepo(t *testing.T) string {
 
 func TestImport(t *testing.T) {
 	id, person := newIdentity(t), newIdentity(t)
+	t.Setenv("SOPS_AGE_KEY", person.String()) // import gives each secret a new data key with it
+	t.Setenv("SOPS_AGE_KEY_FILE", "")
 	_, srv := newAPI(t, map[string]any{"GET /api/settings/hosts": []domain.HostView{
 		{Host: domain.Host{Name: "edge", AgeRecipient: "age1edge"}},
 		{Host: domain.Host{Name: "vps", AgeRecipient: id.Recipient().String()}},
 	}, "GET /api/settings/encryption-keys": []domain.EncryptionKey{{Name: "ana", Recipient: person.Recipient().String(), AllHosts: true}},
 		"POST /api/settings/hosts/vps/import": fakeAgent(importHost{})})
 	repo := gitRepo(t)
-	r := run(t, srv, nil, "", "import", "--host", "vps")
+	r := run(t, srv, nil, "", "import", "--host", "vps", "--accept-keys", id.Recipient().String(), "--accept-keys", person.Recipient().String())
 	if r.code != 0 {
 		t.Fatalf("%+v", r)
 	}
@@ -595,7 +597,7 @@ func TestImportRepoURLFromDefinitions(t *testing.T) {
 	exec.Command("git", "-C", repo, "remote", "set-url", "origin", "https://github.com/acme/server").Run()
 	os.MkdirAll(filepath.Join(repo, "platform"), 0o755)
 	os.WriteFile(filepath.Join(repo, "platform/apps.yaml"), []byte("name: web\nrepoURL: git@github.com:acme/server.git\npath: apps/web\nhost: vps\n"), 0o644)
-	r := run(t, srv, nil, "", "import", "--host", "vps", "--host-only")
+	r := run(t, srv, nil, "", "import", "--host", "vps", "--host-only", "--accept-keys", id.Recipient().String())
 	defs, _ := os.ReadFile(filepath.Join(repo, "platform/apps.yaml"))
 	if r.code != 0 || strings.Count(string(defs), "repoURL: git@github.com:acme/server.git") != 2 ||
 		!strings.Contains(r.stderr, "the origin remote is https://github.com/acme/server, but apps.yaml's definitions use git@github.com:acme/server.git: took git@github.com:acme/server.git") {
@@ -631,12 +633,13 @@ func TestImportRecipientFlagAndErrors(t *testing.T) {
 		srv  bool
 		want string
 	}{
-		{[]string{"import", "--host", "vps", "--ssh", "root@vps"}, false, "-ssh"},   // no SSH path (Q47)
-		{[]string{"import"}, false, "import needs --host NAME"},                     // no default Host (Q104)
-		{[]string{"import", "--host", "edge"}, false, "run omegacd login"},          // the Agent is reached through OmegaCD (Q321)
-		{[]string{"import", "--host", "nope"}, true, "Host nope is not in OmegaCD"}, // unknown Host on the server
-		{[]string{"import", "--host", "new"}, true, "Host new has no Host Key yet"}, // invited, its Agent not enrolled
-		{[]string{"import", "--host", "solo"}, true, "or pass --host-only"},         // a stack with secrets nobody could open again (Q201, Q320)
+		{[]string{"import", "--host", "vps", "--ssh", "root@vps"}, false, "-ssh"}, // no SSH path (Q47)
+		{[]string{"import"}, false, "import needs --host NAME"},                   // no default Host (Q104)
+		{[]string{"import", "--host", "vps", "--host-only", "--recipient", id.Recipient().String()}, false, "--host-only and --recipient: pass one"},
+		{[]string{"import", "--host", "edge"}, false, "run omegacd login"},                                            // the Agent is reached through OmegaCD (Q321)
+		{[]string{"import", "--host", "nope"}, true, "Host nope is not in OmegaCD"},                                   // unknown Host on the server
+		{[]string{"import", "--host", "new"}, true, "Host new has no Host Key yet"},                                   // invited, its Agent not enrolled
+		{[]string{"import", "--host", "solo", "--accept-keys", id.Recipient().String()}, true, "or pass --host-only"}, // a stack with secrets nobody could open again (Q201, Q320)
 	} {
 		var s *httptest.Server
 		if c.srv {
@@ -647,8 +650,17 @@ func TestImportRecipientFlagAndErrors(t *testing.T) {
 			t.Errorf("%v: %+v, want %q", c.args, r, c.want)
 		}
 	}
-	if r := run(t, srv, nil, "", "import", "--host", "solo", "--host-only", "--dry-run"); r.code != 0 {
+	if r := run(t, srv, nil, "", "import", "--host", "solo", "--host-only", "--dry-run", "--accept-keys", id.Recipient().String()); r.code != 0 {
 		t.Errorf("--host-only: %+v", r)
+	}
+	// the repository giving the Host a key more than the one OmegaCD gives: --host-only refused
+	other, _ := age.GenerateX25519Identity()
+	if err := (secrets.SOPS{}).WriteRules(repo, []secrets.Rule{{Host: "solo", Recipients: []string{id.Recipient().String(), other.Recipient().String()}}}); err != nil {
+		t.Fatal(err)
+	}
+	if r := run(t, srv, nil, "", "import", "--host", "solo", "--host-only", "--dry-run"); r.code == 0 ||
+		!strings.Contains(r.stderr, "--host-only: .sops.yaml lists more keys for Host solo than the one your OmegaCD gives") {
+		t.Errorf("--host-only, a key more in .sops.yaml: %+v", r)
 	}
 	t.Chdir(t.TempDir()) // not a Git checkout
 	if r := run(t, srv, nil, "", "import", "--host", "edge", "--recipient", id.Recipient().String()); r.code == 0 || !strings.Contains(r.stderr, "inside your Git repository") {

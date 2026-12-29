@@ -497,7 +497,7 @@ func runAgent(log *slog.Logger) error {
 	ag := agent.New(db, cache, work, secrets, eng, log.With("component", "agent"))
 	ag.AllowImport = cfg.Import
 	if cfg.Import {
-		log.Warn("import allowed: remove OMEGACD_AGENT_IMPORT once this Host's stacks are imported")
+		log.Warn("import allowed: the Control Plane can read this Host's stacks and their secrets; remove OMEGACD_AGENT_IMPORT once they are imported")
 	}
 	ag.AllowAdopt = cfg.Adopt
 	if cfg.Adopt {
