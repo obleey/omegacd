@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"gopkg.in/yaml.v3"
 
@@ -45,11 +46,14 @@ func Files(dir string, files []string) (envs, read []string, err error) {
 		if !slices.Contains(bases, filepath.Dir(f)) {
 			bases = append(bases, filepath.Dir(f))
 		}
-		r, err := os.Open(f)
+		r, err := os.OpenFile(f, os.O_RDONLY|syscall.O_NONBLOCK, 0) // a FIFO doesn't hold it
 		if err != nil {
 			return fmt.Errorf("%w: %v", domain.ErrInvalid, err)
 		}
 		defer r.Close()
+		if fi, err := r.Stat(); err != nil || !fi.Mode().IsRegular() {
+			return notRegular(f)
+		}
 		var composeFiles []string
 		for dec := yaml.NewDecoder(r); ; {
 			var y struct {
@@ -133,6 +137,19 @@ func Files(dir string, files []string) (envs, read []string, err error) {
 	}
 
 	return envList(), compose(), nil
+}
+
+// Regular refuses p when it is there and isn't a regular file (Q572): compose opening a FIFO waits for its writer,
+// the Sync for good, holding the Agent.
+func Regular(p string) error {
+	if fi, err := os.Stat(p); err == nil && !fi.Mode().IsRegular() {
+		return notRegular(p)
+	}
+	return nil
+}
+
+func notRegular(p string) error {
+	return fmt.Errorf("%w: %s is not a regular file, which is all compose reads: make it one", domain.ErrInvalid, p)
 }
 
 // candidates is p resolved against each base, or p when it is absolute.

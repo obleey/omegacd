@@ -15,6 +15,7 @@ import (
 	"github.com/compose-spec/compose-go/v2/types"
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/docker/compose/v5/pkg/api"
+	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 	"gopkg.in/yaml.v3"
 
@@ -27,6 +28,7 @@ import (
 // The refusal names every use and the entry that would allow them all; some things no entry allows.
 func (e *Engine) checkPolicy(ctx context.Context, app string, p *types.Project, dir string) error {
 	c := e.newPolicy(app, infolder.Physical(dir))
+	c.services = p.Services
 	for _, name := range slices.Sorted(maps.Keys(p.Services)) {
 		s, who := p.Services[name], fmt.Sprintf("service %q", name)
 		c.unknown(who, reflect.ValueOf(s))
@@ -60,9 +62,13 @@ func (e *Engine) checkPolicy(ctx context.Context, app string, p *types.Project, 
 				c.bind(who, dev, false)
 			}
 		case opts["type"] == "tmpfs" && opts["device"] == "tmpfs":
-		default: // a disk, a network share or an overlay of the Host's: by the volume's name
+		case v.Driver != "" && v.Driver != "local", netShare(opts["type"], o): // a plugin's options, or a share: by the volume's name
 			c.use(who, "the volume "+v.Name+", mounting "+cmp.Or(opts["device"], opts["type"]),
 				func(a domain.Allow) bool { return slices.Contains(a.Volumes, v.Name) }, mount)
+		default: // a disk or a filesystem of the Host's (an overlay of any folder): its name and privileged (Q572)
+			c.use(who, "the volume "+v.Name+", mounting "+cmp.Or(opts["device"], opts["type"])+", a disk or filesystem of the Host's: "+
+				"privileged too", func(a domain.Allow) bool { return a.Privileged && slices.Contains(a.Volumes, v.Name) },
+				func() { mount(); c.need.Privileged = true })
 		}
 		if bool(v.External) || v.Name != p.Name+"_"+name || v.Driver != "" && v.Driver != "local" {
 			c.use(who, "the volume "+v.Name+", outside the project or of driver "+cmp.Or(v.Driver, "local"),
@@ -85,6 +91,15 @@ func (e *Engine) checkPolicy(ctx context.Context, app string, p *types.Project, 
 		return nil
 	}
 	return c.refusal()
+}
+
+// netShare is whether a local volume's options mount a network share, nfs or cifs, with no folder of the Host's as
+// an overlay's layer.
+func netShare(typ string, o []string) bool {
+	return slices.Contains([]string{"nfs", "nfs4", "cifs", "smb3"}, typ) && !slices.ContainsFunc(o, func(o string) bool {
+		k, _, _ := strings.Cut(o, "=")
+		return slices.Contains([]string{"lowerdir", "upperdir", "workdir"}, k)
+	})
 }
 
 // refusal names every use no entry allows and the entry that would allow them all.
@@ -172,6 +187,7 @@ func (e *Engine) owned(ctx context.Context, app string, p *types.Project, dir st
 type policy struct {
 	e                    *Engine
 	app, dir             string
+	services             types.Services // the project's: a network_mode of service: names one
 	have                 []domain.Allow
 	need                 domain.Allow
 	uses, never, allowed []string
@@ -220,24 +236,11 @@ func (e *Engine) stopWriters(ctx context.Context, project string, writes func(fo
 	}
 	var stopped []string
 	for _, ct := range ctrs.Items {
-		for _, m := range ct.Mounts {
-			if !m.RW {
-				continue
-			}
-			src := m.Source
-			if string(m.Type) == "volume" { // a volume binding a folder is told by its mount point, not the folder
-				res, err := cl.VolumeInspect(ctx, m.Name, client.VolumeInspectOptions{})
-				if err != nil {
-					return stopped, fmt.Errorf("inspect volume %s: %w", m.Name, err)
-				}
-				if !slices.ContainsFunc(strings.Split(res.Volume.Options["o"], ","), func(o string) bool { return o == "bind" || o == "rbind" }) {
-					continue
-				}
-				src = res.Volume.Options["device"]
-			} else if string(m.Type) != "bind" {
-				continue
-			}
-			w := infolder.Physical(src)
+		folders, err := e.rwFolders(ctx, ct)
+		if err != nil {
+			return stopped, err
+		}
+		for _, w := range folders {
 			if !writes(w) {
 				continue
 			}
@@ -254,6 +257,64 @@ func (e *Engine) stopWriters(ctx context.Context, project string, writes func(fo
 		e.cfg.Log.DebugContext(ctx, "no container of the project writes what the Revision reads or mounts", "project", project)
 	}
 	return stopped, nil
+}
+
+// rwFolders is every folder of the Host's ct can write: its writable binds, its volumes binding a folder.
+func (e *Engine) rwFolders(ctx context.Context, ct container.Summary) ([]string, error) {
+	var folders []string
+	for _, m := range ct.Mounts {
+		if !m.RW {
+			continue
+		}
+		src := m.Source
+		if string(m.Type) == "volume" { // a volume binding a folder is told by its mount point, not the folder
+			res, err := e.hc.cli.Client().VolumeInspect(ctx, m.Name, client.VolumeInspectOptions{})
+			if err != nil {
+				return nil, fmt.Errorf("inspect volume %s: %w", m.Name, err)
+			}
+			if !slices.ContainsFunc(strings.Split(res.Volume.Options["o"], ","), func(o string) bool { return o == "bind" || o == "rbind" }) {
+				continue
+			}
+			src = res.Volume.Options["device"]
+		} else if string(m.Type) != "bind" {
+			continue
+		}
+		folders = append(folders, infolder.Physical(src))
+	}
+	return folders, nil
+}
+
+// othersWrite refuses what project mounts or reads through a folder a running container of another project can write,
+// unless that folder holds the Application's own (an Agent in a container binds its work dir; no Application may):
+// the Sync stops only its own project's writers, so another's could swap a link there between the check and the
+// mount (Q572). Nested folders the Host allows two Applications are refused so, naming the other project.
+func (e *Engine) othersWrite(ctx context.Context, project, dir string, writes func(folder string) bool) error {
+	ctrs, err := e.hc.cli.Client().ContainerList(ctx, client.ContainerListOptions{}) // running, paused, restarting
+	if err != nil {
+		return fmt.Errorf("list containers: %w", err)
+	}
+	c := e.newPolicy(project, infolder.Physical(dir))
+	for _, ct := range ctrs.Items {
+		if ct.Labels[api.ProjectLabel] == project {
+			continue
+		}
+		folders, err := e.rwFolders(ctx, ct)
+		if err != nil {
+			return err
+		}
+		for _, w := range folders {
+			if writes(w) && !infolder.Within(c.dir, w) {
+				c.never = append(c.never, fmt.Sprintf("%s, which container %s of project %s can write, holds a path the project mounts or reads: "+
+					"no setting allows it; don't nest a folder the Host allows one Application in one another binds writable", w, canonicalName(ct),
+					cmp.Or(ct.Labels[api.ProjectLabel], "none")))
+			}
+		}
+	}
+	if len(c.never) == 0 {
+		e.cfg.Log.DebugContext(ctx, "no container of another project writes what the Revision reads or mounts", "project", project)
+		return nil
+	}
+	return c.refusal()
 }
 
 // through reports whether a folder holds one that resolving a path of p's reads, or a file compose read for it:
@@ -330,6 +391,13 @@ func projectPaths(p *types.Project) []bindUse {
 					paths = append(paths, bindUse{fmt.Sprintf("service %q", name), infolder.Physical(v.Source), filepath.Clean(v.Source), !v.ReadOnly})
 				}
 			}
+			// compose reads them before the Sync stops a writer: one a container writes may block the load (Q572)
+			for _, f := range sp.EnvFiles {
+				paths = append(paths, bindUse{fmt.Sprintf("service %q env_file", name), infolder.Physical(f.Path), filepath.Clean(f.Path), false})
+			}
+			for _, f := range sp.LabelFiles {
+				paths = append(paths, bindUse{fmt.Sprintf("service %q label_file", name), infolder.Physical(f), filepath.Clean(f), false})
+			}
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(p.Volumes)) {
@@ -379,9 +447,10 @@ func (c *policy) add(list *[]string, v string) func() {
 	}
 }
 
-// safeOpt is the security_opt that keeps a container confined: anything else (another SELinux type, user or role,
-// seccomp or AppArmor off or a profile of the project's, masked paths or cgroups opened) is privileged's to allow.
-var safeOpt = regexp.MustCompile(`^(no-new-privileges([:=]true)?|label[:=]level:.*|apparmor[:=].+)$`)
+// safeOpt is the security_opt that keeps a container confined as the runtime does: anything else (an SELinux label,
+// seccomp or AppArmor off or another profile, the Host's or the project's, masked paths or cgroups opened) is
+// privileged's to allow (Q572).
+var safeOpt = regexp.MustCompile(`^(no-new-privileges([:=]true)?|apparmor[:=](docker-default|containers-default-[0-9.]+))$`)
 
 // spec checks a container's specification: a service's, or a pre_start hook's.
 func (c *policy) spec(who string, s types.ContainerSpec) {
@@ -396,7 +465,7 @@ func (c *policy) spec(who string, s types.ContainerSpec) {
 	if s.Privileged || s.Runtime != "" || s.CgroupParent != "" || slices.ContainsFunc(s.SecurityOpt, func(o string) bool {
 		return !safeOpt.MatchString(o) || strings.Contains(o, "unconfined")
 	}) {
-		c.use(who, "privileged, another runtime or cgroup parent, or confinement off", privileged, func() { c.need.Privileged = true })
+		c.use(who, "privileged, another runtime or cgroup parent, or confinement off or changed", privileged, func() { c.need.Privileged = true })
 	}
 	for _, o := range s.SecurityOpt {
 		if f, ok := strings.CutPrefix(strings.Replace(o, ":", "=", 1), "seccomp="); ok && f != "unconfined" {
@@ -427,15 +496,29 @@ func (c *policy) spec(who string, s types.ContainerSpec) {
 	if len(s.Gpus) > 0 {
 		c.device(who, "gpus", "gpu")
 	}
-	for _, ns := range [][2]string{{"pid", s.Pid}, {"ipc", s.Ipc}, {"uts", s.Uts}, {"userns", s.UserNSMode}, {"cgroup", s.Cgroup}} {
+	namespaces := [][2]string{{"network", s.NetworkMode}, {"pid", s.Pid}, {"ipc", s.Ipc}, {"uts", s.Uts}, {"userns", s.UserNSMode}, {"cgroup", s.Cgroup}}
+	for _, ns := range namespaces[1:] {
 		if ns[1] == "host" {
 			c.use(who, "the host's "+ns[0]+" namespace", func(a domain.Allow) bool { return slices.Contains(a.HostNamespaces, ns[0]) },
 				c.add(&c.need.HostNamespaces, ns[0]))
 		}
 	}
-	if slices.ContainsFunc([]string{s.NetworkMode, s.Pid, s.Ipc}, func(m string) bool { return strings.HasPrefix(m, "container:") }) ||
+	for _, ns := range namespaces {
+		if strings.HasPrefix(ns[1], "ns:") { // Podman's: a namespace by its path, the Host's or any process's (Q572)
+			c.never = append(c.never, who+": the "+ns[0]+" namespace "+ns[1]+": no setting allows it")
+		}
+	}
+	if slices.ContainsFunc(namespaces, func(ns [2]string) bool { return strings.HasPrefix(ns[1], "container:") }) ||
 		slices.ContainsFunc(s.VolumesFrom, func(v string) bool { return strings.HasPrefix(v, "container:") }) {
 		c.use(who, "another container's namespaces or volumes", func(a domain.Allow) bool { return a.Containers }, func() { c.need.Containers = true })
+	}
+	// a network by its name is the networks entry's, as networks: is: joined, it reaches what is on it (Q572)
+	m := s.NetworkMode
+	svc, isSvc := strings.CutPrefix(m, "service:")
+	if _, ok := c.services[svc]; !(isSvc && ok) && !slices.Contains([]string{"", "none", "host", "bridge", "default"}, m) &&
+		!strings.HasPrefix(m, "container:") && !strings.HasPrefix(m, "ns:") {
+		c.use(who, "network_mode "+m+", a network outside the project", func(a domain.Allow) bool { return slices.Contains(a.Networks, m) },
+			c.add(&c.need.Networks, m))
 	}
 	if s.UseAPISocket {
 		c.use(who, "use_api_socket", func(a domain.Allow) bool { return a.Socket }, func() { c.need.Socket = true })
