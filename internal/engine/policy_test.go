@@ -313,6 +313,16 @@ func TestLoadTellsNoValue(t *testing.T) {
 			}
 		})
 	}
+	// compose tells a ${ it can't fill in with no line, quoting the value: named alone (Q572)
+	for _, file := range []string{".env", "db.env"} {
+		os.Remove(filepath.Join(h.app, ".env"))
+		os.WriteFile(filepath.Join(h.app, "db.env"), []byte("B=2\n"), 0o600)
+		os.WriteFile(filepath.Join(h.app, file), []byte("A=1\nPASSWORD=hunter2${x\n"), 0o600)
+		err := e.Validate(t.Context(), domain.Application{Name: "web"}, h.app)
+		if want := file + " doesn't parse as KEY=value, or a ${…} in it can't be filled in"; err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "hunter2") {
+			t.Fatalf("%s: want %q and nothing of the value: %v", file, want, err)
+		}
+	}
 	os.Remove(filepath.Join(h.app, ".env"))
 	os.WriteFile(filepath.Join(h.app, "db.env"), []byte("B=2\n"), 0o600)
 	os.WriteFile(filepath.Join(h.app, "l.env"), []byte("a=1\nPASS WORD=hunter2\n"), 0o600)

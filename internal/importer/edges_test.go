@@ -156,6 +156,7 @@ configs:
 		"settings.txt": key,
 		"web.env":      "MODE=prod\n",
 		"broken.env":   "A='open\n",
+		"tmpl.env":     "B=s3cret-tmpl${x\n",
 	}, "compose.yaml", "extra.yaml")
 	repo := t.TempDir()
 	report, err := run(t, h, opts{Repo: repo, HostName: "vps", Recipients: recipient(t)})
@@ -249,13 +250,14 @@ func TestNoTempFolder(t *testing.T) {
 	}
 }
 
-// An env file that can't be read as one is encrypted all the same, as it may hold secrets; what the host's Read left out
-// is reported, to be copied by hand.
+// An env file that can't be read as one is encrypted all the same, as it may hold secrets, the report quoting nothing of
+// it (Q572); what the host's Read left out is reported, to be copied by hand.
 func TestUnreadableAndLeftOut(t *testing.T) {
 	h := one("web", map[string]string{
-		"compose.yaml": "services:\n  web:\n    image: x\n    env_file: [broken.env, escaped.env]\n    volumes: [\"./conf:/conf:ro\"]\n",
+		"compose.yaml": "services:\n  web:\n    image: x\n    env_file: [broken.env, escaped.env, tmpl.env]\n    volumes: [\"./conf:/conf:ro\"]\n",
 		"escaped.env":  "DB_PASSWORD=\"hunter2\\$x\"\n", // a $ written as such: a secret all the same
 		"broken.env":   "A='open\n",
+		"tmpl.env":     "B=s3cret-tmpl${x\n",
 		"conf/a.conf":  "a",
 	})
 	h.skipped = []string{"conf/link.conf"}
@@ -264,7 +266,10 @@ func TestUnreadableAndLeftOut(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, report)
 	}
-	for _, want := range []string{"broken.env can't be read as an env file", "broken.env → broken.sops.env", "escaped.env → escaped.sops.env",
+	if strings.Contains(report, "open") || strings.Contains(report, "s3cret") {
+		t.Errorf("the report quotes an env file it can't read:\n%s", report)
+	}
+	for _, want := range []string{"broken.env can't be read as an env file", "tmpl.env can't be read as an env file", "broken.env → broken.sops.env", "escaped.env → escaped.sops.env",
 		"conf/link.conf left out: not a regular file (a symlink?)"} {
 		if !strings.Contains(report, want) {
 			t.Errorf("report lacks %q:\n%s", want, report)

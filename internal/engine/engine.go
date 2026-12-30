@@ -221,8 +221,9 @@ func loadProject(ctx context.Context, app domain.Application, dir string) (*type
 	return p.WithoutUnnecessaryResources(), nil
 }
 
-// dotenvLine is how compose tells a .env or env_file it can't parse: the file, the line, then the line's content.
-var dotenvLine = regexp.MustCompile(`failed to read (.+?): line (\d+)`)
+// dotenvLine is how compose tells a .env or env_file it can't parse: the file, then what the parser says, a line's
+// number first when it has one, and the line's content or a value (an unclosed ${, Q572).
+var dotenvLine = regexp.MustCompile(`failed to read (.+?): (?:line (\d+))?`)
 
 // unquoted is err without what compose quotes of a .env or env_file (C4): the file may be decrypted, so only its name
 // and line go to the Control Plane, and nowhere else.
@@ -232,6 +233,9 @@ func unquoted(app domain.Application, dir string, err error) error {
 		return redacted(app, dir, err)
 	}
 	name, _ := filepath.Rel(dir, m[1]) // inside: what the Agent reads is checked first
+	if m[2] == "" {
+		return fmt.Errorf("%w: %s doesn't parse as KEY=value, or a ${…} in it can't be filled in", domain.ErrInvalid, name)
+	}
 	return fmt.Errorf("%w: %s doesn't parse as KEY=value (line %s)", domain.ErrInvalid, name, m[2])
 }
 
