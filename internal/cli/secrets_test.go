@@ -308,3 +308,35 @@ func TestSecretsKeysApproved(t *testing.T) {
 		t.Fatalf("import, a .sops.yaml it can't read: %+v", r)
 	}
 }
+
+// What the server names a key, a Host or a folder is printed with anything a terminal wouldn't show as such escaped,
+// so the keys a person checks are the ones encrypted for (Q572).
+func TestSecretsKeysShownAsServed(t *testing.T) {
+	host, ana, other := newIdentity(t).Recipient().String(), newIdentity(t).Recipient().String(), newIdentity(t).Recipient().String()
+	repo := gitRepo(t)
+	if r := run(t, keysAPI(t, host, ana), nil, "", "secrets", "init", "--host", "web", "--accept-keys", host+","+ana); r.code != 0 {
+		t.Fatalf("%+v", r)
+	}
+	_, srv := newAPI(t, map[string]any{
+		"GET /api/settings/hosts": []domain.HostView{{Host: domain.Host{Name: "web", AgeRecipient: host}}},
+		"GET /api/settings/encryption-keys": []domain.EncryptionKey{{Name: "ana", Recipient: ana, AllHosts: true},
+			{Name: "\r\x1b[2K", Recipient: other, AllHosts: true}, {Name: "bo\u00a0", Recipient: "age1\u202e", AllHosts: true}},
+		"GET /api/apps": []domain.AppView{{Application: domain.Application{Name: "shop", Host: "web", RepoURL: "https://github.com/acme/server", Path: "apps/\x1b[8mshop"}}},
+	})
+	r := runCLI(t, srv, nil, "n\n", tty, "secrets", "rekey")
+	for _, want := range []string{"  Host web  " + other + `  "\r\x1b[2K"`, `  Host web  "age1\u202e"  "bo\u00a0"`} {
+		if !strings.Contains(r.stderr, want) {
+			t.Errorf("lacks %q: %q", want, r.stderr)
+		}
+	}
+	if r.code != 1 || strings.ContainsAny(r.stderr, "\r\x1b\u202e\u00a0") {
+		t.Fatalf("rekey: %+v", r)
+	}
+	r = run(t, srv, nil, "", "secrets", "init", "--host", "web", "--accept-keys", ana+","+other+",age1\u202e")
+	if want := `"^apps/\x1b\\[8mshop/.*\\.sops\\."  Host web, ana, "\r\x1b[2K", "bo\u00a0"` + "\n"; r.code != 0 || r.stdout != want {
+		t.Fatalf("init: want %q: %+v", want, r)
+	}
+	if b, _ := os.ReadFile(filepath.Join(repo, ".sops.yaml")); !strings.Contains(string(b), other) {
+		t.Fatalf(".sops.yaml:\n%s", b)
+	}
+}
