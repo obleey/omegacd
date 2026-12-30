@@ -6,7 +6,7 @@ An Agent generates its own age Host Key and decrypts Encrypted Secrets in memory
 
 ## Consequences
 
-- A compromised Control Plane can't read any secret; a compromised Host exposes only its own.
+- A compromised Control Plane keeps no key that reads a secret (but see the amendments: what it deploys can); a compromised Host exposes only its own.
 - The UI can't show decrypted values: it shows key names reported by the Agent.
 - Losing a Host's state dir loses its Host Key: re-encrypt that Host's secrets for the new key (documented).
 
@@ -18,3 +18,11 @@ An Agent generates its own age Host Key and decrypts Encrypted Secrets in memory
 
 An Application gets of its Host only what that Host's own settings allow it (`agent.allow`, Q568); the Agent's state
 dir never. A compromised Control Plane deploys within that.
+
+## Amended (2026-12-30, Q572)
+
+Within that is still the Host's secrets. The Agent decrypts them for the Applications it deploys, so a compromised
+Control Plane, or anyone who can write a Repository a Host deploys from, can have that Host's secrets deployed into a
+container of its choosing. Decrypting on the Agent keeps secrets from whoever reads the Control Plane's or the Source
+Server's data, not from whoever decides what is deployed: a Host's secrets are as safe as the Control Plane and the
+Repositories deploying to it. This is the design's limit, accepted; SECURITY.md says so.

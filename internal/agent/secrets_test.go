@@ -203,3 +203,29 @@ func TestHostKey(t *testing.T) {
 		t.Error("a state dir that isn't there")
 	}
 }
+
+// linked stands for a source whose file is swapped, once written, for a link to target outside the folder.
+type linked struct{ target string }
+
+func (l linked) Decrypt(dir string) ([]Decrypted, error) {
+	return []Decrypted{{Path: "x.env"}}, os.Symlink(l.target, filepath.Join(dir, "x.env"))
+}
+
+// The mode and group are set through the folder's root: a link out of it is refused, what it points to unchanged
+// (Q572); a folder gone since is an error.
+func TestDecryptSetsModesInTheFolderOnly(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "host.key")
+	os.WriteFile(outside, []byte("k"), 0o600)
+	for _, group := range []int{-1, os.Getgid()} {
+		_, err := NewSecrets(group, linked{outside}).Decrypt(t.TempDir())
+		if fi, _ := os.Stat(outside); err == nil || fi.Mode().Perm() != 0o600 {
+			t.Fatalf("group %d: %v, the file outside %04o", group, err, fi.Mode().Perm())
+		}
+	}
+	if _, err := NewSecrets(-1, failSource{wrote: "x.env"}).Decrypt(filepath.Join(t.TempDir(), "gone")); err == nil {
+		t.Fatal("a folder that isn't there")
+	}
+	if ds, err := NewSecrets(-1).Decrypt(filepath.Join(t.TempDir(), "gone")); err != nil || len(ds) != 0 {
+		t.Fatalf("nothing decrypted: %v %v", ds, err)
+	}
+}

@@ -86,6 +86,10 @@ printf 'A=1\nPASS WORD=e2e-hush-value\n' > "$REPO/web/.env"
 deploy ""
 check "a .env that doesn't parse is named with its line, its content told nowhere (C4)" \
   'refused ".env doesn'"'"'t parse as KEY=value (line 2)" && ! grep -qF e2e-hush-value "$T/server.log" "$AGENT_LOG" && ! echo "$OUT" | grep -qF e2e-hush-value'
+printf 'A=1\nPASSWORD=e2e-hush-value${x\n' > "$REPO/web/.env"
+deploy ""
+check "a .env with a \${ compose can't fill in is named alone, the value told nowhere (Q572)" \
+  'refused ".env doesn'"'"'t parse as KEY=value, or a" && ! grep -qF e2e-hush-value "$T/server.log" "$AGENT_LOG" && ! echo "$OUT" | grep -qF e2e-hush-value && ! "$BIN" app history $APP -o json | grep -qF e2e-hush-value'
 rm "$REPO/web/.env"
 
 # adopting a project OmegaCD didn't start: only while the Host's settings allow it

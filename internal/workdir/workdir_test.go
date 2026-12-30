@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/obleey/omegacd/internal/domain"
@@ -273,5 +275,31 @@ func TestWriteRefusesDecryptingOverGit(t *testing.T) {
 	}
 	if err := write(dest, map[string]string{".sops.yaml": "creation_rules: []\n", ".yaml": "a: 1\n"}); err != nil {
 		t.Errorf("Write with .sops.yaml = %v", err)
+	}
+}
+
+// Pruning removes through the folder's root: a folder swapped for a link while it is read removes nothing outside
+// (Q572).
+func TestPruneStaysInTheFolder(t *testing.T) {
+	outside, dest := t.TempDir(), t.TempDir()
+	sub := filepath.Join(dest, "sub")
+	var stop atomic.Bool
+	var wg sync.WaitGroup
+	defer func() { stop.Store(true); wg.Wait() }()
+	wg.Go(func() { // a folder of a container's, swapped for a link and back
+		for !stop.Load() {
+			os.Remove(sub)
+			os.Mkdir(sub, 0o755)
+			os.WriteFile(filepath.Join(sub, "keep"), nil, 0o644)
+			os.RemoveAll(sub)
+			os.Symlink(outside, sub)
+		}
+	})
+	for range 5000 {
+		os.WriteFile(filepath.Join(outside, "keep"), nil, 0o644)
+		_ = write(dest, map[string]string{"a": "x"}) // fails when the link is met mid-way: refused
+		if _, err := os.Stat(filepath.Join(outside, "keep")); err != nil {
+			t.Fatalf("a file outside the folder was removed: %v", err)
+		}
 	}
 }

@@ -80,6 +80,13 @@ ANA=$("$BIN" keygen --out - 2>/dev/null | grep -o 'age1[a-z0-9]*' | head -1)
 out=$("$BIN" app diff $APP 2>&1)
 check "a file encrypted for an outdated set of keys warns, naming it and the rekey" \
   'echo "$out" | grep -q "warning: .sops.env is encrypted for an outdated set of keys (not for ${ANA:0:8}…" && echo "$out" | grep -q "omegacd secrets rekey"'
+# a key named with a character a terminal doesn't show as such (a right-to-left override): shown escaped (Q572)
+BO=$("$BIN" keygen --out - 2>/dev/null | grep -o 'age1[a-z0-9]*' | head -1) RLO=$(printf '\342\200\256')
+"$BIN" secrets key add "bo$RLO" "$BO" --host box >/dev/null
+out=$(cd "$REPO" && "$BIN" secrets rekey --accept-keys "$ANA" 2>&1); rc=$?
+check "the key prompt shows a name from the Control Plane with its escapes (Q572)" \
+  '[ $rc -ne 0 ] && echo "$out" | grep -qF "  Host box  $BO  \"bo\\u202e\"" && ! echo "$out" | grep -qF "$RLO" || { echo "$out" >&2; false; }'
+"$BIN" secrets key remove "bo$RLO" >/dev/null
 out=$(cd "$REPO" && "$BIN" secrets rekey --accept-keys "$ANA" 2>&1); rc=$?
 check "secrets rekey refreshes the rule and rekeys the file (Q288)" \
   '[ $rc -eq 0 ] && echo "$out" | grep -q "rekeyed     apps/shop/.sops.env" && grep -qF "age: $RCPT,$ANA,$ME" "$REPO/.sops.yaml"'

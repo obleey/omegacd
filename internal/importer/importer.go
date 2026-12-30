@@ -690,8 +690,9 @@ func planStack(ctx context.Context, h Host, req Request, s Stack, storage map[st
 		needs := secretConfig[rel] || m != nil && m.secret || mustEncrypt(s.Files, rel, out[rel])
 		if !needs && (rel == ".env" || m != nil && m.env) {
 			var err error
+			// the parser's error quotes the file's text, a value perhaps: not told (Q572)
 			if needs, err = hasSecrets(string(out[rel])); err != nil {
-				r.Warnings = append(r.Warnings, fmt.Sprintf("%s can't be read as an env file (%v): encrypted, as it may hold secrets", rel, err))
+				r.Warnings = append(r.Warnings, rel+" can't be read as an env file: encrypted, as it may hold secrets")
 			}
 		}
 		if needs {
