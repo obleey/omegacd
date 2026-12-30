@@ -2,7 +2,9 @@
 # End-to-end: #217's policy (Q552, Q556, Q559, Q568). Through a real Control Plane and Agent, a Desired State using
 # what the Host doesn't allow it is refused, the Sync naming what and the entry that would allow it; what no entry
 # allows stays refused with one; a file the Agent reads must be in the Application's folder; a .env that doesn't
-# parse is named with its line, never its content.
+# parse is named with its line, never its content; network_mode, a named AppArmor profile and a namespace by path are
+# checked like the rest; a FIFO where a file is named fails the Sync at once; an allowed volume mounting a filesystem
+# of the Host's needs privileged too; a bind under another Application's writable folder is refused (Q572).
 set -u # no pipefail: grep -q closing the pipe early must not fail a check
 BIN=${OMEGACD_BIN:-$(cd "$(dirname "$0")/../.." && pwd)/bin/omegacd}
 T=$(mktemp -d "${TMPDIR:-/tmp}/omegacd-e2ep.XXXX")
@@ -13,6 +15,7 @@ check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fail=1; fi; 
 gitc() { git -C "$REPO" -c user.name=e2e -c user.email=e2e@local "$@"; }
 cleanup() {
   "$BIN" app delete $APP --yes >/dev/null 2>&1
+  "$BIN" app delete e2e-policy-w --yes >/dev/null 2>&1
   "$BIN" app delete e2e-policy-hand --yes >/dev/null 2>&1; docker compose -p e2e-policy-hand down >/dev/null 2>&1
   kill $SRV ${AGENT:-} 2>/dev/null; wait $SRV ${AGENT:-} 2>/dev/null; rm -rf "$T"
 }
@@ -77,6 +80,22 @@ deploy "    pre_start: [{command: [\"true\"], privileged: true}]\n"
 check "a privileged pre_start hook is refused" 'refused "pre_start 1: privileged"'
 deploy "    security_opt: [\"label=type:spc_t\"]\n"
 check "an option turning confinement off is refused, naming the entry that would allow it" 'refused "confinement off" && refused "privileged: true"'
+deploy "    security_opt: [\"apparmor=e2e-profile\"]\n"
+check "an AppArmor profile other than the runtime's default is refused, naming privileged" 'refused "confinement off or changed" && refused "privileged: true"'
+deploy "    pid: \"ns:/proc/1/ns/pid\"\n"
+check "a namespace by its path is refused, no setting allowing it" 'refused "the pid namespace ns:/proc/1/ns/pid: no setting allows it"'
+deploy "    network_mode: e2e-policy-other_internal\n"
+check "network_mode naming another project's network is refused, naming the networks entry" \
+  'refused "network_mode e2e-policy-other_internal" && refused "networks:" && refused "- e2e-policy-other_internal"'
+# a container of the last Revision makes a FIFO where the next one names an env_file, again as soon as the Agent
+# deletes what isn't in Git: refused at once, not waited on
+mkdir -p "$REPO/web/data" && touch "$REPO/web/data/.keep"
+deploy "  w:\n    image: busybox:1.36\n    volumes: [\"./data:/data\"]\n    command: [\"sh\", \"-c\", \"while :; do mkfifo /data/x.env 2>/dev/null; done\"]\n"
+check "a container making a FIFO in its folder deploys" '[ $RC -eq 0 ] || { echo "$OUT" >&2; false; }'
+for _ in $(seq 100); do [ -p "$AGENT_WORK/$APP/data/x.env" ] && break; sleep 0.1; done
+deploy "    env_file: [{path: ./data/x.env, required: false}]\n"
+check "a FIFO where an env_file is named fails the Sync, naming it" 'refused "x.env is not a regular file"'
+docker rm -f $APP-w-1 >/dev/null 2>&1; rm -r "$REPO/web/data"
 ln -s b "$REPO/web/a"; ln -s "$STATE" "$REPO/web/b"
 deploy "    volumes: [\"./a:/a\"]\n"
 check "a bind of a link chain leading out of the folder is refused where the Revision is made, the link named" \
@@ -101,7 +120,7 @@ OUT=$("$BIN" app sync e2e-policy-hand --wait --no-health --timeout 2m 2>&1); RC=
 check "adopt: true is refused while the Host's settings don't allow adopting" 'refused "set adopt: true in the agent: section of this Host'"'"'s omegacd.yaml"'
 
 # allowed by its entry; what no entry allows stays refused with every one
-allow_file "$T/box" '[{"apps":["'$APP'"],"privileged":true},{"apps":["*"],"binds":["/"],"socket":true}]'
+allow_file "$T/box" '[{"apps":["'$APP'"],"privileged":true},{"apps":["*"],"binds":["/"],"socket":true,"volumes":["'$APP'_media"]}]'
 restart OMEGACD_AGENT_ADOPT=true
 OUT=$("$BIN" app sync e2e-policy-hand --wait --no-health --timeout 2m 2>&1); RC=$?
 check "adopt: true takes it over once they allow it, the Agent warning so" \
@@ -114,6 +133,18 @@ deploy "    volumes: [\"$SOCK:/var/run/docker.sock\"]\n"
 check "the engine's socket, once allowed, deploys" '[ $RC -eq 0 ] || { echo "$OUT" >&2; false; }'
 deploy "    volumes: [\"$STATE:/s\"]\n"
 check "the state dir stays refused with binds: [/] allowed" 'refused "the Agent'"'"'s state dir: no setting allows it"'
+deploy "    volumes: [media:/v]\n" "volumes:\n  media:\n    driver_opts: {type: overlay, device: overlay, o: \"lowerdir=$STATE:$T\"}\n"
+check "an allowed volume mounting a filesystem of the Host's needs privileged in its entry too" \
+  'refused "a disk or filesystem of the Host'"'"'s: privileged too" && refused "privileged: true"'
+# another Application writes a folder that holds one this one binds
+mkdir -p "$T/srv/media" "$REPO/writer"
+printf 'services:\n  w:\n    image: busybox:1.36\n    command: ["sleep", "3600"]\n    volumes: ["%s:/srv"]\n' "$T/srv" > "$REPO/writer/compose.yaml"
+gitc add -A && gitc commit -qm writer
+"$BIN" app create e2e-policy-w --repo "$REPO" --path writer --host box >/dev/null
+OUT=$("$BIN" app sync e2e-policy-w --wait --no-health --timeout 2m 2>&1) || echo "$OUT" >&2
+deploy "    volumes: [\"$T/srv/media:/m:ro\"]\n"
+check "a bind under a folder another Application's container writes is refused, naming it" \
+  'refused "which container e2e-policy-w-w-1 of project e2e-policy-w can write"'
 
 [ $fail -eq 0 ] && echo "ALL PASSED" || { echo "--- server log"; tail -20 "$T/server.log"; echo "--- agent log"; tail -20 "$AGENT_LOG"; }
 exit $fail

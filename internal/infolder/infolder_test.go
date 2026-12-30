@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -36,6 +38,26 @@ func TestFiles(t *testing.T) {
 	envs, _, err := Files(dir, []string{filepath.Join(dir, "null.yaml")})
 	if err != nil || !slices.Contains(envs, filepath.Join(dir, "sub", ".env")) || slices.Contains(envs, "/dev/null") {
 		t.Errorf("the env files compose reads: %v, %v", envs, err)
+	}
+}
+
+// A compose file that isn't a regular file is refused before it is read: a FIFO would hold the reader (Q572).
+func TestNotRegular(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(dir, "f.yaml"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("include: [f.yaml]\n"), 0o644)
+	if _, _, err := Files(dir, []string{filepath.Join(dir, "compose.yaml")}); err == nil || !strings.Contains(err.Error(), "f.yaml is not a regular file") {
+		t.Errorf("an include that is a FIFO: %v", err)
+	}
+	for p, ok := range map[string]bool{"compose.yaml": true, "none": true, "f.yaml": false, ".": false} {
+		if err := Regular(filepath.Join(dir, p)); (err == nil) != ok {
+			t.Errorf("%s: %v", p, err)
+		}
 	}
 }
 

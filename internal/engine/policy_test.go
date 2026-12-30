@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/obleey/omegacd/internal/domain"
 )
@@ -60,6 +61,9 @@ func (h policyHost) validate(t *testing.T, e *Engine, service string) error {
 // that Application; the refusal names the entry that would allow it. Some things no entry allows.
 func TestPolicy(t *testing.T) {
 	h := newPolicyHost(t)
+	os.MkdirAll(filepath.Join(h.app, "data"), 0o755)
+	os.WriteFile(filepath.Join(h.app, "data", "x.env"), []byte("A=1\n"), 0o644)
+	os.WriteFile(filepath.Join(h.app, "data", "x.labels"), []byte("a=1\n"), 0o644)
 	for _, tc := range []struct {
 		name, service string
 		allow         domain.Allow // what allows it; zero: nothing does
@@ -117,7 +121,20 @@ func TestPolicy(t *testing.T) {
 		{"a volume binding under a writable bind", "    volumes: [./data:/data, vol:/v]\nvolumes:\n  vol:\n    driver_opts: {type: none, o: bind, device: " + h.app + "/data/root}\n", domain.Allow{}, "under the writable bind ./data of service \"s\": no setting allows it"},
 		{"a bind under an allowed writable bind", "    volumes: [\"" + h.srv + ":/srv\", \"" + h.srv + "/media:/m\"]\n", domain.Allow{}, "under the writable bind " + h.srv + " of service \"s\": no setting allows it"},
 		{"an rbind of the state dir", "    volumes: [vol:/v]\nvolumes:\n  vol:\n    driver_opts: {type: none, o: rbind, device: " + h.state + "}\n", domain.Allow{}, "the Agent's state dir: no setting allows it"},
-		{"a disk of the Host", "    volumes: [vol:/v]\nvolumes:\n  vol:\n    driver_opts: {type: ext4, device: /dev/sda1}\n", domain.Allow{Volumes: []string{"web_vol"}}, "volumes:\n        - web_vol"},
+		{"a disk of the Host", "    volumes: [vol:/v]\nvolumes:\n  vol:\n    driver_opts: {type: ext4, device: /dev/sda1}\n", domain.Allow{Volumes: []string{"web_vol"}, Privileged: true}, "  privileged: true\n      volumes:\n        - web_vol"},
+		{"an overlay of a folder", "    volumes: [vol:/v]\nvolumes:\n  vol:\n    driver_opts: {type: overlay, device: overlay, o: \"lowerdir=" + h.state + ":" + h.srv + "\"}\n", domain.Allow{Volumes: []string{"web_vol"}, Privileged: true}, "a disk or filesystem of the Host's: privileged too"},
+		{"a mount of a folder not by bind", "    volumes: [vol:/v]\nvolumes:\n  vol:\n    driver_opts: {type: none, device: " + h.state + ", o: x-bind}\n", domain.Allow{Volumes: []string{"web_vol"}, Privileged: true}, "a disk or filesystem of the Host's: privileged too"},
+		{"a share with an overlay's layer", "    volumes: [vol:/v]\nvolumes:\n  vol:\n    driver_opts: {type: nfs, device: \":/x\", o: \"addr=10.0.0.1,lowerdir=" + h.state + "\"}\n", domain.Allow{Volumes: []string{"web_vol"}, Privileged: true}, "privileged too"},
+		{"a network share", "    volumes: [vol:/v]\nvolumes:\n  vol:\n    driver_opts: {type: nfs, device: \":/export/media\", o: \"addr=10.0.0.1,ro\"}\n", domain.Allow{Volumes: []string{"web_vol"}}, "volumes:\n        - web_vol"},
+		{"another network by network_mode", "    network_mode: other_internal\n", domain.Allow{Networks: []string{"other_internal"}}, "networks:\n        - other_internal"},
+		{"a network namespace by its path", "    network_mode: ns:/proc/1/ns/net\n", domain.Allow{}, "the network namespace ns:/proc/1/ns/net: no setting allows it"},
+		{"a pid namespace by its path", "    pid: ns:/proc/1/ns/pid\n", domain.Allow{}, "the pid namespace ns:/proc/1/ns/pid: no setting allows it"},
+		{"another container's user namespace", "    userns_mode: container:db\n", domain.Allow{Containers: true}, "containers: true"},
+		{"another container's uts", "    uts: container:db\n", domain.Allow{Containers: true}, "containers: true"},
+		{"an AppArmor profile of the Host's", "    security_opt: [apparmor=unprivileged_userns]\n", domain.Allow{Privileged: true}, "privileged: true"},
+		{"an SELinux level", "    security_opt: [\"label=level:s0-s0:c0.c1023\"]\n", domain.Allow{Privileged: true}, "privileged: true"},
+		{"an env_file under a writable bind", "    env_file: [./data/x.env]\n  w:\n    image: x\n    volumes: [./data:/data]\n", domain.Allow{}, "service \"s\" env_file: " + h.app + "/data/x.env is under the writable bind ./data of service \"w\""},
+		{"a label_file under a writable bind", "    label_file: [./data/x.labels]\n  w:\n    image: x\n    volumes: [./data:/data]\n", domain.Allow{}, "service \"s\" label_file: " + h.app + "/data/x.labels is under the writable bind ./data of service \"w\""},
 		{"a network outside the project", "    networks: [o]\nnetworks:\n  o: {external: true, name: other_internal}\n", domain.Allow{Networks: []string{"other_internal"}}, "networks:\n        - other_internal"},
 		{"a network's driver options", "    networks: [n]\nnetworks:\n  n:\n    driver_opts: {com.docker.network.bridge.name: docker0}\n", domain.Allow{Networks: []string{"web_n"}}, "networks:\n        - web_n"},
 		{"a job", "jobs:\n  j: {image: x, triggers: {schedule: [\"* * * * *\"]}}\n", domain.Allow{}, "jobs: the Agent's policy doesn't know it: no setting allows it"},
@@ -143,11 +160,21 @@ func TestPolicy(t *testing.T) {
 		})
 	}
 	// what stays allowed without an entry: its own folder, named volumes, host networking, sysctls, confinement kept
-	os.MkdirAll(filepath.Join(h.app, "data"), 0o755)
 	if err := h.validate(t, h.engine(t), "    volumes: [./data:/d, vol:/v, tmp:/t]\n    network_mode: host\n    sysctls: {net.core.somaxconn: 1024}\n"+
-		"    security_opt: [\"no-new-privileges:true\", \"label=level:s0:c1\", apparmor=docker-default]\n    cap_drop: [ALL]\n"+
+		"    security_opt: [\"no-new-privileges:true\", apparmor=docker-default, apparmor=containers-default-0.62.0]\n    cap_drop: [ALL]\n"+
 		"volumes:\n  vol: {}\n  tmp:\n    driver_opts: {type: tmpfs, device: tmpfs}\n"); err != nil {
 		t.Fatalf("its own folder, a named volume, host networking, sysctls: %v", err)
+	}
+	// the project's own networks, by network_mode too (Q572)
+	for _, m := range []string{"none", "bridge", "default", "service:t"} {
+		if err := h.validate(t, h.engine(t), "    network_mode: \""+m+"\"\n  t:\n    image: x\n"); err != nil {
+			t.Errorf("network_mode %s: %v", m, err)
+		}
+	}
+	// a disk of the Host's needs its volume and privileged in one entry
+	disk := "    volumes: [vol:/v]\nvolumes:\n  vol:\n    driver_opts: {type: xfs, device: /dev/sdb1}\n"
+	if err := h.validate(t, h.engine(t, domain.Allow{Apps: []string{"web"}, Volumes: []string{"web_vol"}}, domain.Allow{Apps: []string{"*"}, Privileged: true}), disk); err == nil {
+		t.Error("a disk allowed by two entries")
 	}
 	// a capability named either way
 	if err := h.validate(t, h.engine(t, domain.Allow{Apps: []string{"web"}, Capabilities: []string{"CAP_NET_ADMIN"}}), "    cap_add: [net_admin]\n"); err != nil {
@@ -391,6 +418,44 @@ func TestLoadTellsNoValue(t *testing.T) {
 	os.Remove(filepath.Join(h.app, "plain.env"))
 }
 
+// A file the Agent reads for a project that isn't a regular file, a FIFO a container made, is refused before compose
+// opens it: opening one waits for a writer, the Sync for good (Q572).
+func TestLoadRefusesWhatIsNotAFile(t *testing.T) {
+	for name, compose := range map[string]string{
+		"an env_file":           "services:\n  s:\n    image: x\n    env_file: [{path: ./data/x, required: false}]\n",
+		"a label_file":          "services:\n  s:\n    image: x\n    label_file: [./data/x]\n",
+		"an include":            "include: [./data/x]\nservices:\n  s:\n    image: x\n",
+		"an include's env_file": "include: [{path: ./inc.yaml, env_file: ./data/x}]\nservices:\n  s:\n    image: x\n",
+		"an extends":            "services:\n  s:\n    extends: {file: ./data/x, service: b}\n",
+		"a config's file":       "services:\n  s:\n    image: x\n    configs: [c]\nconfigs:\n  c: {file: ./data/x}\n",
+		".env":                  "services:\n  s:\n    image: x\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newPolicyHost(t)
+			os.MkdirAll(filepath.Join(h.app, "data"), 0o755)
+			fifo := filepath.Join(h.app, "data", "x")
+			if name == ".env" {
+				fifo = filepath.Join(h.app, ".env")
+			}
+			if err := syscall.Mkfifo(fifo, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			os.WriteFile(filepath.Join(h.app, "inc.yaml"), []byte("services: {i: {image: x}}\n"), 0o644)
+			os.WriteFile(filepath.Join(h.app, "compose.yaml"), []byte(compose), 0o644)
+			done := make(chan error, 1)
+			go func() { done <- h.engine(t).Validate(t.Context(), domain.Application{Name: "web"}, h.app) }()
+			select {
+			case err := <-done:
+				if !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), fifo+" is not a regular file") {
+					t.Fatalf("want a refusal naming it: %v", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("the load waits on the FIFO")
+			}
+		})
+	}
+}
+
 // The scrubber reads a .env only as a regular file in the folder, through no link out of it, never blocking: a
 // container may have swapped it since the load checked it.
 func TestReadEnv(t *testing.T) {
@@ -505,6 +570,16 @@ func TestVolumesOwnedEngineFails(t *testing.T) {
 		list = l
 		if _, err := e.stopWriters(t.Context(), "web", through(domain.Application{Name: "web"}, p, dir)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("want %q, got %v", want, err)
+		}
+	}
+	// the containers of other projects that write where the Revision mounts
+	for l, want := range map[string]string{
+		"": "list containers",
+		`[{"Id":"c2","Names":["/other-s-1"],"Mounts":[{"Type":"volume","Name":"gone","RW":true}]}]`: "inspect volume gone",
+	} {
+		list, failRunning = l, true
+		if err := e.othersWrite(t.Context(), "web", dir, func(string) bool { return true }); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("another project's: want %q, got %v", want, err)
 		}
 	}
 	// a container that doesn't start again is logged, the Sync's own error told

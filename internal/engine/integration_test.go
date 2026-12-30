@@ -1204,6 +1204,122 @@ func TestNestedUnderRunning(t *testing.T) {
 	}
 }
 
+// Q572: a folder a running container of another project can write holds a path this one mounts: the Sync stops only
+// its own project's writers, so it is refused, naming the other. A folder holding the Application's own (an Agent in a
+// container binds its work dir) isn't counted: no Application may bind one.
+func TestNestedUnderAnother(t *testing.T) {
+	ctx := context.Background()
+	e, err := New(Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { e.Close() })
+	a, b := testApp(t, e), testApp(t, e)
+	srv, aDir, bDir := enginetest.TempDir(t), enginetest.TempDir(t), enginetest.TempDir(t)
+	os.MkdirAll(filepath.Join(srv, "media", "x"), 0o755)
+	e.cfg.Allow = []domain.Allow{{Apps: []string{a.Name}, Binds: []string{srv}}, {Apps: []string{b.Name}, Binds: []string{filepath.Join(srv, "media")}}}
+	sleeper := "    image: busybox\n    command: [\"sleep\", \"3600\"]\n"
+	write(t, aDir, "compose.yaml", "services:\n  w:\n"+sleeper+"    volumes: [\""+srv+":/srv\"]\n")
+	if err := e.Sync(ctx, a, aDir, domain.SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, bDir, "compose.yaml", "services:\n  r:\n"+sleeper+"    volumes: [\""+srv+"/media/x:/x:ro\"]\n")
+	err = e.Sync(ctx, b, bDir, domain.SyncOptions{})
+	if !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "which container "+a.Name+"-w-1 of project "+a.Name+" can write") {
+		t.Fatalf("want a refusal naming the other project: %v", err)
+	}
+	// read-only, it writes nothing there
+	write(t, aDir, "compose.yaml", "services:\n  w:\n"+sleeper+"    volumes: [\""+srv+":/srv:ro\"]\n")
+	if err := e.Sync(ctx, a, aDir, domain.SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	holder := fmt.Sprintf("omegacd-it-holder-%d", rand.IntN(1e9))
+	if out, err := dockerCmd("run", "-d", "--name", holder, "-v", filepath.Dir(bDir)+":/w", "busybox", "sleep", "3600"); err != nil {
+		t.Fatal(out)
+	}
+	t.Cleanup(func() { dockerCmd("rm", "-f", holder) })
+	if err := e.Sync(ctx, b, bDir, domain.SyncOptions{}); err != nil {
+		t.Fatalf("no other project writes there, a folder holding its own aside: %v", err)
+	}
+}
+
+// Q572: a container of the last Revision that makes a FIFO where the new one names an env_file fails the Sync at
+// once, the Agent not held by compose opening it.
+func TestFIFOWhereAFileIsNamed(t *testing.T) {
+	ctx := context.Background()
+	e := newTestEngine(t)
+	app := testApp(t, e)
+	dir := enginetest.TempDir(t)
+	os.MkdirAll(filepath.Join(dir, "data"), 0o755)
+	if err := os.Chmod(filepath.Join(dir, "data"), 0o777); err != nil { // the container writes there: an engine's user isn't the test's on CI
+		t.Fatal(err)
+	}
+	write(t, dir, "compose.yaml", "services:\n  w:\n    image: busybox\n"+
+		"    command: [\"sh\", \"-c\", \"while true; do [ -p /data/x.env ] || { rm -f /data/x.env; mkfifo /data/x.env; }; sleep 0.1; done\"]\n"+
+		"    volumes: [./data:/data]\n")
+	if err := e.Sync(ctx, app, dir, domain.SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; ; i++ {
+		if fi, err := os.Lstat(filepath.Join(dir, "data", "x.env")); err == nil && fi.Mode()&os.ModeNamedPipe != 0 {
+			break
+		} else if i == 100 {
+			t.Fatal("no FIFO made")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	write(t, dir, "compose.yaml", "services:\n  s:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n"+
+		"    env_file: [{path: ./data/x.env, required: false}]\n")
+	done := make(chan error, 1)
+	go func() { done <- e.Sync(ctx, app, dir, domain.SyncOptions{}) }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "x.env is not a regular file") {
+			t.Fatalf("want a refusal naming it: %v", err)
+		}
+	case <-time.After(time.Minute):
+		t.Fatal("the Sync waits on the FIFO")
+	}
+}
+
+// Q572: network_mode naming a network outside the project needs the same entry networks: would; an allowed volume
+// mounting a filesystem of the Host's, privileged too.
+func TestNetworkModeAndVolumeOptions(t *testing.T) {
+	ctx := context.Background()
+	e, err := New(Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { e.Close() })
+	other, app := testApp(t, e), testApp(t, e)
+	otherDir, dir := enginetest.TempDir(t), enginetest.TempDir(t)
+	write(t, otherDir, "compose.yaml", "services:\n  db:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    networks: [internal]\n"+
+		"networks:\n  internal: {internal: true}\n")
+	if err := e.Sync(ctx, other, otherDir, domain.SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	net := other.Name + "_internal"
+	write(t, dir, "compose.yaml", "services:\n  s:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    network_mode: "+net+"\n")
+	if err := e.Sync(ctx, app, dir, domain.SyncOptions{}); !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "networks:\n        - "+net) {
+		t.Fatalf("want a refusal naming the networks entry: %v", err)
+	}
+	e.cfg.Allow = []domain.Allow{{Apps: []string{app.Name}, Networks: []string{net}}}
+	if err := e.Sync(ctx, app, dir, domain.SyncOptions{}); err != nil {
+		t.Fatalf("allowed: %v", err)
+	}
+	if out, _ := dockerCmd("inspect", "-f", "{{json .NetworkSettings.Networks}}", app.Name+"-s-1"); !strings.Contains(out, net) {
+		t.Errorf("not on %s: %s", net, out)
+	}
+	time.Sleep(1100 * time.Millisecond) // OrbStack's stale file cache
+	write(t, dir, "compose.yaml", "services:\n  s:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    volumes: [media:/v]\n"+
+		"volumes:\n  media:\n    driver_opts: {type: overlay, device: overlay, o: \"lowerdir="+otherDir+":"+dir+"\"}\n")
+	e.cfg.Allow = []domain.Allow{{Apps: []string{app.Name}, Volumes: []string{app.Name + "_media"}}}
+	if err := e.Sync(ctx, app, dir, domain.SyncOptions{}); !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "privileged too") ||
+		!strings.Contains(err.Error(), "privileged: true") {
+		t.Fatalf("want a refusal naming privileged: %v", err)
+	}
+}
+
 // C4: what Compose streams while it deploys tells no value of .env, as the Sync's error doesn't.
 func TestProgressRedacted(t *testing.T) {
 	ctx := context.Background()

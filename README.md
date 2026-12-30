@@ -453,14 +453,17 @@ agent:
     - apps: [vpn]
       capabilities: [NET_ADMIN]      # cap_add
       privileged: true               # privileged, another runtime, a cgroup parent, a security_opt other than
-                                     # no-new-privileges, label=level:… or a named AppArmor profile
+                                     # no-new-privileges or the runtime's default AppArmor profile (an SELinux
+                                     # label:, another AppArmor profile)
       hostNamespaces: [pid]          # pid, ipc, uts, userns, cgroup: host
-      containers: true               # another container's namespaces or volumes
-      volumes: [shared-certs]        # volumes outside its project (external:, name:, another driver, a disk or share
-                                     # mounted by driver_opts), or one that exists for another project or that
-                                     # another project's container uses
-      networks: [proxy]              # networks outside its project (external:, name:, driver_opts), or one that
-                                     # exists for another project
+      containers: true               # another container's namespaces (container: in network_mode, pid, ipc, uts,
+                                     # userns_mode, cgroup) or volumes
+      volumes: [shared-certs]        # volumes outside its project (external:, name:, another driver, an NFS or CIFS
+                                     # share mounted by driver_opts), or one that exists for another project or
+                                     # that another project's container uses; a disk or any other filesystem
+                                     # mounted by driver_opts (an overlay) needs privileged: true in the same entry
+      networks: [proxy]              # networks outside its project (external:, name:, driver_opts, network_mode
+                                     # naming one), or one that exists for another project
 ```
 
 Restart the Agent after changing it; `allow` is set in `omegacd.yaml` only, no environment variable. Upgrading from
@@ -468,9 +471,12 @@ an rc that had no `allow`, an Application using any of this fails its Sync, nami
 containers keep running. A `pre_start` hook is checked as a container of its own; `jobs:` are refused for
 now. A logging driver other than `json-file`, `local`, `journald` or `none` needs `privileged`: the engine runs it
 with the Host's files and sockets. Never allowed: the Agent's state dir, its work dirs and other Applications' folders,
-`provider:` services and `models:`, a bind (or a config's or secret's file) under a folder of the Application's that a
-container binds writable, a path naming `..` (past a link it leads elsewhere than it reads), and any service setting
-this OmegaCD doesn't know yet (a newer Compose's): the Sync names it. A container of the last Revision that can write
+`provider:` services and `models:`, a bind (or a config's, secret's, `env_file`'s or `label_file`'s file) under a folder
+of the Application's that a container binds writable, a bind or a file under a folder a running container of another
+project binds writable (so don't nest the folders `binds:` allows one Application in those another writes: give each
+its own), a namespace named by its path (Podman's `ns:`), a file the Agent reads that isn't a regular file (a FIFO), a
+path naming `..` (past a link it leads elsewhere than it reads), and any service setting this OmegaCD doesn't know yet
+(a newer Compose's): the Sync names it. A container of the last Revision that can write
 what the new one reads or mounts is stopped first, and the project loaded again; it starts again if the Sync fails.
 That is on every Sync, Self-Heal's too: a container binding the Application's folder writable (`.:/app`) restarts
 each time. Bind it read-only (`.:/app:ro`), or only the subfolder it writes. Every file the Agent reads for a project

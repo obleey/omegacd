@@ -71,6 +71,8 @@ verified.
 An Application gets its own folder, named volumes, host networking and sysctls; anything more of its Host only where
 that Host's own `omegacd.yaml` allows it, per Application ([What an Application may use](README.md#what-an-application-may-use)).
 The Control Plane can't change that list. The Agent's state dir and other Applications' folders are never allowed,
-and every file the Agent reads for a project is in its folder. An Agent in a container checks a bind by its path only.
+and every file the Agent reads for a project is in its folder. A volume allowed by name mounts a network share; a disk
+or another filesystem of the Host's needs `privileged` too. Don't nest a folder one Application may bind in one another
+binds writable: the Agent refuses it while that one runs. An Agent in a container checks a bind by its path only.
 An entry trusts whatever arrives under that Application's name, from its repository or the Control Plane, which can
 create an Application of that name or rename one to it: allow an Application only what it needs.

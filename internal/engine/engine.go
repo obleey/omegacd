@@ -157,8 +157,15 @@ func loadProject(ctx context.Context, app domain.Application, dir string) (*type
 			return nil, err
 		}
 	}
-	if _, _, err := infolder.Files(dir, paths); err != nil {
+	envs, walked, err := infolder.Files(dir, paths)
+	if err != nil {
 		return nil, err
+	}
+	// nor a FIFO, before compose opens them: a container of the last Revision may have made one (Q572)
+	for _, f := range slices.Concat(paths, []string{filepath.Join(dir, ".env")}, envs, walked) {
+		if err := infolder.Regular(f); err != nil {
+			return nil, err
+		}
 	}
 	// Interpolation sees dir/.env only, never omegacd's process env (unlike compose's
 	// default WithOsEnv): the Desired State must come from Git alone, and our env holds secrets.
@@ -187,12 +194,12 @@ func loadProject(ctx context.Context, app domain.Application, dir string) (*type
 		}
 		for _, c := range specs {
 			for _, f := range c.EnvFiles {
-				if err := infolder.Check(dir, f.Path); err != nil {
+				if err := cmp.Or(infolder.Check(dir, f.Path), infolder.Regular(f.Path)); err != nil {
 					return nil, err
 				}
 			}
 			for _, f := range c.LabelFiles {
-				if err := infolder.Check(dir, f); err != nil {
+				if err := cmp.Or(infolder.Check(dir, f), infolder.Regular(f)); err != nil {
 					return nil, err
 				}
 			}
@@ -207,7 +214,7 @@ func loadProject(ctx context.Context, app domain.Application, dir string) (*type
 	}
 	for _, f := range objFiles {
 		if f != "" {
-			if err := infolder.Check(dir, f); err != nil {
+			if err := cmp.Or(infolder.Check(dir, f), infolder.Regular(f)); err != nil {
 				return nil, err
 			}
 		}
@@ -624,6 +631,9 @@ func (e *Engine) sync(ctx context.Context, app domain.Application, dir string, o
 		}
 	}
 	if err := checkNoBuild(p); err != nil {
+		return err
+	}
+	if err := e.othersWrite(ctx, app.Name, dir, through(app, p, dir)); err != nil {
 		return err
 	}
 	if err := e.owned(ctx, app.Name, p, dir); err != nil {
