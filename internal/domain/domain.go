@@ -582,6 +582,8 @@ type Store interface {
 	// Enroll uses up invite (ErrInvalid if unknown, used or expired at now): its Host gets the Agent's keys, waiting
 	// for approval.
 	Enroll(ctx context.Context, invite string, signingKey []byte, ageRecipient string, now time.Time) (Host, error)
+	// HostByInvite is the Host invite is for, leaving it unused: ErrNotFound for one unknown or used.
+	HostByInvite(ctx context.Context, invite string) (Host, error)
 	// HostBySigningKey finds the Host by its Agent's key;
 	// ErrNotFound for a key no Host has, a RevokedError (also ErrNotFound) for one a Host delete revoked.
 	HostBySigningKey(ctx context.Context, key []byte) (Host, error)
@@ -592,7 +594,8 @@ type Store interface {
 	// ApplyAgentReport applies the Host's Agent's outbox entry seq once (M3-06): an entry at or below the last applied
 	// seq changes nothing (applied false). A report on a Sync the Control Plane sent finishes that Sync Operation if it
 	// is still unfinished; one the Agent ran itself becomes a finished Sync Operation, a rollback also marking the
-	// Application rolled back with Auto-Sync off (Q25). Only Applications on that Host are touched.
+	// Application rolled back with Auto-Sync off (Q25). Only Applications on that Host are touched; applied is whether
+	// a Sync Operation was (Q572): one on another Host's Application, or already finished, is consumed as nothing.
 	ApplyAgentReport(ctx context.Context, host string, seq uint64, r AgentReport) (applied bool, err error)
 	// ApplyAgentRemoval applies an outbox entry seq saying app was removed: the Application, if on that Host and being
 	// deleted, leaves the Control Plane (Q83). Once, like ApplyAgentReport; applied only if it left.

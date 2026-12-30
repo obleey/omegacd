@@ -186,6 +186,11 @@ func (s *fakeStore) CreateToken(_ context.Context, name string) (domain.APIToken
 }
 
 func (s *fakeStore) VerifyToken(_ context.Context, plain string) (domain.APIToken, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.broken("VerifyToken"); err != nil {
+		return domain.APIToken{}, err
+	}
 	if t, ok := s.tokens[plain]; ok {
 		return t, nil
 	}
@@ -1568,4 +1573,53 @@ func TestStreamEndsWithSession(t *testing.T) {
 		t.Fatal("the stream outlived its session")
 	}
 	e.expect("GET", "/api/apps", "", 401)
+}
+
+// Q572: a stream opened by API token ends once the token is deleted or can't be checked, the event stream and a
+// followed log stream alike, and says why.
+func TestStreamEndsWithToken(t *testing.T) {
+	old := sessionCheck
+	sessionCheck = 20 * time.Millisecond
+	t.Cleanup(func() { sessionCheck = old })
+	e := newEnv(t, false)
+	e.ctrl.mu.Lock()
+	e.ctrl.logLines, e.ctrl.logHold = []string{"a line"}, true
+	e.ctrl.mu.Unlock()
+	for _, tc := range []struct{ path, ends string }{
+		{"/api/events", "deleted"}, {"/api/apps/web/logs/c1?follow=1", "deleted"}, {"/api/events", "broken"},
+	} {
+		tok, plain, _ := e.store.CreateToken(t.Context(), "ci")
+		req, _ := http.NewRequestWithContext(t.Context(), "GET", e.srv.URL+tc.path, nil)
+		req.Header.Set("Authorization", "Bearer "+plain)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil || resp.StatusCode != 200 {
+			t.Fatalf("%s: %v %v", tc.path, resp, err)
+		}
+		ended := make(chan struct{})
+		go func() { io.Copy(io.Discard, resp.Body); close(ended) }()
+		select {
+		case <-ended:
+			t.Fatalf("%s: the stream ended with its token live", tc.path)
+		case <-time.After(100 * time.Millisecond):
+		}
+		if tc.ends == "deleted" {
+			e.store.DeleteToken(t.Context(), tok.ID)
+		} else {
+			e.store.breaks("VerifyToken", errors.New("database is locked"))
+		}
+		select {
+		case <-ended:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("%s: the stream outlived its token (%s)", tc.path, tc.ends)
+		}
+		resp.Body.Close()
+		e.store.breaks("VerifyToken", nil)
+		e.store.DeleteToken(t.Context(), tok.ID)
+	}
+	for _, want := range []string{`msg="stream ended: its session or API token is no longer valid" path=/api/apps/web/logs/c1`,
+		`level=ERROR msg="verify token" err="database is locked"`} {
+		if !strings.Contains(e.log.String(), want) {
+			t.Errorf("not logged: %s\n%s", want, e.log.String())
+		}
+	}
 }

@@ -97,6 +97,11 @@ EOF
   check "$engine: import writes the stack through its Agent, the files beside it copied in without the ../ (Q323)" \
     '[ $rc -eq 0 ] && grep -q "env_file: ./shared/app.env" "$A/compose.yaml" && grep -q "./shared/site.conf:/etc/nginx/conf.d/default.conf:ro" "$A/compose.yaml" &&
      grep -q "$S/imp$n/data:/data" "$A/compose.yaml" && cmp -s "$A/shared/site.conf" "$S/shared/site.conf" || { echo "$out" >&2; false; }'
+  def=$(python3 -c 'import sys; print("".join(d for d in open(sys.argv[1]).read().split("\n---\n") if "\nname: "+sys.argv[2]+"\n" in "\n"+d+"\n"))' \
+    "$T/repo/platform/apps.yaml" imp$n)
+  check "$engine: its definition is the CLI's: this Host, the checkout's repository, adopt, Auto-Sync off (Q572)" \
+    'miss=0; for w in "host: box$n" "repoURL: $T/repo" "path: apps/imp$n" "targetRevision: main" "adopt: true"; do echo "$def" | grep -qxF "$w" || miss=1; done
+     [ $miss = 0 ] && ! echo "$def" | grep -q "autoSync: true" || { echo "$def" >&2; false; }'
   check "$engine: the secret (DB_PASS, a name C6 added) encrypted on the Host, the person's key opening it (Q230, Q194)" \
     '! grep -q "$SECRET" "$A/shared/app.sops.env" && [ ! -e "$A/shared/app.env" ] &&
      SOPS_AGE_KEY_FILE=$KEYS sops --decrypt "$A/shared/app.sops.env" | grep -q "DB_PASS=$SECRET"'

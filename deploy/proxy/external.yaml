@@ -4,6 +4,8 @@
 # name a client to OmegaCD. install.sh sets both from the network's name:
 #   OMEGACD_PROXY_NETWORK=proxy               # docker network ls
 #   OMEGACD_PROXY_SUBNET=172.18.0.0/16        # docker network inspect proxy (IPAM.Config.Subnet)
+# Keep /metrics off your proxy (Traefik: && !Path(`/metrics`) in the router's rule), as the bundled ones do (Q572): a
+# Prometheus on the proxy's network scrapes http://omegacd:8080/metrics.
 services:
   omegacd:
     environment:

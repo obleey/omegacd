@@ -195,7 +195,8 @@ check "and warns it is plain http between them (Q418), the Control Plane too, at
   'grep -q "plain http: keep that network private" "$T/install.out" && logs | grep -q "serving plain http on $LAN (OMEGACD_BIND)"'
 check "and prints configs for nginx, Caddy and Traefik, pointed at that address (Q508)" \
   'grep -q "nginx:   location / { proxy_pass http://$LAN:18080; proxy_http_version 1.1; proxy_set_header Upgrade" "$T/install.out" &&
-   grep -q "Caddy:   omegacd.example.com { reverse_proxy $LAN:18080 }" "$T/install.out" &&
+   grep -q "proxy_buffering off; } location = /metrics { return 404; }" "$T/install.out" && grep -q "Caddy:   omegacd.example.com {" "$T/install.out" &&
+   grep -q "^ *respond /metrics 404$" "$T/install.out" && grep -q "^ *reverse_proxy $LAN:18080$" "$T/install.out" &&
    grep -q "Traefik: a file provider.s service, loadBalancer.servers url http://$LAN:18080" "$T/install.out" || { cat "$T/install.out"; false; }'
 login 198.51.100.9 $LAN:18080; login 198.51.100.8 $LAN:18080
 check "an X-Forwarded-For from another address is ignored, said once, naming that address (Q415)" \

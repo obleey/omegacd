@@ -217,10 +217,13 @@ https() {
 
 # proxy_configs: ready lines for the common proxies, forwarding to TARGET (Q416, on another machine too: Q508)
 proxy_configs() {
-	bold "Point your proxy at $TARGET, passing WebSockets (the Agents' connection and the UI's live view), for instance:"
+	bold "Point your proxy at $TARGET, passing WebSockets (the Agents' connection and the UI's live view), /metrics kept to this machine (Q572), for instance:"
 	# shellcheck disable=SC2016 # nginx's variables, printed as they are
-	say '  nginx:   location / { proxy_pass '"$TARGET"'; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $http_connection; proxy_set_header Host $host; proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for; proxy_set_header X-Forwarded-Proto $scheme; proxy_read_timeout 1h; proxy_buffering off; }'
-	say "  Caddy:   ${OMEGACD_DOMAIN:-omegacd.example.com} { reverse_proxy ${TARGET#http://} }"
+	say '  nginx:   location / { proxy_pass '"$TARGET"'; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $http_connection; proxy_set_header Host $host; proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for; proxy_set_header X-Forwarded-Proto $scheme; proxy_read_timeout 1h; proxy_buffering off; } location = /metrics { return 404; }'
+	say "  Caddy:   ${OMEGACD_DOMAIN:-omegacd.example.com} {"
+	say "             respond /metrics 404"
+	say "             reverse_proxy ${TARGET#http://}"
+	say "           }"
 	say "  Traefik: a file provider's service, loadBalancer.servers url $TARGET (README -> Reverse proxy has all three in full)"
 }
 

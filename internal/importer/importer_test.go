@@ -170,7 +170,7 @@ func run(t *testing.T, h Host, o opts) (string, error) {
 	}
 	var out bytes.Buffer
 	err = Write(Options{Repo: o.Repo, AppsDir: "apps", Definitions: "platform/apps.yaml", Force: o.Force, DryRun: o.DryRun, Out: &out,
-		Host: o.HostName, Recipients: req.Recipients}, results)
+		Host: o.HostName, Recipients: req.Recipients, Request: req}, results)
 	return out.String(), err
 }
 

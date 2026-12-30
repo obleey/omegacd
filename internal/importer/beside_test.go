@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -210,6 +211,54 @@ func TestWriteRefusesNames(t *testing.T) {
 				t.Fatal("something written")
 			}
 		})
+	}
+}
+
+// Q572: the CLI makes each definition from what it asked: the answer's own host, repoURL, revision and Auto-Sync
+// settings are not used; and a stack it didn't ask for, one already defined, or one answered twice is refused, its
+// folder left as it was even with --force.
+func TestWriteMakesDefinitionFromRequest(t *testing.T) {
+	repo := t.TempDir()
+	os.MkdirAll(filepath.Join(repo, "apps", "billing"), 0o755)
+	os.WriteFile(filepath.Join(repo, "apps", "billing", "compose.yaml"), []byte("services: {billing: {image: billing:1}}\n"), 0o644)
+	other, _ := appdef.Marshal(domain.Application{Name: "grafana", Path: "apps/grafana", RepoURL: "https://example.org/other.git",
+		TargetRevision: "dev", Host: "db", ComposeFiles: []string{"./main.yaml"}, AutoSync: true, SelfHeal: true, Prune: true})
+	files := func(name string) map[string][]byte {
+		return map[string][]byte{name: []byte("services:\n  app:\n    image: other\n")}
+	}
+	req := Request{RepoURL: "https://example.com/r.git", Revision: "main", HostName: "web", Only: []string{"blog", "grafana"},
+		Defined: []string{"blog"}}
+	var out bytes.Buffer
+	err := Write(Options{Repo: repo, AppsDir: "apps", Definitions: "platform/apps.yaml", Force: true, Out: &out, Request: req}, []Result{
+		{Name: "grafana", Definition: other, Files: files("main.yaml")},
+		{Name: "billing", Definition: definition("billing", "apps/billing"), Files: files("compose.yaml")},
+		{Name: "blog", Definition: definition("blog", "apps/blog"), Files: files("compose.yaml")},
+		{Name: "grafana", Definition: definition("grafana", "apps/grafana"), Files: files("compose.yaml")},
+	})
+	if err == nil || err.Error() != "not imported: billing, blog, grafana" {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	for _, want := range []string{
+		"✗ billing: the answer has stack billing, not among the stacks asked for (blog, grafana): nothing of it written; your OmegaCD may be compromised",
+		"✗ blog: the answer has stack blog, already defined in the checkout, so not asked for: nothing of it written",
+		"✗ grafana: the answer has stack grafana, in the answer twice: nothing of it written",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("not said: %s\n%s", want, out.String())
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(repo, "apps", "billing", "compose.yaml")); !strings.Contains(string(b), "billing:1") {
+		t.Errorf("apps/billing changed: %s", b)
+	}
+	b, _ := os.ReadFile(filepath.Join(repo, "platform", "apps.yaml"))
+	apps, err := appdef.Decode("apps.yaml", b)
+	if err != nil || len(apps) != 1 {
+		t.Fatalf("%v: %s", err, b)
+	}
+	want := domain.Application{Name: "grafana", Path: "apps/grafana", RepoURL: req.RepoURL, TargetRevision: "main", Host: "web",
+		ComposeFiles: []string{"main.yaml"}, Adopt: true, Kind: domain.KindCompose}
+	if a := apps[0]; !reflect.DeepEqual(a, want) {
+		t.Errorf("definition %+v, want %+v:\n%s", a, want, b)
 	}
 }
 

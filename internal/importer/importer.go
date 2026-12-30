@@ -148,23 +148,30 @@ type Options struct {
 	Host       string
 	Recipients []string
 	HostOnly   bool // --host-only: a secret no key of the person's opens keeps the data key the Agent made
+	// Request is what was asked of the Agent: each definition is made from it, not taken from the answer, and only
+	// the stacks it asks for are written (Q572)
+	Request Request
 }
 
 // Write puts the stacks' results into the checkout and reports per stack what it did. A stack that can't be imported
 // is reported and skipped; the error is non-nil if any was.
 func Write(o Options, results []Result) error {
-	var failed []string
+	var failed, seen []string
 	done := 0
 	for _, r := range results {
-		err := write(o, r)
+		err := asked(o.Request, r, seen)
+		if err == nil {
+			err = write(o, r)
+		}
+		seen = append(seen, r.Name)
 		switch {
+		case err != nil:
+			fmt.Fprintf(o.Out, "✗ %s: %v\n", r.Name, err)
+			failed = append(failed, r.Name)
 		case r.Skip == "managed":
 			fmt.Fprintf(o.Out, "· %s: already managed by OmegaCD, skipped\n", r.Name)
 		case r.Skip == "defined":
 			fmt.Fprintf(o.Out, "· %s: already defined in %s, skipped\n", r.Name, o.Definitions)
-		case err != nil:
-			fmt.Fprintf(o.Out, "✗ %s: %v\n", r.Name, err)
-			failed = append(failed, r.Name)
 		default:
 			r.Report.print(o.Out, o.DryRun)
 			if len(r.Report.Encrypted) > 0 && o.Host != "" {
@@ -183,6 +190,23 @@ func Write(o Options, results []Result) error {
 			"Imported Applications have Auto-Sync off: check each one's Diff, then Sync it to take the stack over.\n", path.Dir(o.Definitions))
 	}
 	return nil
+}
+
+// asked is why r may not be written: a stack the request didn't ask for, one already defined that isn't skipped, or
+// one answered twice. The Agent sends none of those; a Control Plane relaying its answer could (Q572).
+func asked(req Request, r Result, seen []string) error {
+	why := ""
+	switch {
+	case len(req.Only) > 0 && !slices.Contains(req.Only, r.Name):
+		why = "not among the stacks asked for (" + strings.Join(req.Only, ", ") + ")"
+	case slices.Contains(req.Defined, r.Name) && r.Skip != "defined":
+		why = "already defined in the checkout, so not asked for"
+	case slices.Contains(seen, r.Name):
+		why = "in the answer twice"
+	default:
+		return nil
+	}
+	return fmt.Errorf("the answer has stack %s, %s: nothing of it written; your OmegaCD may be compromised: turn import off on that Host", r.Name, why)
 }
 
 // write puts one stack's files into the checkout and appends its definition; skipped stacks are left alone.
@@ -268,7 +292,19 @@ func write(o Options, r Result) error {
 			return err
 		}
 	}
-	if err := appendDefinition(filepath.Join(o.Repo, filepath.FromSlash(o.Definitions)), r.Definition); err != nil {
+	// the definition made here, from what was asked (Q572): of the answer's, only its compose files, each among the
+	// files written above
+	if len(composeFiles) == 1 && composeFiles[0] == "compose.yaml" {
+		composeFiles = nil
+	}
+	def, err := appdef.MarshalAdopting(domain.Application{
+		Name: r.Name, RepoURL: o.Request.RepoURL, Path: dir, TargetRevision: o.Request.Revision,
+		ComposeFiles: composeFiles, Host: o.Request.HostName,
+	})
+	if err != nil { // coverage: unreachable, a definition is strings, lists and booleans: it always encodes as YAML
+		return err
+	}
+	if err := appendDefinition(filepath.Join(o.Repo, filepath.FromSlash(o.Definitions)), def); err != nil {
 		return err
 	}
 	if len(r.Report.Encrypted) == 0 || o.Host == "" {

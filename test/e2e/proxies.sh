@@ -100,6 +100,12 @@ for p in $PROXIES; do
   check "$p: a client's own X-Forwarded-For doesn't make it another client" '[ "$code" = 429 ]'
   TOKEN[$p]=$($c -b "$tok" -H 'Content-Type: application/json' -H 'X-Requested-With: omegacd' -d '{"name":"e2e"}' \
     $U/api/settings/tokens | python3 -c 'import json,sys; print(json.load(sys.stdin)["plaintext"])')
+  # /metrics stays where OmegaCD listens: the proxy answers it 404, and no other spelling reaches it either (Q572)
+  check "$p: /metrics isn't served through it" '[ "$($c -o /dev/null -w "%{http_code}" $U/metrics)" = 404 ]'
+  for m in /%6detrics //metrics /./metrics /METRICS; do
+    check "$p: nor $m" '! $c -L --path-as-is "$U$m" | grep -q "^go_goroutines"'
+  done
+  check "$p: /metrics is served where OmegaCD listens, on loopback" 'curl -sf http://127.0.0.1:${PORT[$p]}/metrics | grep -q "^go_goroutines"'
   check "$p: an API token works through it (the CLI's, CI's)" \
     '[ "$($c -o /dev/null -w "%{http_code}" -H "Authorization: Bearer ${TOKEN[$p]}" $U/api/apps)" = 200 ]'
   # the CLI beside it, on loopback: it has no CA setting, and macOS's Go ignores SSL_CERT_FILE
