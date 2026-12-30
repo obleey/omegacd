@@ -44,7 +44,7 @@ func Write(dest string, files []domain.File, blob func(hash string) ([]byte, err
 			keep[out] = true
 		}
 	}
-	if err := prune(dest, keep); err != nil {
+	if err := prune(root, keep); err != nil {
 		return err
 	}
 	werr := writeAll(root, files, blob)
@@ -143,22 +143,22 @@ func writeEntry(root *os.Root, f domain.File, content []byte) error {
 	return root.Chmod(target, perm)
 }
 
-// prune deletes files under dest not in keep, then empty directories.
-func prune(dest string, keep map[string]bool) error {
+// prune deletes files under root not in keep, then empty directories. Through root: a folder swapped for a link since
+// it was read removes nothing outside it (Q572).
+func prune(root *os.Root, keep map[string]bool) error {
 	var dirs []string
-	err := filepath.WalkDir(dest, func(p string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		rel, _ := filepath.Rel(dest, p)
 		if d.IsDir() {
-			if rel != "." {
+			if p != "." {
 				dirs = append(dirs, p)
 			}
 			return nil
 		}
-		if !keep[filepath.ToSlash(rel)] {
-			return os.Remove(p)
+		if !keep[p] {
+			return root.Remove(filepath.FromSlash(p))
 		}
 		return nil
 	})
@@ -167,7 +167,7 @@ func prune(dest string, keep map[string]bool) error {
 	}
 	slices.Reverse(dirs)
 	for _, d := range dirs {
-		_ = os.Remove(d) // fails while non-empty, which is what we want
+		_ = root.Remove(filepath.FromSlash(d)) // fails while non-empty, which is what we want
 	}
 	return nil
 }
