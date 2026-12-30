@@ -13,7 +13,7 @@ services:
       omegacd-proxy: { ipv4_address: "${OMEGACD_PROXY_NET:-172.16.255}.3" }
 
   nginx:
-    image: nginx:1.29-alpine
+    image: nginx:1.29-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de
     ports: ["80:80", "443:443"]
     volumes:
       - ./proxy/nginx.conf:/etc/nginx/conf.d/default.conf:ro

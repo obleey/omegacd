@@ -68,6 +68,24 @@ func TestAllAndMarked(t *testing.T) {
 	if markedUnreachable(lines(""), block{start: 9, end: 12}) {
 		t.Fatal("marked past the end of the file")
 	}
+	// Go 1.27.5: the if's block starts on the line after the marker's; a block after a marked line that opens none isn't
+	if !markedUnreachable(lines(""), block{start: 4, end: 5}) {
+		t.Fatal("the block after its if's marked line")
+	}
+	two := func(string) []string { return []string{"x() // coverage: unreachable, a", "y()"} }
+	if markedUnreachable(two(""), block{start: 2, end: 2}) {
+		t.Fatal("marked by a statement before it")
+	}
+	if !markedUnreachable([]string{"case 1: // coverage: unreachable, b", "y()"}, block{start: 2, end: 2}) {
+		t.Fatal("a case's body")
+	}
+	fn := []string{"func f() error {", "	// coverage: unreachable, c", "	return nil", "}"}
+	if !markedUnreachable(fn, block{start: 3, end: 4}) {
+		t.Fatal("a func's body after its comment line")
+	}
+	if markedUnreachable([]string{"// coverage: unreachable, d", "", "y()"}, block{start: 3, end: 3}) {
+		t.Fatal("marked across a blank line")
+	}
 }
 
 func TestUsageAndBadInput(t *testing.T) {

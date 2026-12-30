@@ -24,7 +24,8 @@
 #                                 any of deploy/compose.agent.yaml's (OMEGACD_AGENT_WORKDIR, OMEGACD_DOCKER_GID, …)
 #           OMEGACD_AGENT_MOVE    yes (default) | no: an Agent installed the other way here (systemd or container)
 #                                 has its keys moved to this one, and is stopped; no refuses to install a second one
-#   OMEGACD_VERSION, OMEGACD_IMAGE, OMEGACD_DOWNLOAD, OMEGACD_RAW: another version, image or place to fetch from
+#   OMEGACD_IMAGE, OMEGACD_DOWNLOAD, OMEGACD_RAW: another image or place to fetch from; OMEGACD_VERSION only for the
+#   development copy: a release's install.sh installs its own version
 # Running it again upgrades to its version and keeps the keys and settings (Q267); with the Agent installed the other
 # way, it moves the Agent's keys and database over (M7-04 finding 40). OmegaCD's settings are in omegacd.yaml
 # (Q389, Q395, Q396): next to compose.yaml or compose.agent.yaml, /etc/omegacd/ with the .deb, ~/.config/omegacd/ as a
@@ -49,9 +50,15 @@ case ${OMEGACD_VERSION:-$RELEASE} in
 @*) die "this is the development copy: use the install.sh of a release (https://github.com/obleey/omegacd/releases), or set OMEGACD_VERSION" ;;
 esac
 VERSION=${OMEGACD_VERSION:-$RELEASE}
+# a release's copy pins its own image and files: another version is that version's install.sh
+case $RELEASE in @*) ;; *) [ "$VERSION" = "$RELEASE" ] ||
+	die "this install.sh installs $RELEASE: for $VERSION run its own, https://github.com/obleey/omegacd/releases/download/$VERSION/install.sh" ;;
+esac
 DOWNLOAD=${OMEGACD_DOWNLOAD:-https://github.com/obleey/omegacd/releases/download/$VERSION}
 RAW=${OMEGACD_RAW:-https://raw.githubusercontent.com/obleey/omegacd/$VERSION/deploy}
-IMAGE=${OMEGACD_IMAGE:-ghcr.io/obleey/omegacd:${VERSION#v}}
+IMAGE=${OMEGACD_IMAGE:-ghcr.io/obleey/omegacd:${VERSION#v}@@IMAGE_DIGEST@} # the release's image by its digest (E1)
+# the placeholder split by quotes, as CADDY_IMAGE's (Q495): the development copy pulls by tag
+case $IMAGE in *@'IMAGE'_DIGEST@) IMAGE=${IMAGE%%@*} ;; esac
 # Caddy with caddy-dns/cloudflare for OMEGACD_TLS=cloudflare-dns, built with this release, its digest pinned (Q406)
 CADDY_IMAGE=${OMEGACD_CADDY_IMAGE:-ghcr.io/obleey/omegacd-caddy:2.10-$VERSION@@CADDY_DIGEST@}
 
@@ -111,6 +118,19 @@ fingerprint_of() { have openssl && openssl x509 -noout -fingerprint -sha256 -in 
 
 fetch() { # url file
 	if have curl; then curl -fsSL "$1" -o "$2"; elif have wget; then wget -qO "$2" "$1"; else die "need curl or wget"; fi
+}
+
+# getdeploy PATH FILE: PATH of this release's repository (deploy/…, packaging/…) into FILE, checked against the sha256
+# the release wrote into this script (E1), FILE untouched when it doesn't match; the development copy has none to check
+DEPLOY_SUMS='@DEPLOY_SUMS@'
+getdeploy() {
+	fetch "${RAW%/deploy}/$1" "$2.new" || die "could not fetch ${RAW%/deploy}/$1"
+	case $DEPLOY_SUMS in @*) mv "$2.new" "$2" && return ;; esac
+	want=
+	for e in $DEPLOY_SUMS; do [ "${e#*:}" != "$1" ] || want=${e%%:*}; done
+	got=$( (sha256sum "$2.new" 2>/dev/null || shasum -a 256 "$2.new") | cut -d' ' -f1)
+	[ -n "$want" ] && [ "$got" = "$want" ] || { rm -f "$2.new"; die "${RAW%/deploy}/$1 isn't the file of release $VERSION: refused"; }
+	mv "$2.new" "$2"
 }
 
 # settings FILE ARG...: omegacd.yaml FILE updated in place by oc config example --update - ARG... (Q396), its inode kept
@@ -432,18 +452,18 @@ install_compose() {
 			OMEGACD_CLOUDFLARE=N # Cloudflare's proxy checks the certificate against public CAs: not a private one
 		fi
 	fi
-	fetch "$RAW/compose.yaml" compose.yaml
+	getdeploy "deploy/compose.yaml" compose.yaml
 	proxy= # Caddy, from deploy/proxy
 	[ "$OMEGACD_PROXY" != caddy ] || proxy=caddy
 	files=compose.yaml
 	case $OMEGACD_PROXY:${OMEGACD_PROXY_AT:-} in
-	external:host) mkdir -p proxy && fetch "$RAW/proxy/host.yaml" proxy/host.yaml && files=compose.yaml:proxy/host.yaml ;;
-	external:container) mkdir -p proxy && fetch "$RAW/proxy/external.yaml" proxy/external.yaml && files=compose.yaml:proxy/external.yaml ;;
+	external:host) mkdir -p proxy && getdeploy "deploy/proxy/host.yaml" proxy/host.yaml && files=compose.yaml:proxy/host.yaml ;;
+	external:container) mkdir -p proxy && getdeploy "deploy/proxy/external.yaml" proxy/external.yaml && files=compose.yaml:proxy/external.yaml ;;
 	esac
 	if [ -n "$proxy" ]; then
 		mkdir -p proxy/tls
-		for f in caddy.yaml caddy-files.yaml caddy-cloudflare-dns.yaml Caddyfile Caddyfile.cloudflare; do fetch "$RAW/proxy/$f" "proxy/$f"; done
-		for f in public public-acme cloudflare-dns internal files; do fetch "$RAW/proxy/tls/$f.caddy" "proxy/tls/$f.caddy"; done
+		for f in caddy.yaml caddy-files.yaml caddy-cloudflare-dns.yaml Caddyfile Caddyfile.cloudflare; do getdeploy "deploy/proxy/$f" "proxy/$f"; done
+		for f in public public-acme cloudflare-dns internal files; do getdeploy "deploy/proxy/tls/$f.caddy" "proxy/tls/$f.caddy"; done
 		caddyfile=Caddyfile
 		case $OMEGACD_CLOUDFLARE in y* | Y* | 1) caddyfile=Caddyfile.cloudflare ;; esac
 		files=compose.yaml:proxy/caddy.yaml
@@ -454,7 +474,7 @@ install_compose() {
 		# a private CA served for omegacd login (Q499): mounted from the start, internal's empty until Caddy made it
 		if [ "$OMEGACD_TLS" = internal ] || [ -s ca.pem ]; then
 			[ -e ca.pem ] || : >ca.pem
-			fetch "$RAW/proxy/ca.yaml" proxy/ca.yaml
+			getdeploy "deploy/proxy/ca.yaml" proxy/ca.yaml
 			files=$files:proxy/ca.yaml
 		fi
 	fi
@@ -903,8 +923,8 @@ agent_container() {
 	fi
 	own "$OMEGACD_AGENT_DIR"
 	cd "$OMEGACD_AGENT_DIR"
-	fetch "$RAW/compose.agent.yaml" compose.agent.yaml
-	fetch "$RAW/compose.agent-ca.yaml" compose.agent-ca.yaml
+	getdeploy "deploy/compose.agent.yaml" compose.agent.yaml
+	getdeploy "deploy/compose.agent-ca.yaml" compose.agent-ca.yaml
 	agent_ca "$PWD/ca.pem" # mounted by compose.agent-ca.yaml, named in COMPOSE_FILE while it is there (Q482)
 	CAFILE=
 	cfiles=compose.agent.yaml
@@ -966,7 +986,7 @@ EOF
 		# Self-Heal reads events from a file, logs go to capped files (Q246); podman-restart starts the containers with
 		# restart: always at boot (M7-04 finding 37)
 		mkdir -p ~/.config/containers/containers.conf.d
-		fetch "${RAW%/deploy}/packaging/containers.conf.d/omegacd-agent.conf" ~/.config/containers/containers.conf.d/omegacd-agent.conf
+		getdeploy packaging/containers.conf.d/omegacd-agent.conf ~/.config/containers/containers.conf.d/omegacd-agent.conf
 		systemctl --user stop podman.service 2>/dev/null || true # its next start reads it
 		podman_restart "$w"
 	fi
