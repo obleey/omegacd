@@ -60,7 +60,7 @@ IMAGE=${OMEGACD_IMAGE:-ghcr.io/obleey/omegacd:${VERSION#v}@@IMAGE_DIGEST@} # the
 # the placeholder split by quotes, as CADDY_IMAGE's (Q495): the development copy pulls by tag
 case $IMAGE in *@'IMAGE'_DIGEST@) IMAGE=${IMAGE%%@*} ;; esac
 # Caddy with caddy-dns/cloudflare for OMEGACD_TLS=cloudflare-dns, built with this release, its digest pinned (Q406)
-CADDY_IMAGE=${OMEGACD_CADDY_IMAGE:-ghcr.io/obleey/omegacd-caddy:2.10-$VERSION@@CADDY_DIGEST@}
+CADDY_IMAGE=${OMEGACD_CADDY_IMAGE:-ghcr.io/obleey/omegacd-caddy:2.11-$VERSION@@CADDY_DIGEST@}
 
 have() { command -v "$1" >/dev/null 2>&1; }
 asroot() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; }
@@ -753,17 +753,29 @@ move() {
 	ok "moved the Agent's keys and database from $was, which is stopped: the Host keeps its identity (M7-04 finding 40)"
 }
 
-# deb: the release's package for this machine, checked against the release's SHA256SUMS, installed or upgraded
+# deb: the release's package for this machine, checked against the sha256 the release wrote into this script (Q572),
+# not a SHA256SUMS fetched beside it; the development copy has none, and checks the SHA256SUMS. Installed or upgraded
+DEB_SUMS='@DEB_SUMS@'
 deb() {
 	arch=$(dpkg --print-architecture)
 	name=omegacd_${VERSION}_linux_$arch.deb
 	tmp=$(mktemp -d)
 	trap 'rm -rf "$tmp"' EXIT
 	fetch "$DOWNLOAD/$name" "$tmp/$name"
-	fetch "$DOWNLOAD/SHA256SUMS" "$tmp/SHA256SUMS"
-	(cd "$tmp" && grep " $name\$" SHA256SUMS | sha256sum -c - >/dev/null) || die "$name doesn't match the release's SHA256SUMS"
+	case $DEB_SUMS in
+	@*)
+		fetch "$DOWNLOAD/SHA256SUMS" "$tmp/SHA256SUMS"
+		(cd "$tmp" && grep " $name\$" SHA256SUMS | sha256sum -c - >/dev/null) || die "$name doesn't match the release's SHA256SUMS"
+		;;
+	*)
+		want=
+		for e in $DEB_SUMS; do [ "${e#*:}" != "$name" ] || want=${e%%:*}; done
+		got=$( (sha256sum "$tmp/$name" 2>/dev/null || shasum -a 256 "$tmp/$name") | cut -d' ' -f1)
+		[ -n "$want" ] && [ "$got" = "$want" ] || die "$DOWNLOAD/$name isn't the package of release $VERSION: refused"
+		;;
+	esac
 	chmod 0755 "$tmp" && chmod 0644 "$tmp/$name" # apt reads it as its own user
-	say "Installing $name…"
+	say "Installing ${name}…"
 	# apt's own daily run (apt-daily, unattended-upgrades) may hold dpkg's lock, on a fresh server most of all: waited
 	# for, up to 5 minutes, not failed on at once
 	asroot env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y -q "$tmp/$name" >"$tmp/apt.log" 2>&1 ||
