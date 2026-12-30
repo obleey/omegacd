@@ -160,9 +160,24 @@ func check(blocks map[block]count, lines func(string) []string) report {
 	return r
 }
 
-// markedUnreachable reports whether a line of b carries the marker (the block of an if starts on the if's line).
+// markedUnreachable reports whether a line of b carries the marker, or a line just before it that is part of its
+// opening: since Go 1.27.5 a block starts on its first statement, after the if, case or func line that opens it and the
+// comment lines between.
 func markedUnreachable(lines []string, b block) bool {
-	for i := b.start; i <= b.end && i <= len(lines); i++ {
+	from := b.start
+	for p := b.start - 1; p >= 1 && p <= len(lines); p-- {
+		code, _, _ := strings.Cut(lines[p-1], "//")
+		code = strings.TrimSpace(code)
+		if code != "" && !strings.HasSuffix(code, "{") && !strings.HasSuffix(code, ":") ||
+			code == "" && !strings.Contains(lines[p-1], "//") {
+			break
+		}
+		from = p
+		if code != "" {
+			break
+		}
+	}
+	for i := from; i <= b.end && i <= len(lines); i++ {
 		if strings.Contains(lines[i-1], marker) {
 			return true
 		}
