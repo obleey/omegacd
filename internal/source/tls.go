@@ -121,13 +121,27 @@ func caPool(dir string) (*x509.CertPool, error) {
 	return pool, nil
 }
 
+// keyPair is the certificate and private key in dir, the key refused when others than its owner may read it, as
+// crypto.LoadKey does (Q571, Q572).
+func keyPair(dir, cert, key string) (tls.Certificate, error) {
+	path := filepath.Join(dir, key)
+	fi, err := os.Stat(path)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	if m := fi.Mode().Perm(); m&0o077 != 0 {
+		return tls.Certificate{}, fmt.Errorf("%s is mode %04o: only its owner may read a key: chmod 600 %s (a Docker secret: mode 0400)", path, m, path)
+	}
+	return tls.LoadX509KeyPair(filepath.Join(dir, cert), path)
+}
+
 // ServerTLS accepts only clients with a certificate from the CA in dir: the Control Plane.
 func ServerTLS(dir string) (*tls.Config, error) {
 	pool, err := caPool(dir)
 	if err != nil {
 		return nil, err
 	}
-	cert, err := tls.LoadX509KeyPair(filepath.Join(dir, serverCert), filepath.Join(dir, serverKey))
+	cert, err := keyPair(dir, serverCert, serverKey)
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +155,7 @@ func ClientTLS(dir, serverName string) (*tls.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	cert, err := tls.LoadX509KeyPair(filepath.Join(dir, clientCert), filepath.Join(dir, clientKey))
+	cert, err := keyPair(dir, clientCert, clientKey)
 	if err != nil {
 		return nil, err
 	}
