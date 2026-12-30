@@ -157,7 +157,7 @@ INSTALL="$T/install.sh" setup "$CADDYF:proxy/caddy-cloudflare-dns.yaml:$T/ports.
   CLOUDFLARE_API_TOKEN=$TOKEN OMEGACD_HTTPS_WAIT=5
 check "a released install.sh: cloudflare-dns with the omegacd-caddy image it pins (Q406, Q495)" \
   '! grep -q "has no omegacd-caddy image" "$T/install.out" &&
-   grep -qx "OMEGACD_CADDY_IMAGE=ghcr.io/obleey/omegacd-caddy:2.10-v0.0.0-e2e@$DIGEST" "$CPD/.env" || { cat "$T/install.out"; false; }'
+   grep -qx "OMEGACD_CADDY_IMAGE=ghcr.io/obleey/omegacd-caddy:2.11-v0.0.0-e2e@$DIGEST" "$CPD/.env" || { cat "$T/install.out"; false; }'
 check "and its own image by digest, unless OMEGACD_IMAGE says otherwise (E1)" \
   'grep -qF "IMAGE=\${OMEGACD_IMAGE:-ghcr.io/obleey/omegacd:\${VERSION#v}@$DIGEST}" "$T/install.sh"'
 # the deploy files it fetches are the release's, by the sha256 it carries: one changed is refused, the one there kept

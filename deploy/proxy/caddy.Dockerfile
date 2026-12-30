@@ -1,8 +1,13 @@
 # omegacd-caddy (Q406): Caddy with caddy-dns/cloudflare, for OMEGACD_TLS=cloudflare-dns only (proxy/caddy-cloudflare-dns.yaml);
 # built by each release for amd64 and arm64, its digest in the release's SHA256SUMS and in its install.sh. Other DNS
 # providers on request. Its bases by digest (E5).
-FROM caddy:2.10-builder@sha256:01668408cc26e2e00c9d067c30cb43b2ba14ad1f2808beda55503cb2a31f59dc AS build
-RUN xcaddy build --with github.com/caddy-dns/cloudflare@v0.2.4
+FROM caddy:2.11-builder@sha256:409a9e515de42fb07fda78ac23b0c37f75d6a039858c399cad3de5c1c97eeeeb AS build
+# and two of Caddy's modules past the fixes its release lacks (Q572); Renovate keeps each version
+RUN xcaddy build --with github.com/caddy-dns/cloudflare@v0.2.4 \
+    --replace github.com/klauspost/compress=github.com/klauspost/compress@v1.20.2 \
+    --replace golang.org/x/net=golang.org/x/net@v0.65.0
 
-FROM caddy:2.10@sha256:c3d7ee5d2b11f9dc54f947f68a734c84e9c9666c92c88a7f30b9cba5da182adb
+FROM caddy:2.11@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
+# Alpine's fixes since the base was built: each release's image has them (Q572)
+RUN apk upgrade --no-cache
 COPY --from=build /usr/bin/caddy /usr/bin/caddy

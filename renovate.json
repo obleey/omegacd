@@ -86,7 +86,7 @@
       "automerge": false
     },
     {
-      "description": "Images: Dockerfile bases, the remote-copy helper, the test engine and the CI secret scanner",
+      "description": "Images: Dockerfile bases, the importer's helper, the CI secret scanner and the release's buildkit and binfmt",
       "matchDatasources": [
         "docker"
       ],
@@ -95,26 +95,51 @@
   ],
   "customManagers": [
     {
-      "description": "gitleaks image run in CI",
+      "description": "Images run in CI by digest: the gitleaks secret scanner, the buildkit setup-buildx-action starts (Q572)",
       "customType": "regex",
       "managerFilePatterns": [
         "/^\\.github/workflows/.+\\.ya?ml$/"
       ],
       "matchStrings": [
-        "(?<depName>ghcr\\.io/gitleaks/gitleaks):(?<currentValue>v[0-9.]+)"
+        "(?<depName>ghcr\\.io/gitleaks/gitleaks):(?<currentValue>v[0-9.]+)@(?<currentDigest>sha256:[a-f0-9]{64})",
+        "image=(?<depName>moby/buildkit):(?<currentValue>v[0-9.]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
       ],
       "datasourceTemplate": "docker"
     },
     {
-      "description": "Images pinned in Go code: the busybox helper that copies files to remote Hosts, and docker:dind for the remote-Host tests",
+      "description": "The binfmt image setup-qemu-action runs, by digest; its tags are qemu-v<version> (Q572)",
       "customType": "regex",
       "managerFilePatterns": [
-        "/^internal/engine/.+\\.go$/"
+        "/^\\.github/workflows/.+\\.ya?ml$/"
       ],
       "matchStrings": [
-        "\"(?<depName>busybox|docker):(?<currentValue>[0-9][^\"]*)\""
+        "(?<depName>docker\\.io/tonistiigi/binfmt):(?<currentValue>qemu-v[0-9.]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "regex:^qemu-v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
+    },
+    {
+      "description": "Images pinned in Go code by digest: the busybox helper the importer reads a Host's files with (Q572)",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^internal/.+\\.go$/"
+      ],
+      "matchStrings": [
+        "\"(?<depName>busybox):(?<currentValue>[0-9][^\"@]*)@(?<currentDigest>sha256:[a-f0-9]{64})\""
       ],
       "datasourceTemplate": "docker"
+    },
+    {
+      "description": "Go modules omegacd-caddy builds with: xcaddy's --with and --replace in caddy.Dockerfile (Q572)",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^deploy/proxy/caddy\\.Dockerfile$/"
+      ],
+      "matchStrings": [
+        "--with (?<depName>[^@\\s]+)@(?<currentValue>v[0-9][^\\s]*)",
+        "--replace (?<depName>[^=\\s]+)=[^@\\s]+@(?<currentValue>v[0-9][^\\s]*)"
+      ],
+      "datasourceTemplate": "go"
     }
   ]
 }
