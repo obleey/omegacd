@@ -320,11 +320,29 @@ func (e *Engine) othersWrite(ctx context.Context, project, dir string, writes fu
 // through reports whether a folder holds one that resolving a path of p's reads, or a file compose read for it:
 // each parent's own resolution, which only a writer above that parent could change.
 func through(app domain.Application, p *types.Project, dir string) func(string) bool {
-	var dirs []string
+	var paths []string
 	for _, b := range projectPaths(p) {
-		dirs = append(dirs, infolder.Dirs(b.raw)...)
+		paths = append(paths, b.raw)
 	}
-	for _, f := range readFiles(app, p, dir) {
+	return holds(append(paths, readFiles(app, p, dir)...))
+}
+
+// opens reports whether a folder holds a file compose opens for app's project in dir, as the files name them before
+// the load: a writer there could make one a FIFO once the Agent checked it, and compose's open would wait for good
+// (Q572). One named by a variable may be anywhere in the folder.
+func opens(app domain.Application, dir string) func(string) bool {
+	files := composeReads(app, dir)
+	if slices.ContainsFunc(files, func(f string) bool { return strings.Contains(f, "$") }) {
+		dir := infolder.Physical(dir)
+		return func(w string) bool { return infolder.Within(w, dir) || infolder.Within(dir, w) }
+	}
+	return holds(files)
+}
+
+// holds reports whether a folder holds one that resolving a path of paths reads.
+func holds(paths []string) func(string) bool {
+	var dirs []string
+	for _, f := range paths {
 		dirs = append(dirs, infolder.Dirs(f)...)
 	}
 	return func(w string) bool {
@@ -332,21 +350,10 @@ func through(app domain.Application, p *types.Project, dir string) func(string) 
 	}
 }
 
-// readFiles is every file compose read for p from dir: its compose files, those they include or extend, .env and the
-// env files of its includes, its containers' env and label files.
+// readFiles is every file compose read for p from dir: composeReads, and its containers' env and label files as
+// interpolated.
 func readFiles(app domain.Application, p *types.Project, dir string) []string {
-	files := []string{filepath.Join(dir, ".env")}
-	var top []string
-	for _, f := range app.ComposeFilesIn(dir) {
-		top = append(top, filepath.Join(dir, f))
-	}
-	envs, walked, _ := infolder.Files(dir, top) // refused or not: what a writer changed since the load counts
-	files = append(append(append(files, top...), envs...), walked...)
-	if len(app.ComposeFiles) == 0 { // which one compose took depends on which are there: one a writer took away too
-		for _, f := range domain.DefaultComposeFiles {
-			files = append(files, filepath.Join(dir, f))
-		}
-	}
+	files := composeReads(app, dir)
 	for _, s := range p.Services {
 		specs := []types.ContainerSpec{s.ContainerSpec}
 		for _, h := range s.PreStart {
@@ -357,6 +364,24 @@ func readFiles(app domain.Application, p *types.Project, dir string) []string {
 				files = append(files, f.Path)
 			}
 			files = append(files, c.LabelFiles...)
+		}
+	}
+	return files
+}
+
+// composeReads is every file compose may open for app's project in dir, as its files name them: its compose files,
+// those they include or extend, .env and the env files of its includes, its services' env and label files.
+func composeReads(app domain.Application, dir string) []string {
+	files := []string{filepath.Join(dir, ".env")}
+	var top []string
+	for _, f := range app.ComposeFilesIn(dir) {
+		top = append(top, filepath.Join(dir, f))
+	}
+	envs, walked, _ := infolder.Files(dir, top) // refused or not: what a writer changed since the load counts
+	files = append(append(append(files, top...), envs...), walked...)
+	if len(app.ComposeFiles) == 0 { // which one compose took depends on which are there: one a writer took away too
+		for _, f := range domain.DefaultComposeFiles {
+			files = append(files, filepath.Join(dir, f))
 		}
 	}
 	return files
@@ -390,13 +415,6 @@ func projectPaths(p *types.Project) []bindUse {
 				if v.Type == types.VolumeTypeBind {
 					paths = append(paths, bindUse{fmt.Sprintf("service %q", name), infolder.Physical(v.Source), filepath.Clean(v.Source), !v.ReadOnly})
 				}
-			}
-			// compose reads them before the Sync stops a writer: one a container writes may block the load (Q572)
-			for _, f := range sp.EnvFiles {
-				paths = append(paths, bindUse{fmt.Sprintf("service %q env_file", name), infolder.Physical(f.Path), filepath.Clean(f.Path), false})
-			}
-			for _, f := range sp.LabelFiles {
-				paths = append(paths, bindUse{fmt.Sprintf("service %q label_file", name), infolder.Physical(f), filepath.Clean(f), false})
 			}
 		}
 	}

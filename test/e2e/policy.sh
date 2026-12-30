@@ -96,6 +96,13 @@ for _ in $(seq 100); do [ -p "$AGENT_WORK/$APP/data/x.env" ] && break; sleep 0.1
 deploy "    env_file: [{path: ./data/x.env, required: false}]\n"
 check "a FIFO where an env_file is named fails the Sync, naming it" 'refused "x.env is not a regular file"'
 docker rm -f $APP-w-1 >/dev/null 2>&1; rm -r "$REPO/web/data"
+# an env_file under the project's own writable bind: its writer stops before the load, and it deploys
+printf 'A=1\n' > "$REPO/web/app.env"
+deploy "    volumes: [\".:/app\"]\n    env_file: [app.env]\n"
+check "an env_file under the project's own writable bind deploys" '[ $RC -eq 0 ] || { echo "$OUT" >&2; false; }'
+deploy "    volumes: [\".:/app\"]\n    env_file: [app.env]\n    environment: {B: \"2\"}\n"
+check "and deploys again with that writer running" '[ $RC -eq 0 ] || { echo "$OUT" >&2; false; }'
+rm "$REPO/web/app.env"
 ln -s b "$REPO/web/a"; ln -s "$STATE" "$REPO/web/b"
 deploy "    volumes: [\"./a:/a\"]\n"
 check "a bind of a link chain leading out of the folder is refused where the Revision is made, the link named" \

@@ -24,12 +24,18 @@ import (
 // naming file's, or an include's project_directory, depending; each is checked against all of them, so no choice of
 // compose's leads out. A path named by a variable is refused: what it is isn't known before the load. It returns the
 // env files compose reads for an include's interpolation, wherever compose may take them from: their values may be
-// secrets; and every compose file compose may read for them, there or not.
+// secrets; and every compose file compose may read for them, there or not, with the env and label files their services
+// name (one named by a variable as it is): compose opens them all.
 func Files(dir string, files []string) (envs, read []string, err error) {
 	bases, named, envNamed, seen, walked := []string{dir}, []string{}, []string{}, map[string]bool{}, map[string]bool{}
+	var svcFiles []string
 	compose := func() []string { // what it walked, also when it refuses: a writer may have changed what compose read
 		maps.Copy(walked, seen)
-		return slices.Sorted(maps.Keys(walked))
+		read := slices.Sorted(maps.Keys(walked))
+		for _, f := range svcFiles {
+			read = append(read, candidates(f, bases)...)
+		}
+		return read
 	}
 	envList := func() (envs []string) { // likewise
 		for _, e := range envNamed {
@@ -100,6 +106,12 @@ func Files(dir string, files []string) (envs, read []string, err error) {
 				if e, ok := s["extends"].(map[string]any); ok {
 					composeFiles = append(composeFiles, strs(e["file"])...)
 				}
+				hooks, _ := s["pre_start"].([]any)
+				for _, h := range append(hooks, any(s)) {
+					if h, ok := h.(map[string]any); ok {
+						svcFiles = append(append(svcFiles, envFiles(h["env_file"])...), strs(h["label_file"])...)
+					}
+				}
 			}
 		}
 		named = append(named, composeFiles...)
@@ -162,6 +174,18 @@ func candidates(p string, bases []string) []string {
 		c = append(c, filepath.Join(b, p))
 	}
 	return c
+}
+
+// envFiles is an env_file's paths: a string, or a list of strings and {path: …}.
+func envFiles(v any) []string {
+	s := strs(v)
+	l, _ := v.([]any)
+	for _, x := range l {
+		if m, ok := x.(map[string]any); ok {
+			s = append(s, strs(m["path"])...)
+		}
+	}
+	return s
 }
 
 // strs is a yaml value that is a string or a list of them.

@@ -464,13 +464,14 @@ an rc that had no `allow`, an Application using any of this fails its Sync, nami
 containers keep running. A `pre_start` hook is checked as a container of its own; `jobs:` are refused for
 now. A logging driver other than `json-file`, `local`, `journald` or `none` needs `privileged`: the engine runs it
 with the Host's files and sockets. Never allowed: the Agent's state dir, its work dirs and other Applications' folders,
-`provider:` services and `models:`, a bind (or a config's, secret's, `env_file`'s or `label_file`'s file) under a folder
-of the Application's that a container binds writable, a bind or a file under a folder a running container of another
+`provider:` services and `models:`, a bind (or a config's or secret's file) under a folder of the Application's that a
+container binds writable, a bind or a file under a folder a running container of another
 project binds writable (so don't nest the folders `binds:` allows one Application in those another writes: give each
 its own), a namespace named by its path (Podman's `ns:`), a file the Agent reads that isn't a regular file (a FIFO), a
 path naming `..` (past a link it leads elsewhere than it reads), and any service setting this OmegaCD doesn't know yet
 (a newer Compose's): the Sync names it. A container of the last Revision that can write
-what the new one reads or mounts is stopped first, and the project loaded again; it starts again if the Sync fails.
+what the new one reads or mounts is stopped first (one writing a file compose opens, `.env` or an `env_file`, before
+the project is loaded), and the project loaded again; it starts again if the Sync fails.
 That is on every Sync, Self-Heal's too: a container binding the Application's folder writable (`.:/app`) restarts
 each time. Bind it read-only (`.:/app:ro`), or only the subfolder it writes. Every file the Agent reads for a project
 (compose files, `.env`, `env_file`, `label_file`, `include` with its `env_file`, `extends`, configs' and secrets'

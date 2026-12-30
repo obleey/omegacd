@@ -39,6 +39,15 @@ func TestFiles(t *testing.T) {
 	if err != nil || !slices.Contains(envs, filepath.Join(dir, "sub", ".env")) || slices.Contains(envs, "/dev/null") {
 		t.Errorf("the env files compose reads: %v, %v", envs, err)
 	}
+	// and the env and label files its services name, a hook's too, as named: compose opens them
+	os.WriteFile(filepath.Join(dir, "svc.yaml"), []byte("services:\n  s:\n    env_file: [a.env, {path: b.env}]\n    label_file: c.labels\n"+
+		"    pre_start: [{env_file: d.env}]\n  t:\n    env_file: ${X}.env\n"), 0o644)
+	_, read, err := Files(dir, []string{filepath.Join(dir, "svc.yaml")})
+	for _, f := range []string{"a.env", "b.env", "c.labels", "d.env", "${X}.env"} {
+		if err != nil || !slices.Contains(read, filepath.Join(dir, f)) {
+			t.Errorf("%s not among %v, %v", f, read, err)
+		}
+	}
 }
 
 // A compose file that isn't a regular file is refused before it is read: a FIFO would hold the reader (Q572).
