@@ -168,12 +168,17 @@ Each puts the proxy and the Control Plane on a network of their own, the proxy a
 
 #### Caddy and its certificate
 
-With `proxy/caddy.yaml`, `OMEGACD_TLS` in `.env` says how Caddy gets the certificate for `OMEGACD_DOMAIN`:
+With `proxy/caddy.yaml`, `OMEGACD_TLS` in `.env` says how Caddy gets the certificate for `OMEGACD_DOMAIN`. Caddy runs
+OmegaCD's own image, `ghcr.io/obleey/omegacd-caddy`: Caddy with the
+[caddy-dns/cloudflare](https://github.com/caddy-dns/cloudflare) module, rebuilt by each release with the fixes since
+Caddy's own image (its Alpine packages upgraded, its Go modules past their known vulnerabilities). `install.sh` sets
+`OMEGACD_CADDY_IMAGE` in `.env` to its release's by digest, also listed in the release's `SHA256SUMS`; by hand, without
+it, `proxy/caddy.yaml` runs the latest release's `omegacd-caddy:2.11`.
 
 | `OMEGACD_TLS` | The certificate | It needs |
 |---|---|---|
 | `public` (default) | Let's Encrypt's (ZeroSSL's besides), over ports 80 and 443; your company's ACME server instead with `OMEGACD_ACME_CA`, its directory URL | the name pointing at this machine, ports 80 and 443 open to the internet |
-| `cloudflare-dns` | Let's Encrypt's, proven through Cloudflare's DNS: no inbound port, so a name only your network knows gets a public certificate too: nothing to install on any browser, CLI or Agent, the choice when you have a domain on Cloudflare (`install.sh` suggests it for a name that doesn't resolve on the internet) | the zone on Cloudflare; `CLOUDFLARE_API_TOKEN` in `.env`, a token from My Profile → API Tokens with Zone → DNS → Edit on that zone alone; `COMPOSE_FILE` with `proxy/caddy-cloudflare-dns.yaml`, which runs `ghcr.io/obleey/omegacd-caddy` (Caddy with [caddy-dns/cloudflare](https://github.com/caddy-dns/cloudflare), built by each release, its digest pinned by that release's `install.sh` and listed in its `SHA256SUMS`) |
+| `cloudflare-dns` | Let's Encrypt's, proven through Cloudflare's DNS: no inbound port, so a name only your network knows gets a public certificate too: nothing to install on any browser, CLI or Agent, the choice when you have a domain on Cloudflare (`install.sh` suggests it for a name that doesn't resolve on the internet) | the zone on Cloudflare; `CLOUDFLARE_API_TOKEN` in `.env`, a token from My Profile → API Tokens with Zone → DNS → Edit on that zone alone; `COMPOSE_FILE` with `proxy/caddy-cloudflare-dns.yaml`, which gives Caddy the token |
 | `internal` | Caddy's own CA's: for a network with no public domain at all (`omegacd.home.lan`) | nothing; every browser, CLI and Agent must be given its root, which `install.sh` saves as `ca.pem` next to `compose.yaml` |
 | `files` | yours, `OMEGACD_TLS_CERT` (the full chain) and `OMEGACD_TLS_KEY`, read where they are | `COMPOSE_FILE` with `proxy/caddy-files.yaml`, which mounts `OMEGACD_TLS_DIR`, the folder holding both and what their links point to (certbot's `live/` and `archive/`: `/etc/letsencrypt`); for a private CA, its certificate as `ca.pem` |
 

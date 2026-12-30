@@ -35,10 +35,10 @@ jobs:
           path: web/build
           retention-days: 1
 
-  # Caddy with caddy-dns/cloudflare for OMEGACD_TLS=cloudflare-dns (Q406): its digest pinned in this release's
-  # install.sh and listed in SHA256SUMS
+  # OmegaCD's Caddy, for OMEGACD_PROXY=caddy in every OMEGACD_TLS mode (Q406, Q572): Caddy with caddy-dns/cloudflare and
+  # the fixes since Caddy's own image; its digest pinned in this release's install.sh and listed in SHA256SUMS
   caddy:
-    name: Caddy image (cloudflare-dns)
+    name: Caddy image
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -74,7 +74,7 @@ jobs:
             ghcr.io/obleey/omegacd-caddy:2.11-${{ github.ref_name }}
           labels: |
             org.opencontainers.image.title=omegacd-caddy
-            org.opencontainers.image.description=Caddy with caddy-dns/cloudflare, for OmegaCD's OMEGACD_TLS=cloudflare-dns
+            org.opencontainers.image.description=Caddy with caddy-dns/cloudflare and its fixes, OmegaCD's proxy (deploy/proxy/caddy.yaml)
             org.opencontainers.image.source=https://github.com/obleey/omegacd
 
   binaries:

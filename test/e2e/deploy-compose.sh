@@ -11,7 +11,7 @@ set -u # no pipefail: grep -q closing the pipe early must not fail a check
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 BIN=${OMEGACD_BIN:-$ROOT/bin/omegacd}
 D=${TMPDIR:-/tmp} T=$(mktemp -d "${D%/}/omegacd-e2ed.XXXX") # no //: the Agent's messages have the path cleaned
-REPO=$T/repo CPD=$T/cp IMAGE=omegacd-e2e:compose CP=e2e-cp AG=e2e-agent API=http://127.0.0.1:18080/api
+REPO=$T/repo CPD=$T/cp IMAGE=omegacd-e2e:compose CADDY=omegacd-e2e:caddy-compose CP=e2e-cp AG=e2e-agent API=http://127.0.0.1:18080/api
 FJ=${OMEGACD_E2E_FORGEJO:-forgejo-forgejo-1} U=omegacd-e2ed # the Git server, as webhook.sh's: the image has no git
 docker inspect "$FJ" >/dev/null 2>&1 || { echo "SKIP  no Forgejo container $FJ (set OMEGACD_E2E_FORGEJO)"; exit 0; }
 mkdir -p "$REPO/web" "$T/bc"
@@ -46,7 +46,7 @@ cleanup() {
   # what install.sh's rootless container Agent set up in the user's home (M7-04 findings 37, 38)
   rm -rf ~/.config/user-tmpfiles.d/omegacd-agent.conf ~/.config/systemd/user/podman-restart.service.d ~/.config/containers/containers.conf.d/omegacd-agent.conf
   systemctl --user disable podman-restart.service >/dev/null 2>&1; systemctl --user daemon-reload >/dev/null 2>&1
-  docker rmi $IMAGE >/dev/null 2>&1
+  docker rmi $IMAGE $CADDY >/dev/null 2>&1
   docker exec -u git "$FJ" forgejo admin user delete --username $U --purge >/dev/null 2>&1
   docker run --rm -v "$T:$T" busybox:1.38 rm -rf "$T/work" "$T/opt" >/dev/null 2>&1 # Docker made them as root
   rm -rf "$T"
@@ -62,6 +62,9 @@ if [ "$(uname)" != Linux ]; then
 fi
 cp "$LBIN" "$T/bc/omegacd"
 docker pull -q busybox:1.38 >/dev/null
+# omegacd-caddy, which install.sh's Caddy runs (Q572), built meanwhile for the run with a domain below
+docker build -q -t $CADDY -f "$ROOT/deploy/proxy/caddy.Dockerfile" "$ROOT/deploy/proxy" > "$T/caddy-build.log" 2>&1 &
+CBUILD=$!
 check "the image builds from the Dockerfile" 'docker buildx build -q --load --build-context go="$T/bc" -t $IMAGE "$ROOT" >/dev/null 2>&1'
 
 # coverage where the e2e binary writes it, by the containers' users too
@@ -245,8 +248,9 @@ echo "git.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKL
 # with a domain now (Q401): Caddy in front, on ports of the test's own; no certificate a client trusts here (*.localhost
 # gets Caddy's own CA), so the wait ends saying the likely causes
 printf 'services:\n  caddy:\n    ports: !override ["127.0.0.1:18443:443"]\n' > "$T/caddy-ports.yaml"
+check "omegacd-caddy builds from caddy.Dockerfile" 'wait $CBUILD || { tail -5 "$T/caddy-build.log"; false; }'
 setup $CP "$CPD" compose.yaml "$CPD/proxy/caddy.yaml:$T/caddy-ports.yaml:$T/cp-cover.yaml" OMEGACD_MODE=full OMEGACD_DIR="$CPD" \
-  OMEGACD_IMAGE=omegacd-e2e:compose2 OMEGACD_DOMAIN=omegacd-e2e.localhost OMEGACD_HTTPS_WAIT=5
+  OMEGACD_IMAGE=omegacd-e2e:compose2 OMEGACD_DOMAIN=omegacd-e2e.localhost OMEGACD_HTTPS_WAIT=5 OMEGACD_CADDY_IMAGE=$CADDY
 check "install.sh full with a domain sets up Caddy: the domain, its Caddyfile and COMPOSE_FILE in .env, public kept without a terminal though the name is internal (Q401, Q503)" \
   'grep -qx OMEGACD_DOMAIN=omegacd-e2e.localhost "$CPD/.env" && grep -qx OMEGACD_CADDYFILE=Caddyfile "$CPD/.env" &&
    grep -qx OMEGACD_TLS=public "$CPD/.env" && grep -q "omegacd-e2e.localhost doesn.t resolve on the internet: cloudflare-dns gets it" "$T/install.out" &&

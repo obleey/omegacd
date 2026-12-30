@@ -13,7 +13,9 @@ services:
       omegacd-proxy: { ipv4_address: "${OMEGACD_PROXY_NET:-172.16.255}.3" }
 
   caddy:
-    image: caddy:2.11@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
+    # OmegaCD's Caddy (caddy.Dockerfile): Caddy with caddy-dns/cloudflare, rebuilt by each release with the fixes since
+    # Caddy's own image; install.sh sets OMEGACD_CADDY_IMAGE to its release's, by digest (Q406, Q572)
+    image: ${OMEGACD_CADDY_IMAGE:-ghcr.io/obleey/omegacd-caddy:2.11}
     ports: ["80:80", "443:443", "443:443/udp"]
     environment:
       OMEGACD_DOMAIN: ${OMEGACD_DOMAIN:?set OMEGACD_DOMAIN in .env}

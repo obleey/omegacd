@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # End-to-end: install.sh's output (Q399): colors only on a terminal, never with NO_COLOR or TERM=dumb. Its development
 # copy stops at once with an error, which is enough to see its marks; OMEGACD_COLOR=always stands in for a terminal.
-# A release's copy refuses another version (E1) and a .deb other than its own (Q572).
+# Without an omegacd-caddy image, Caddy is refused (Q572); a release's copy refuses another version (E1) and a .deb other
+# than its own (Q572).
 set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 fail=0
@@ -18,8 +19,15 @@ check "NO_COLOR turns it off" '! echo "$out" | grep -q "$ESC"'
 out=$(inst OMEGACD_COLOR=always TERM=dumb OMEGACD_MODE=agent)
 check "and so does TERM=dumb" '! echo "$out" | grep -q "$ESC"'
 
-# a release's copy installs its own version only: its image and files are pinned (E1)
+# the development copy has no omegacd-caddy image to pin: Caddy, which runs it in every certificate mode, needs
+# OMEGACD_CADDY_IMAGE, refused before anything is fetched or written (Q572)
 T=$(mktemp -d) && trap 'rm -rf "$T"' EXIT
+out=$(inst NO_COLOR=1 OMEGACD_VERSION=v0.0.1-e2e OMEGACD_MODE=full OMEGACD_DIR="$T/full" OMEGACD_PORT=18080 OMEGACD_PROXY=caddy \
+  OMEGACD_DOMAIN=omegacd.example.com OMEGACD_TLS=public OMEGACD_CLOUDFLARE=N OMEGACD_CADDY_IMAGE= COMPOSE_PROJECT_NAME=e2e-install-output); rc=$?
+check "the development copy: Caddy with OMEGACD_TLS=public stops without OMEGACD_CADDY_IMAGE, naming it" \
+  '[ $rc -ne 0 ] && echo "$out" | grep -q "✗ error: this install.sh has no omegacd-caddy image: set OMEGACD_CADDY_IMAGE" && [ -z "$(ls -A "$T/full")" ] || { echo "$out" | tail -3; false; }'
+
+# a release's copy installs its own version only: its image and files are pinned (E1)
 make -s -C "$ROOT" release-install VERSION=v0.0.1-e2e CADDY_DIGEST=sha256:0 IMAGE_DIGEST=sha256:0 OUT="$T/install.sh"
 out=$(env NO_COLOR=1 OMEGACD_VERSION=v0.0.2-e2e OMEGACD_MODE=agent sh "$T/install.sh" 2>&1 </dev/null); rc=$?
 check "a release's install.sh refuses another version, naming that version's own" \
