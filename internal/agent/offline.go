@@ -268,7 +268,7 @@ func (ag *Agent) selfHeal(ctx context.Context, name string) error {
 	}
 	why := "containers " + string(live.Health)
 	if running(live) {
-		d, err := ag.engine.Diff(ctx, app, a.Dir, "")
+		d, err := ag.Drift(ctx, name)
 		if err != nil || len(d) == 0 {
 			ag.log.DebugContext(ctx, "self-heal: running as deployed", "health", live.Health, "err", err)
 			return err

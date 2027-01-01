@@ -327,7 +327,7 @@ func TestRemovalToOutbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	conn.Close()
-	ag := New(db, nil, nil, nil, nil, nil)
+	ag := New(db, nil, NewWorkDir(filepath.Join(t.TempDir(), "work"), db, nil, nil), nil, nil, nil)
 	ag.removeApp(ctx, conn, 1, &agentv1.RemoveApp{App: "web", KeepContainers: true})
 
 	if _, err := db.GetApp(ctx, "web"); !errors.Is(err, domain.ErrNotFound) {

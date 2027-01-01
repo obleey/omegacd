@@ -476,7 +476,7 @@ volumes:
 		t.Fatal(err)
 	}
 
-	files, err := e.ProjectFiles(ctx, app, dir)
+	files, err := e.ProjectFiles(ctx, app, dir, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1102,27 +1102,21 @@ func TestNestedUnderRunning(t *testing.T) {
 	}
 	noB(app)
 
-	// it swaps an env_file of the new Revision for a link out once the Agent checked it: compose reads it again,
-	// the writer stopped, and refuses
+	// a writer of an env_file of the new Revision is stopped before the first load (Q572): nothing writes it between
+	// the check and compose's open, and the Revision deploys
 	app = testApp(t, strict)
 	dir = enginetest.TempDir(t)
 	os.MkdirAll(filepath.Join(dir, "data"), 0o755)
 	write(t, dir, "data/x.env", "A=1\n")
-	outside := filepath.Join(enginetest.TempDir(t), "o.env")
-	os.WriteFile(outside, []byte("SECRET=outside-value\n"), 0o600)
 	write(t, dir, "compose.yaml", "services:\n  a:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    volumes: [\"./data:/data\"]\n")
 	if err := strict.Sync(ctx, app, dir, domain.SyncOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	write(t, dir, "compose.yaml", "services:\n  b:\n    image: busybox\n    command: [\"sleep\", \"3600\"]\n    env_file: [./data/x.env]\n")
-	err = syncPlanting(app, dir, func() {
-		os.Remove(filepath.Join(dir, "data", "x.env"))
-		os.Symlink(outside, filepath.Join(dir, "data", "x.env"))
-	})
-	if !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "changed where a path leads") || strings.Contains(err.Error(), "outside-value") {
-		t.Fatalf("want a refusal of the env_file: %v", err)
+	wasRunning := true
+	if err := syncPlanting(app, dir, func() { wasRunning = running(app, "a") }); err != nil || wasRunning {
+		t.Fatalf("want a deployed, its env_file's writer stopped before the load (running then: %v): %v", wasRunning, err)
 	}
-	noB(app)
 
 	// a Sync that fails after it stopped one starts it again (M2-11)
 	app = testApp(t, strict)
@@ -1318,6 +1312,76 @@ func TestNetworkModeAndVolumeOptions(t *testing.T) {
 		!strings.Contains(err.Error(), "privileged: true") {
 		t.Fatalf("want a refusal naming privileged: %v", err)
 	}
+}
+
+// Q572: the project's own container writing the folder of a file compose opens (.env, an env_file) stops before the
+// load and deploys, as on main: one swapping .env for a FIFO can't hold the Sync, and a refused one leaves it running.
+func TestOwnWriterOfWhatComposeOpens(t *testing.T) {
+	ctx := context.Background()
+	e := newTestEngine(t)
+	sleeper := "    image: busybox\n    init: true\n    command: [\"sleep\", \"3600\"]\n"
+	for name, layout := range map[string]struct{ compose, file string }{
+		"the folder":   {"services:\n  s:\n" + sleeper + "    volumes: [.:/app]\n    env_file: [.env]\n", ".env"},
+		"a sub folder": {"services:\n  s:\n" + sleeper + "    volumes: [./config:/config]\n    env_file: [./config/app.env]\n", "config/app.env"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			app, dir := testApp(t, e), enginetest.TempDir(t)
+			os.MkdirAll(filepath.Join(dir, "config"), 0o755)
+			write(t, dir, layout.file, "A=1\n")
+			write(t, dir, "compose.yaml", layout.compose)
+			for i := range 2 { // the second with its writer running
+				if err := e.Validate(ctx, app, dir); err != nil {
+					t.Fatal(err)
+				}
+				if err := e.Sync(ctx, app, dir, domain.SyncOptions{}); err != nil {
+					t.Fatalf("Sync %d: %v", i, err)
+				}
+			}
+			if out, _ := dockerCmd("inspect", "-f", "{{.State.Running}}", app.Name+"-s-1"); out != "true" {
+				t.Errorf("not running: %s", out)
+			}
+		})
+	}
+	t.Run("swapping a FIFO in", func(t *testing.T) {
+		logs := &syncBuffer{}
+		e := newTestEngine(t)
+		e.cfg.Log = slog.New(slog.NewTextHandler(logs, nil))
+		dir := enginetest.TempDir(t) // before the app: its cleanup, removing the writer, runs first
+		app := testApp(t, e)
+		if err := os.Chmod(dir, 0o777); err != nil { // the container writes there: an engine's user isn't the test's on CI
+			t.Fatal(err)
+		}
+		write(t, dir, ".env", "A=1\n")
+		write(t, dir, "compose.yaml", "services:\n  s:\n    image: busybox\n    init: true\n    volumes: [.:/app]\n"+
+			"    command: [\"sh\", \"-c\", \"cd /app; while :; do mkfifo .f; echo A=1 > .r; mv .f .env; mv .r .env; done\"]\n")
+		if err := e.Sync(ctx, app, dir, domain.SyncOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		for i := range 5 {
+			done := make(chan error, 1)
+			go func() {
+				err := e.Validate(ctx, app, dir)
+				if err == nil {
+					err = e.Sync(ctx, app, dir, domain.SyncOptions{})
+				}
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				if err != nil && !strings.Contains(err.Error(), "is not a regular file") {
+					t.Fatalf("Sync %d: %v", i, err)
+				}
+			case <-time.After(2 * time.Minute):
+				t.Fatalf("Sync %d waits on a FIFO", i)
+			}
+			if out, _ := dockerCmd("inspect", "-f", "{{.State.Running}}", app.Name+"-s-1"); out != "true" {
+				t.Fatalf("Sync %d: not running after: %s", i, out)
+			}
+		}
+		if n := strings.Count(logs.String(), "stop a container that can write what the Revision reads or mounts"); n < 5 {
+			t.Errorf("the writer stopped %d times for 5 Syncs:\n%s", n, logs.String())
+		}
+	})
 }
 
 // C4: what Compose streams while it deploys tells no value of .env, as the Sync's error doesn't.

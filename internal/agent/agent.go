@@ -39,6 +39,9 @@ type Agent struct {
 	links     *links        // the approved connection's, for a Sync whose own dropped (Q484)
 	deploying sync.Map      // the ops of Desired States being deployed: one sent again (a resync) isn't deployed twice
 
+	stagedMu sync.Mutex        // held while a staged deployed Revision is made, read or removed
+	staged   map[string]string // app name -> the deployed Revision staged for it (withDeployed)
+
 	importHost func() (importHost, error) // the engine omegacd import reads the stacks from (M6-05)
 	// AllowImport is OMEGACD_AGENT_IMPORT: the Host's admin decides whether its running stacks may be imported (Q557)
 	AllowImport bool
@@ -73,7 +76,7 @@ func (ag *Agent) lock() (unlock func(), err error) {
 // New is the Agent; log nil logs nothing.
 func New(db *DB, cache *Cache, work *WorkDir, secrets *Secrets, engine domain.Engine, log *slog.Logger) *Agent {
 	ag := &Agent{db: db, cache: cache, work: work, secrets: secrets, engine: engine, log: cmp.Or(log, logging.Discard),
-		recorded: make(chan struct{}, 1), importHost: func() (importHost, error) { return importer.Dial() }}
+		recorded: make(chan struct{}, 1), staged: map[string]string{}, importHost: func() (importHost, error) { return importer.Dial() }}
 	if inContainer() {
 		ag.self = self()
 	}
@@ -148,6 +151,7 @@ func (ag *Agent) apply(ctx context.Context, a App, r Revision, recreate bool, op
 		return err
 	}
 	a.Revision, a.Dir = r.Revision, dir
+	ag.dropStage(a.Name) // the last Revision's, for reports: the next one stages this one
 	return ag.db.SaveApp(ctx, a)
 }
 
@@ -173,13 +177,20 @@ func (ag *Agent) Status(ctx context.Context, name string) (domain.LiveState, err
 	return ag.engine.Status(ctx, application(a, r))
 }
 
-// Drift is how the running containers differ from the deployed Revision: empty when they match.
+// Drift is how the running containers differ from the deployed Revision: empty when they match. It reads the
+// Revision's own files, staged: in its folder a running container may have made one a FIFO compose's open would wait
+// on (Q572).
 func (ag *Agent) Drift(ctx context.Context, name string) ([]domain.ServiceDiff, error) {
 	a, r, err := ag.deployed(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	return ag.engine.Diff(ctx, application(a, r), a.Dir, "")
+	var d []domain.ServiceDiff
+	err = ag.withDeployed(ctx, a, r, func(stage string) (err error) {
+		d, err = ag.engine.Drift(ctx, application(a, r), stage, a.Dir)
+		return err
+	})
+	return d, err
 }
 
 // Logs writes the logs of an Application's containers to w: every container, or a service's (or one container's)
@@ -244,6 +255,7 @@ func (ag *Agent) Forget(ctx context.Context, name string) error {
 	if _, err := ag.db.GetApp(ctx, name); err != nil {
 		return err
 	}
+	ag.dropStage(name)
 	return ag.db.DeleteApp(ctx, name)
 }
 
@@ -281,5 +293,6 @@ func (ag *Agent) Remove(ctx context.Context, name string, volumes bool) error {
 			}
 		}
 	}
+	ag.dropStage(name)
 	return ag.db.DeleteApp(ctx, name)
 }

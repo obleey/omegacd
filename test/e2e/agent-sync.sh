@@ -99,8 +99,8 @@ echo "conf v2" > "$REPO/web/conf.txt"; gitc commit -qam v2
 # M4-11: the Diff of the new Revision, computed by the Agent without deploying it
 out=$("$BIN" app diff $APP 2>&1); rc=$?
 check "app diff of a new Revision through the Agent: the service would change" '[ $rc -eq 1 ] && echo "$out" | grep -q "~ web"'
-check "nothing deployed by it, and no staged file left on the Host" \
-  'docker logs $(ctr) 2>&1 | tail -3 | grep -q "conf v1" && [ -z "$(ls -A "$T/edge/run/omegacd/.omegacd-diff" 2>/dev/null)" ]'
+check "nothing deployed by it, and no staged file of the Diff left on the Host (the deployed Revision's, for reports, stays)" \
+  'docker logs $(ctr) 2>&1 | tail -3 | grep -q "conf v1" && [ -z "$(ls -A "$T/edge/run/omegacd/.omegacd-diff" 2>/dev/null | grep -vx .deployed)" ]'
 "$BIN" app sync $APP --wait --timeout 3m >/dev/null 2>&1
 check "a new Revision deploys" 'sleep 2; docker logs $(ctr) 2>&1 | grep -q "conf v2"'
 out=$("$BIN" app rollback $APP "$OP" --wait --timeout 3m 2>&1); rc=$?
