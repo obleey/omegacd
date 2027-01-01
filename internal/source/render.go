@@ -215,8 +215,8 @@ func validate(ctx context.Context, log *slog.Logger, a domain.Application, dir s
 		p, err = opts.LoadProject(ctx)
 	}
 	if err != nil {
-		log.DebugContext(ctx, "not validated on the Source Server: the compose files don't load without their secrets; the Host's render checks them",
-			"err", err)
+		// without the error: compose's quotes the .env's line, value and all (Q62); the Host's render tells it redacted
+		log.DebugContext(ctx, "not validated on the Source Server: the compose files don't load without their secrets; the Host's render checks them")
 		return nil
 	}
 	for _, s := range p.Services {
@@ -355,7 +355,8 @@ func plainSecrets(ctx context.Context, log *slog.Logger, a domain.Application, d
 			err = yaml.Unmarshal(b, &doc)
 		}
 		if err != nil {
-			log.DebugContext(ctx, "not checked for plain-text secrets: the Host's render reports the file", "file", f, "err", err)
+			// without the error: YAML's quotes the value it couldn't read (Q62)
+			log.DebugContext(ctx, "not checked for plain-text secrets: the Host's render reports the file", "file", f)
 			continue
 		}
 		for _, svc := range slices.Sorted(maps.Keys(doc.Services)) {

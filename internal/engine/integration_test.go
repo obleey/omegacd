@@ -1319,7 +1319,7 @@ func TestNetworkModeAndVolumeOptions(t *testing.T) {
 func TestOwnWriterOfWhatComposeOpens(t *testing.T) {
 	ctx := context.Background()
 	e := newTestEngine(t)
-	sleeper := "    image: busybox\n    init: true\n    command: [\"sleep\", \"3600\"]\n"
+	sleeper := "    image: busybox\n    command: [\"sh\", \"-c\", \"trap exit TERM; sleep 3600 & wait\"]\n" // quick to stop, with no init binary (Podman on Debian has none)
 	for name, layout := range map[string]struct{ compose, file string }{
 		"the folder":   {"services:\n  s:\n" + sleeper + "    volumes: [.:/app]\n    env_file: [.env]\n", ".env"},
 		"a sub folder": {"services:\n  s:\n" + sleeper + "    volumes: [./config:/config]\n    env_file: [./config/app.env]\n", "config/app.env"},
@@ -1352,8 +1352,8 @@ func TestOwnWriterOfWhatComposeOpens(t *testing.T) {
 			t.Fatal(err)
 		}
 		write(t, dir, ".env", "A=1\n")
-		write(t, dir, "compose.yaml", "services:\n  s:\n    image: busybox\n    init: true\n    volumes: [.:/app]\n"+
-			"    command: [\"sh\", \"-c\", \"cd /app; while :; do mkfifo .f; echo A=1 > .r; mv .f .env; mv .r .env; done\"]\n")
+		write(t, dir, "compose.yaml", "services:\n  s:\n    image: busybox\n    volumes: [.:/app]\n"+
+			"    command: [\"sh\", \"-c\", \"trap exit TERM; cd /app; while :; do mkfifo .f; echo A=1 > .r; mv .f .env; mv .r .env; done\"]\n")
 		if err := e.Sync(ctx, app, dir, domain.SyncOptions{}); err != nil {
 			t.Fatal(err)
 		}
