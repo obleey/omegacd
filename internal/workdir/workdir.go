@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -123,7 +122,7 @@ func writeEntry(root *os.Root, f domain.File, content []byte) error {
 			return err
 		}
 	} else if statErr == nil {
-		if cur, err := readIn(root, target); err == nil && bytes.Equal(cur, content) {
+		if cur, err := infolder.ReadIn(root, target); err == nil && bytes.Equal(cur, content) {
 			if fi.Mode().Perm() == perm {
 				return nil
 			}
@@ -147,16 +146,6 @@ func writeEntry(root *os.Root, f domain.File, content []byte) error {
 		err = cerr
 	}
 	return err
-}
-
-// readIn is root's file name, read without waiting on it (infolder.Open).
-func readIn(root *os.Root, name string) ([]byte, error) {
-	f, err := infolder.Open(root.OpenFile, name, os.O_RDONLY, 0)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	return io.ReadAll(f)
 }
 
 // prune deletes files under root not in keep, then empty directories. Through root: a folder swapped for a link since
@@ -195,7 +184,12 @@ func prune(root *os.Root, keep map[string]bool) error {
 // folders named in kids.
 func Claim(dir, name string, owned bool, kids []string) error {
 	marker := filepath.Join(dir, domain.MarkerFile)
-	b, err := infolder.ReadFile(marker) // not waiting on a FIFO a container made there (Q572)
+	root, err := os.OpenRoot(dir)
+	var b []byte
+	if err == nil { // not waiting on a FIFO a container made there, nor following a link out (Q572)
+		b, err = infolder.ReadIn(root, domain.MarkerFile)
+		root.Close()
+	}
 	if err == nil && string(b) == name || err != nil && (owned || !hasFiles(dir) || onlyDirs(dir, kids)) {
 		if err == nil {
 			os.Remove(marker) // a marker left behind is name's own, and the next Write deletes it (Q141)

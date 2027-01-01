@@ -221,6 +221,45 @@ func TestDecryptDirUnderAWriter(t *testing.T) {
 	}
 }
 
+// A link out of the folder a container swaps in at an encrypted file after the walk found a file there is refused, not
+// followed: another Application's file, encrypted for the same Host, is never decrypted into this one's (Q572).
+func TestDecryptDirReadsOnlyItsFolder(t *testing.T) {
+	id := newID(t)
+	base := t.TempDir()
+	a, b := filepath.Join(base, "a"), filepath.Join(base, "b")
+	os.Mkdir(a, 0o755)
+	os.Mkdir(b, 0o755)
+	encA, err := Encrypt([]byte("K=mine\n"), "db.sops.env", []string{id.Recipient().String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	encB, _ := Encrypt([]byte("K=other\n"), "db.sops.env", []string{id.Recipient().String()})
+	os.WriteFile(filepath.Join(b, "db.sops.env"), encB, 0o600)
+	quit, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		tmp := filepath.Join(base, "l")
+		for {
+			select {
+			case <-quit:
+				return
+			default:
+			}
+			os.Symlink(filepath.Join(b, "db.sops.env"), tmp)
+			os.Rename(tmp, filepath.Join(a, "db.sops.env"))
+		}
+	}()
+	defer func() { close(quit); <-done }()
+	for i := range 20000 {
+		os.WriteFile(filepath.Join(a, "db.sops.env.w"), encA, 0o600)
+		os.Rename(filepath.Join(a, "db.sops.env.w"), filepath.Join(a, "db.sops.env"))
+		(Decryptor{}).DecryptDir(a, []string{id.String()})
+		if got, _ := os.ReadFile(filepath.Join(a, "db.env")); strings.Contains(string(got), "other") {
+			t.Fatalf("decrypt %d: the other folder's file decrypted into this one", i)
+		}
+	}
+}
+
 // A link at a decrypted file's name (one an earlier Revision left), or a pipe a container made there, is replaced: the
 // plaintext lands in the folder, never where the link points.
 func TestDecryptDirReplacesALink(t *testing.T) {

@@ -330,12 +330,20 @@ func (r redactedError) Unwrap() error { return r.err }
 const contentHashLabel = "dev.omegacd.content-hash"
 
 func addContentHashes(p *types.Project) error {
+	// through a root of the folder: not waiting on a FIFO, nor following a link out, a container made since the load
+	// checked it (Q572); every file hashed is in it, as the load checked
+	root, err := os.OpenRoot(p.WorkingDir)
+	if err != nil { // coverage: unreachable, the folder the project was just loaded from
+		return err
+	}
+	defer root.Close()
 	for name, s := range p.Services {
 		h := sha256.New()
 		n := 0
 		add := func(kind, id, file, content string) error {
 			if file != "" {
-				b, err := infolder.ReadFile(file) // not waiting on a FIFO a container made since the load (Q572)
+				rel, _ := filepath.Rel(p.WorkingDir, file)
+				b, err := infolder.ReadIn(root, rel)
 				if err != nil {
 					return fmt.Errorf("service %q %s %q: %w", name, kind, id, err)
 				}

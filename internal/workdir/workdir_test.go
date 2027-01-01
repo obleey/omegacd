@@ -344,20 +344,3 @@ func TestWriteUnderAWriter(t *testing.T) {
 		}
 	}
 }
-
-// A file of the folder read to compare, a FIFO by then, is refused, not waited on.
-func TestReadInAFIFO(t *testing.T) {
-	dir := t.TempDir()
-	syscall.Mkfifo(filepath.Join(dir, "f"), 0o644)
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer root.Close()
-	if _, err := readIn(root, "f"); !errors.Is(err, domain.ErrInvalid) {
-		t.Errorf("a FIFO: %v", err)
-	}
-	if _, err := readIn(root, "none"); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("none: %v", err)
-	}
-}
