@@ -3,7 +3,10 @@ package agent
 import (
 	"context"
 	"errors"
+	"io/fs"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -69,30 +72,114 @@ func (f failingEngine) Status(context.Context, domain.Application) (domain.LiveS
 	return domain.LiveState{}, nil
 }
 
-func (f failingEngine) Diff(context.Context, domain.Application, string, string) ([]domain.ServiceDiff, error) {
+func (f failingEngine) Drift(context.Context, domain.Application, string, string) ([]domain.ServiceDiff, error) {
 	if f.fail == "diff" {
 		return nil, errors.New("project won't load")
 	}
 	return nil, nil
 }
 
-func (f failingEngine) ProjectFiles(context.Context, domain.Application, string) ([]domain.Resource, error) {
+func (f failingEngine) ProjectFiles(context.Context, domain.Application, string, string) ([]domain.Resource, error) {
 	return nil, errors.New("files unreadable")
+}
+
+// The deployed Revision is staged once for its reports (Q572): a second report reads the same copy, a new deploy
+// replaces it, a Remove takes it away; one that can't be staged leaves nothing.
+func TestDeployedStageKept(t *testing.T) {
+	ag, src, logs := testRig(t, scriptedEngine{})
+	ctx := t.Context()
+	dir := filepath.Join(ag.work.Root, stagingDir, deployedDir, "web")
+	staged := func() int { return strings.Count(logs.String(), "staged the deployed Revision for reports") }
+	deploy := func(rev, conf string) {
+		t.Helper()
+		files := map[string]string{"compose.yaml": "services: {}\n", "conf.txt": conf}
+		if err := ag.Deploy(ctx, App{Name: "web"}, src.revision("web", rev, files), src.fetch, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deploy("r1", "one")
+	for range 2 {
+		if _, err := ag.statusReport(ctx, "web"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := ag.Drift(ctx, "web"); err != nil || staged() != 1 {
+		t.Fatalf("staged %d times for two reports and a Drift: %v", staged(), err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "conf.txt")); string(b) != "one" {
+		t.Errorf("staged %q", b)
+	}
+	deploy("r2", "two")
+	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the last Revision's kept after a deploy: %v", err)
+	}
+	if _, err := ag.statusReport(ctx, "web"); err != nil || staged() != 2 {
+		t.Fatalf("staged %d times: %v", staged(), err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "conf.txt")); string(b) != "two" {
+		t.Errorf("staged %q after a new deploy", b)
+	}
+	// another process deployed r3 (a rollback by hand): this one's copy is of r2, so it stages again
+	r3 := src.revision("web", "r3", map[string]string{"compose.yaml": "services: {}\n", "conf.txt": "three"})
+	ag.cache.Add(ctx, r3, src.fetch)
+	a, _ := ag.db.GetApp(ctx, "web")
+	a.Revision = "r3"
+	ag.db.SaveApp(ctx, a)
+	if _, err := ag.Drift(ctx, "web"); err != nil || staged() != 3 {
+		t.Fatalf("staged %d times: %v", staged(), err)
+	}
+	// one that can't be staged leaves nothing, and is staged again next time
+	ag.secrets = NewSecrets(-1, failSource{})
+	ag.staged["web"] = ""
+	if _, err := ag.Drift(ctx, "web"); err == nil {
+		t.Error("a Drift of what can't be staged")
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) || ag.staged["web"] != "" {
+		t.Errorf("a failed staging left %v, %q", err, ag.staged["web"])
+	}
+	ag.secrets = NewSecrets(-1)
+	if _, err := ag.Drift(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ag.Forget(ctx, "web"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("kept after the app was forgotten: %v", err)
+	}
 }
 
 // An engine that fails while a report is built: no report, the error says why (logged, the next change tries again).
 func TestStatusReportEngineFails(t *testing.T) {
-	cache, db, _ := openCache(t, 10)
+	cache, db, state := openCache(t, 10)
 	src := &source{}
 	r := src.revision("web", "r1", map[string]string{"compose.yaml": "services: {}\n"})
 	if err := cache.Add(t.Context(), r, src.fetch); err != nil {
 		t.Fatal(err)
 	}
 	db.SaveApp(t.Context(), App{Name: "web", Revision: "r1", Dir: t.TempDir()})
-	for _, step := range []string{"status", "diff", "files"} {
-		ag := New(db, cache, nil, nil, failingEngine{fail: step}, nil)
+	work := NewWorkDir(filepath.Join(t.TempDir(), "work"), db, cache, nil)
+	for _, step := range []string{"status", "diff", "files", "stage"} {
+		secrets := NewSecrets(-1)
+		if step == "stage" { // the Revision's own files can't be staged: nothing is loaded
+			secrets = NewSecrets(-1, failSource{})
+		}
+		ag := New(db, cache, work, secrets, failingEngine{fail: step}, nil)
 		if _, err := ag.statusReport(t.Context(), "web"); err == nil {
 			t.Errorf("%s fails: a report anyway", step)
 		}
+		if _, err := ag.Drift(t.Context(), "web"); step == "stage" && err == nil {
+			t.Error("a Drift of what can't be staged")
+		}
+	}
+	if entries, _ := os.ReadDir(filepath.Join(work.Root, stagingDir)); len(entries) != 1 || entries[0].Name() != deployedDir {
+		t.Errorf("staged folders left: %v", entries)
+	}
+	// a file of the deployed Revision gone from the cache: nothing to stage, the error says so
+	h := r.Files[0].SHA256
+	os.Remove(filepath.Join(state, "cache", h[:2], h))
+	ag := New(db, cache, work, NewSecrets(-1), failingEngine{}, nil)
+	if _, err := ag.Drift(t.Context(), "web"); !errors.Is(err, domain.ErrNotFound) || !strings.Contains(err.Error(), "not in the cache") {
+		t.Errorf("a file not in the cache: %v", err)
 	}
 }

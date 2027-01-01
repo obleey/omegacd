@@ -71,6 +71,7 @@ type Engine struct {
 	mu      sync.Mutex
 	desired map[string][]string // app name -> service names of the last loaded project
 	syncing map[string]bool     // apps whose Sync runs: their containers only created are being started
+	held    map[string][]string // app name -> containers its Validate stopped, for its Sync to start again if it fails
 }
 
 // New connects to the engine the way the docker CLI does (DOCKER_HOST, contexts).
@@ -87,7 +88,7 @@ func New(cfg Config) (*Engine, error) {
 	if err != nil { // coverage: unreachable, newCompose's options (prompt, event processor) never fail
 		return nil, err
 	}
-	return &Engine{cfg: cfg, hc: &hostConn{cli: dcli, compose: svc}, desired: map[string][]string{}, syncing: map[string]bool{}}, nil
+	return &Engine{cfg: cfg, hc: &hostConn{cli: dcli, compose: svc}, desired: map[string][]string{}, syncing: map[string]bool{}, held: map[string][]string{}}, nil
 }
 
 func (e *Engine) Close() error { return e.hc.cli.Client().Close() }
@@ -157,8 +158,15 @@ func loadProject(ctx context.Context, app domain.Application, dir string) (*type
 			return nil, err
 		}
 	}
-	if _, _, err := infolder.Files(dir, paths); err != nil {
+	envs, walked, err := infolder.Files(dir, paths)
+	if err != nil {
 		return nil, err
+	}
+	// nor a FIFO, before compose opens them: a container of the last Revision may have made one (Q572)
+	for _, f := range slices.Concat(paths, []string{filepath.Join(dir, ".env")}, envs, walked) {
+		if err := infolder.Regular(f); err != nil {
+			return nil, err
+		}
 	}
 	// Interpolation sees dir/.env only, never omegacd's process env (unlike compose's
 	// default WithOsEnv): the Desired State must come from Git alone, and our env holds secrets.
@@ -187,12 +195,12 @@ func loadProject(ctx context.Context, app domain.Application, dir string) (*type
 		}
 		for _, c := range specs {
 			for _, f := range c.EnvFiles {
-				if err := infolder.Check(dir, f.Path); err != nil {
+				if err := cmp.Or(infolder.Check(dir, f.Path), infolder.Regular(f.Path)); err != nil {
 					return nil, err
 				}
 			}
 			for _, f := range c.LabelFiles {
-				if err := infolder.Check(dir, f); err != nil {
+				if err := cmp.Or(infolder.Check(dir, f), infolder.Regular(f)); err != nil {
 					return nil, err
 				}
 			}
@@ -207,7 +215,7 @@ func loadProject(ctx context.Context, app domain.Application, dir string) (*type
 	}
 	for _, f := range objFiles {
 		if f != "" {
-			if err := infolder.Check(dir, f); err != nil {
+			if err := cmp.Or(infolder.Check(dir, f), infolder.Regular(f)); err != nil {
 				return nil, err
 			}
 		}
@@ -221,8 +229,9 @@ func loadProject(ctx context.Context, app domain.Application, dir string) (*type
 	return p.WithoutUnnecessaryResources(), nil
 }
 
-// dotenvLine is how compose tells a .env or env_file it can't parse: the file, the line, then the line's content.
-var dotenvLine = regexp.MustCompile(`failed to read (.+?): line (\d+)`)
+// dotenvLine is how compose tells a .env or env_file it can't parse: the file, then what the parser says, a line's
+// number first when it has one, and the line's content or a value (an unclosed ${, Q572).
+var dotenvLine = regexp.MustCompile(`failed to read (.+?): (?:line (\d+))?`)
 
 // unquoted is err without what compose quotes of a .env or env_file (C4): the file may be decrypted, so only its name
 // and line go to the Control Plane, and nowhere else.
@@ -232,6 +241,9 @@ func unquoted(app domain.Application, dir string, err error) error {
 		return redacted(app, dir, err)
 	}
 	name, _ := filepath.Rel(dir, m[1]) // inside: what the Agent reads is checked first
+	if m[2] == "" {
+		return fmt.Errorf("%w: %s doesn't parse as KEY=value, or a ${…} in it can't be filled in", domain.ErrInvalid, name)
+	}
 	return fmt.Errorf("%w: %s doesn't parse as KEY=value (line %s)", domain.ErrInvalid, name, m[2])
 }
 
@@ -318,12 +330,20 @@ func (r redactedError) Unwrap() error { return r.err }
 const contentHashLabel = "dev.omegacd.content-hash"
 
 func addContentHashes(p *types.Project) error {
+	// through a root of the folder: not waiting on a FIFO, nor following a link out, a container made since the load
+	// checked it (Q572); every file hashed is in it, as the load checked
+	root, err := os.OpenRoot(p.WorkingDir)
+	if err != nil { // coverage: unreachable, the folder the project was just loaded from
+		return err
+	}
+	defer root.Close()
 	for name, s := range p.Services {
 		h := sha256.New()
 		n := 0
 		add := func(kind, id, file, content string) error {
 			if file != "" {
-				b, err := os.ReadFile(file)
+				rel, _ := filepath.Rel(p.WorkingDir, file)
+				b, err := infolder.ReadIn(root, rel)
 				if err != nil {
 					return fmt.Errorf("service %q %s %q: %w", name, kind, id, err)
 				}
@@ -384,13 +404,32 @@ func (e *Engine) remember(app domain.Application, p *types.Project) {
 }
 
 // Validate loads the project as Sync would: the final render, with secrets decrypted. What can be refused
-// without them, the Source Server's Render refuses.
+// without them, the Source Server's Render refuses. The project's containers that can write a file compose opens stop
+// first, as for its Sync, which starts them again if it fails; a refusal starts them again at once (Q572).
 func (e *Engine) Validate(ctx context.Context, app domain.Application, dir string) error {
-	if _, err := e.load(ctx, app, dir); errors.Is(err, domain.ErrInvalid) {
+	// only where its containers run from: a Diff's staged copy no Sync follows
+	live, err := e.hc.cli.Client().ContainerList(ctx, client.ContainerListOptions{Filters: projectFilter(app.Name).Add("label", api.WorkingDirLabel+"="+dir)})
+	if err != nil {
+		return fmt.Errorf("list containers: %w", err)
+	}
+	var stopped []string
+	if len(live.Items) > 0 {
+		stopped, err = e.stopWriters(ctx, app.Name, opens(app, dir))
+	}
+	if err != nil {
+		e.restart(ctx, stopped)
 		return err
-	} else if err != nil {
+	}
+	if _, err := e.load(ctx, app, dir); err != nil {
+		e.restart(ctx, stopped)
+		if errors.Is(err, domain.ErrInvalid) {
+			return err
+		}
 		return fmt.Errorf("%w: %v", domain.ErrInvalid, err)
 	}
+	e.mu.Lock()
+	e.held[app.Name] = append(e.held[app.Name], stopped...)
+	e.mu.Unlock()
 	return nil
 }
 
@@ -447,16 +486,36 @@ func checkNoBuild(p *types.Project) error {
 }
 
 func (e *Engine) Diff(ctx context.Context, app domain.Application, dir, asDir string) ([]domain.ServiceDiff, error) {
+	return e.diff(ctx, app, dir, asDir, false)
+}
+
+// Drift is Diff of the deployed Revision staged in stage, as if in dir, the files its containers mount (bound,
+// configs, secrets) hashed where they run, in dir: one a container rewrote is drift, as a Diff of dir itself told
+// (Q572). They are read without waiting: a FIFO there is an error.
+func (e *Engine) Drift(ctx context.Context, app domain.Application, stage, dir string) ([]domain.ServiceDiff, error) {
+	return e.diff(ctx, app, stage, dir, true)
+}
+
+func (e *Engine) diff(ctx context.Context, app domain.Application, dir, asDir string, deployed bool) ([]domain.ServiceDiff, error) {
 	hc := e.hc
 	p, err := e.load(ctx, app, dir)
 	if err != nil {
 		return nil, err
 	}
-	if asDir == "" {
+	if asDir == "" || deployed {
 		e.remember(app, p)
 	}
-	if asDir != "" { // content hashes were computed from the staged files already
+	if asDir != "" { // content hashes were computed from the staged files already: a Diff's are the new Revision's
 		rebase(p, dir, asDir)
+	}
+	if deployed { // those of the files in asDir, where the containers mount them
+		for name, s := range p.Services {
+			delete(s.Labels, contentHashLabel)
+			p.Services[name] = s
+		}
+		if err := addContentHashes(p); err != nil {
+			return nil, err
+		}
 	}
 	ctrs, err := containers(ctx, hc.cli.Client(), app.Name)
 	if err != nil {
@@ -593,14 +652,24 @@ func (e *Engine) sync(ctx context.Context, app domain.Application, dir string, o
 	hc := e.hc
 	// what the load read, a container of the last Revision that can write it may have swapped since the Agent checked
 	// it (Q568): such containers stop before anything of the project leaves the Agent, and it is loaded again, until
-	// what it reads and mounts no running one writes. A load that fails stops nothing: a broken Revision keeps the app.
-	var stopped []string
+	// what it reads and mounts no running one writes. A load that fails starts them again: a broken Revision keeps the app.
+	// what a load opens, the project's containers that can write it stop first (or its Validate stopped them), so none
+	// makes one a FIFO compose's open would wait on for good (Q572)
+	e.mu.Lock()
+	stopped := e.held[app.Name]
+	delete(e.held, app.Name)
+	e.mu.Unlock()
 	upDone := false
 	defer func() {
 		if err != nil && !upDone && len(stopped) > 0 { // M2-11: a Sync that fails leaves the app as it ran
 			e.restart(ctx, stopped)
 		}
 	}()
+	more, err := e.stopWriters(ctx, app.Name, opens(app, dir))
+	stopped = append(stopped, more...)
+	if err != nil {
+		return err
+	}
 	p, err := e.load(ctx, app, dir)
 	if err != nil {
 		return fmt.Errorf("load compose project: %w", err)
@@ -620,6 +689,9 @@ func (e *Engine) sync(ctx context.Context, app domain.Application, dir string, o
 		}
 	}
 	if err := checkNoBuild(p); err != nil {
+		return err
+	}
+	if err := e.othersWrite(ctx, app.Name, dir, through(app, p, dir)); err != nil {
 		return err
 	}
 	if err := e.owned(ctx, app.Name, p, dir); err != nil {
@@ -854,7 +926,7 @@ func (e *Engine) Remove(ctx context.Context, app domain.Application, volumes boo
 	return nil
 }
 
-// Status derives the desired services from the project last loaded for app (Validate/Diff/Sync).
+// Status derives the desired services from the project last loaded for app (Sync, ProjectFiles, a Diff of its folder).
 // Until one was loaded in this process, it falls back to the services seen on containers, so Missing cannot show.
 func (e *Engine) Status(ctx context.Context, app domain.Application) (domain.LiveState, error) {
 	hc := e.hc

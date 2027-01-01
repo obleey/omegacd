@@ -26,7 +26,9 @@ const (
 	dirLabel     = "com.docker.compose.project.working_dir"
 	filesLabel   = "com.docker.compose.project.config_files"
 	ownLabel     = "dev.omegacd.application"
-	helperImage  = "busybox:1.38" // reads files on the host from a short-lived container, like the engine writes them
+	// reads files on the host from a short-lived container, like the engine writes them; by digest, Renovate keeping
+	// both (Q572)
+	helperImage = "busybox:1.38@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5"
 )
 
 // DockerHost is the engine of the Agent's Host (DOCKER_HOST, as the Agent set it: rootless, Podman); the CLI reaches it

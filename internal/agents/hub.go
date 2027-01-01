@@ -219,8 +219,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	ctx := r.Context()
-	host, key, hello, enrolled, err := h.authenticate(ctx, c)
-	done() // answered or refused: the slot is free for the next
+	host, key, hello, enrolled, err := h.authenticate(ctx, c, addr)
 	if err == nil {
 		ctx = logging.With(ctx, "host", host.Name)
 		err = allowed(host, addr)
@@ -243,9 +242,11 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}()
 		refuse(ctx, c, 0, err)
+		done() // closed: a refused connection holds its address's slot until then (Q572)
 		return
 	}
-	c.ResetReadLimit() // admitted: a Desired State, a blob's chunks
+	done()             // admitted: the slot is free for the next
+	c.ResetReadLimit() // a Desired State, a blob's chunks
 	s := &session{conn: c, at: at, approved: make(chan struct{}), key: key,
 		deploys: map[uint64]chan *agentv1.SyncOperationReport{}, removes: map[uint64]chan *agentv1.AppRemoved{}, logs: map[uint64]chan *agentv1.LogChunk{},
 		diffs: map[uint64]chan *agentv1.DiffResult{}, imports: map[uint64]importWait{}, version: hello.AgentVersion, sent: map[uint64]*agentv1.DesiredState{}, files: map[string]bool{}}
@@ -561,8 +562,8 @@ func status(ctx context.Context, c *wire.Conn, replyTo uint64, host, fingerprint
 }
 
 // authenticate sends a fresh challenge and returns the Host whose key signed it, the key and the Agent's Hello,
-// enrolling the key first when the Agent brings an invite (enrolled: it did, just now).
-func (h *Hub) authenticate(ctx context.Context, c *wire.Conn) (domain.Host, []byte, *agentv1.Hello, bool, error) {
+// enrolling the key first when the Agent brings an invite (enrolled: it did, just now) from an address its Host allows.
+func (h *Hub) authenticate(ctx context.Context, c *wire.Conn, addr string) (domain.Host, []byte, *agentv1.Hello, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, authTimeout)
 	defer cancel()
 	nonce := make([]byte, 32)
@@ -630,6 +631,12 @@ func (h *Hub) authenticate(ctx context.Context, c *wire.Conn) (domain.Host, []by
 					h.log.DebugContext(ctx, "machine refusal not shown on a Host", "err", rerr)
 				}
 				return domain.Host{}, nil, nil, false, why
+			}
+			// and from outside its Host's allowlist (Q572): the invite stays unused, no key recorded
+			if invited, ierr := h.store.HostByInvite(ctx, enroll.Invite); ierr != nil {
+				h.log.DebugContext(ctx, "no Host for the invite before enrolling: enrolling says why", "err", ierr)
+			} else if err := allowed(invited, addr); err != nil {
+				return domain.Host{}, nil, nil, false, err
 			}
 			host, err = h.store.Enroll(ctx, enroll.Invite, r.PublicKey, enroll.AgeRecipient, h.now())
 			if err != nil && revoked.Host != "" { // its used invite again: why it can't be used comes after (Q378)

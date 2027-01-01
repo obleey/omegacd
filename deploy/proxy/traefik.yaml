@@ -14,7 +14,8 @@ services:
     labels:
       traefik.enable: "true"
       traefik.docker.network: ${COMPOSE_PROJECT_NAME}_omegacd-proxy
-      traefik.http.routers.omegacd.rule: Host(`${OMEGACD_DOMAIN:?set OMEGACD_DOMAIN in .env}`)
+      # /metrics left out: scraped from this machine or its network, never through the proxy (Q572)
+      traefik.http.routers.omegacd.rule: Host(`${OMEGACD_DOMAIN:?set OMEGACD_DOMAIN in .env}`) && !Path(`/metrics`)
       traefik.http.routers.omegacd.entrypoints: websecure
       traefik.http.routers.omegacd.tls.certresolver: le
       traefik.http.services.omegacd.loadbalancer.server.port: "8080"

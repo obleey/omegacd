@@ -63,7 +63,7 @@ func (h composeHook) Fire(e *logrus.Entry) error {
 func redact(_ []string, a slog.Attr) slog.Attr {
 	if k := a.Value.Kind(); k == slog.KindString || k == slog.KindAny {
 		v := a.Value.String()
-		if secretkey.Plain(a.Key, v) || strings.Contains(v, "AGE-SECRET-KEY-") || strings.Contains(v, "PRIVATE KEY-----") {
+		if secretkey.Literal(a.Key, v) || strings.Contains(v, "AGE-SECRET-KEY-") || strings.Contains(v, "PRIVATE KEY-----") {
 			return slog.String(a.Key, "***")
 		}
 	}

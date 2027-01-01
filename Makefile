@@ -26,10 +26,11 @@ deb:
 	VERSION=$(VERSION) ARCH=$(DEB_ARCH) $(NFPM) package -f packaging/nfpm.yaml -p deb -t $(DEB_OUT)
 
 # install.sh as a release ships it, into OUT: this VERSION, the omegacd-caddy image's CADDY_DIGEST (Q266, Q406), the
-# omegacd image's IMAGE_DIGEST and the sha256 of each file it fetches from deploy/ and packaging/ (E1); the
-# release workflow and e2e https-modes both make it here (Q495)
+# omegacd image's IMAGE_DIGEST, the sha256 of each file it fetches from deploy/ and packaging/ (E1) and of each .deb in
+# DEBS (Q572); the release workflow and e2e https-modes both make it here (Q495)
 release-install:
 	sed -e "s/@VERSION@/$(VERSION)/" -e "s/@CADDY_DIGEST@/$(CADDY_DIGEST)/" -e "s/@IMAGE_DIGEST@/$(IMAGE_DIGEST)/" \
+		-e "s/@DEB_SUMS@/$$([ -z "$(DEBS)" ] || sha256sum $(DEBS) | awk '{ n = $$2; sub(".*/", "", n); printf "%s%s:%s", (NR > 1 ? " " : ""), $$1, n }')/" \
 		-e "s/@DEPLOY_SUMS@/$$(find deploy packaging/containers.conf.d -type f ! -path deploy/install.sh | LC_ALL=C sort | \
 			xargs sha256sum | awk '{ printf "%s%s:%s", (NR > 1 ? " " : ""), $$1, $$2 }' | sed 's|/|\\/|g')/" \
 		deploy/install.sh > $(OUT)
@@ -50,10 +51,10 @@ ENGINE_PKGS := ./internal/agent ./internal/importer ./internal/engine
 
 test-engines:
 	test/engines.sh up $(ENGINES_ROOT)
-	$(if $(filter rootful,$(ENGINES)),go test -tags integration -count=1 $(call cov,engines-rootful,./internal/...) $(ENGINE_PKGS))
-	$(if $(filter rootless,$(ENGINES)),DOCKER_HOST=tcp://127.0.0.1:23750 OMEGACD_IT_ROOT=$(ENGINES_ROOT) go test -tags integration -count=1 $(call cov,engines-rootless,./internal/...) $(ENGINE_PKGS))
-	$(if $(filter podman,$(ENGINES)),DOCKER_HOST=tcp://127.0.0.1:23751 OMEGACD_IT_ROOT=$(ENGINES_ROOT) go test -tags integration -count=1 $(call cov,engines-podman,./internal/...) $(ENGINE_PKGS))
-	$(if $(filter host-podman,$(ENGINES)),DOCKER_HOST=unix://$$XDG_RUNTIME_DIR/podman/podman.sock go test -tags integration -count=1 $(call cov,engines-host-podman,./internal/...) $(ENGINE_PKGS))
+	$(if $(filter rootful,$(ENGINES)),go test -tags integration -count=1 -timeout 30m $(call cov,engines-rootful,./internal/...) $(ENGINE_PKGS))
+	$(if $(filter rootless,$(ENGINES)),DOCKER_HOST=tcp://127.0.0.1:23750 OMEGACD_IT_ROOT=$(ENGINES_ROOT) go test -tags integration -count=1 -timeout 30m $(call cov,engines-rootless,./internal/...) $(ENGINE_PKGS))
+	$(if $(filter podman,$(ENGINES)),DOCKER_HOST=tcp://127.0.0.1:23751 OMEGACD_IT_ROOT=$(ENGINES_ROOT) go test -tags integration -count=1 -timeout 30m $(call cov,engines-podman,./internal/...) $(ENGINE_PKGS))
+	$(if $(filter host-podman,$(ENGINES)),DOCKER_HOST=unix://$$XDG_RUNTIME_DIR/podman/podman.sock go test -tags integration -count=1 -timeout 30m $(call cov,engines-host-podman,./internal/...) $(ENGINE_PKGS))
 	@echo "engines tested: $(ENGINES)"
 
 # the whole suite, as before every PR (web/build must exist: make web): vet, unit with -race, integration, the Agent on

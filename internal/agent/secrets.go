@@ -48,16 +48,25 @@ func (s *Secrets) Decrypt(dir string) ([]Decrypted, error) {
 			return all, err
 		}
 	}
+	if len(all) == 0 {
+		return all, nil
+	}
+	// through the folder's root: a file swapped for a link since it was written changes nothing outside it (Q572)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return all, err
+	}
+	defer root.Close()
 	for _, d := range all {
-		p := filepath.Join(dir, filepath.FromSlash(d.Path))
+		p := filepath.FromSlash(d.Path)
 		mode := fs.FileMode(0o600)
 		if s.group >= 0 {
-			if err := os.Lchown(p, -1, s.group); err != nil {
+			if err := root.Lchown(p, -1, s.group); err != nil {
 				return all, fmt.Errorf("give %s to group %d (OMEGACD_AGENT_SECRET_GROUP; the Agent's user must be in it): %w", d.Path, s.group, err)
 			}
 			mode = 0o640
 		}
-		if err := os.Chmod(p, mode); err != nil {
+		if err := root.Chmod(p, mode); err != nil {
 			return all, err
 		}
 	}

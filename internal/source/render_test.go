@@ -238,6 +238,19 @@ func TestValidateNeedsSecrets(t *testing.T) {
 	if err := validate(context.Background(), logging.Discard, domain.Application{Name: "web"}, dir); err != nil {
 		t.Fatal(err)
 	}
+	// a .env compose can't read, or a compose file YAML can't: logged without the value its error quotes (Q62)
+	os.WriteFile(filepath.Join(dir, ".env"), []byte("P=v-told${x\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "broken.yaml"), []byte("services: v-told\n"), 0o644)
+	logs := &logging.Buffer{}
+	log := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	if err := validate(t.Context(), log, domain.Application{Name: "web"}, dir); err != nil {
+		t.Fatal(err)
+	}
+	plainSecrets(t.Context(), log, domain.Application{ComposeFiles: []string{"broken.yaml"}}, dir)
+	if s := logs.String(); !strings.Contains(s, "not validated on the Source Server") ||
+		!strings.Contains(s, "not checked for plain-text secrets") || strings.Contains(s, "v-told") {
+		t.Fatalf("logs:\n%s", s)
+	}
 }
 
 func TestPlainSecrets(t *testing.T) {

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -65,7 +66,7 @@ func TestLoadFailures(t *testing.T) {
 		if _, err := e.Diff(ctx, app, dir, ""); err == nil {
 			t.Errorf("Diff of %q", want)
 		}
-		if _, err := e.ProjectFiles(ctx, app, dir); err == nil {
+		if _, err := e.ProjectFiles(ctx, app, dir, ""); err == nil {
 			t.Errorf("ProjectFiles of %q", want)
 		}
 	}
@@ -85,12 +86,27 @@ func TestLoadFailures(t *testing.T) {
 	}
 }
 
+// Drift hashes the files the containers mount where they run: one there that isn't a regular file, a config made a
+// FIFO, is an error, not waited on (Q572).
+func TestDriftOfAFIFO(t *testing.T) {
+	files := map[string]string{"c.txt": "c", "compose.yaml": "services:\n  a:\n    image: x\n    configs: [c]\nconfigs:\n  c:\n    file: ./c.txt\n"}
+	stage, live := project(t, files), project(t, files)
+	os.Remove(filepath.Join(live, "c.txt"))
+	if err := syscall.Mkfifo(filepath.Join(live, "c.txt"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := unitEngine(t).Drift(t.Context(), domain.Application{Name: "p"}, stage, live); !errors.Is(err, domain.ErrInvalid) ||
+		!strings.Contains(err.Error(), "c.txt is not a regular file") {
+		t.Errorf("want a refusal naming it: %v", err)
+	}
+}
+
 // A secret is mounted under /run/secrets unless its target is absolute, as Compose does.
 func TestProjectFilesSecretTargets(t *testing.T) {
 	dir := project(t, map[string]string{"key.txt": "k", "cert.txt": "c",
 		"compose.yaml": "services:\n  a:\n    image: x\n    secrets: [key, {source: cert, target: /etc/app/cert}, {source: cert, target: app/cert}]\n" +
 			"secrets:\n  key:\n    file: ./key.txt\n  cert:\n    file: ./cert.txt\n"})
-	files, err := unitEngine(t).ProjectFiles(t.Context(), domain.Application{Name: "p"}, dir)
+	files, err := unitEngine(t).ProjectFiles(t.Context(), domain.Application{Name: "p"}, dir, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -582,6 +582,8 @@ type Store interface {
 	// Enroll uses up invite (ErrInvalid if unknown, used or expired at now): its Host gets the Agent's keys, waiting
 	// for approval.
 	Enroll(ctx context.Context, invite string, signingKey []byte, ageRecipient string, now time.Time) (Host, error)
+	// HostByInvite is the Host invite is for, leaving it unused: ErrNotFound for one unknown or used.
+	HostByInvite(ctx context.Context, invite string) (Host, error)
 	// HostBySigningKey finds the Host by its Agent's key;
 	// ErrNotFound for a key no Host has, a RevokedError (also ErrNotFound) for one a Host delete revoked.
 	HostBySigningKey(ctx context.Context, key []byte) (Host, error)
@@ -592,7 +594,8 @@ type Store interface {
 	// ApplyAgentReport applies the Host's Agent's outbox entry seq once (M3-06): an entry at or below the last applied
 	// seq changes nothing (applied false). A report on a Sync the Control Plane sent finishes that Sync Operation if it
 	// is still unfinished; one the Agent ran itself becomes a finished Sync Operation, a rollback also marking the
-	// Application rolled back with Auto-Sync off (Q25). Only Applications on that Host are touched.
+	// Application rolled back with Auto-Sync off (Q25). Only Applications on that Host are touched; applied is whether
+	// a Sync Operation was (Q572): one on another Host's Application, or already finished, is consumed as nothing.
 	ApplyAgentReport(ctx context.Context, host string, seq uint64, r AgentReport) (applied bool, err error)
 	// ApplyAgentRemoval applies an outbox entry seq saying app was removed: the Application, if on that Host and being
 	// deleted, leaves the Control Plane (Q83). Once, like ApplyAgentReport; applied only if it left.
@@ -745,6 +748,9 @@ type Engine interface {
 	// Diff compares the Desired State in dir against the Live State. When asDir is set, dir is a
 	// staging copy and paths are evaluated as if the files lived in asDir (the app's working dir).
 	Diff(ctx context.Context, app Application, dir, asDir string) ([]ServiceDiff, error)
+	// Drift is Diff of the deployed Revision staged in stage, as if in dir, the files its containers mount hashed in
+	// dir, where they run: one a container rewrote is drift.
+	Drift(ctx context.Context, app Application, stage, dir string) ([]ServiceDiff, error)
 	// Sync pulls images and brings the project up; with Prune it removes orphaned containers/networks
 	// (and with PruneVolumes undeclared volumes), skipping networks and volumes a container still uses.
 	Sync(ctx context.Context, app Application, dir string, opts SyncOptions) error
@@ -758,8 +764,9 @@ type Engine interface {
 	// Logs streams the logs (stdout+stderr, demultiplexed, with timestamps) of one of app's containers to w
 	// until ctx ends or, if !follow, EOF. A container of another project is ErrNotFound.
 	Logs(ctx context.Context, app Application, containerID string, follow bool, tail int, w io.Writer) error
-	// ProjectFiles lists the env files, configs, secrets and bind mounts (inside dir) of the project in dir.
-	ProjectFiles(ctx context.Context, app Application, dir string) ([]Resource, error)
+	// ProjectFiles lists the env files, configs, secrets and bind mounts (inside dir) of the project in dir; when asDir
+	// is set, dir is a staging copy, as for Diff.
+	ProjectFiles(ctx context.Context, app Application, dir, asDir string) ([]Resource, error)
 	// Inspect describes a volume or network of the project.
 	Inspect(ctx context.Context, app Application, kind, name string) (map[string]string, error)
 	// Watch calls changed with the Compose project name whenever one of its containers changes state, and with an

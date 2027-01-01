@@ -445,6 +445,11 @@ func TestEnrollment(t *testing.T) {
 	_, err = s.Enroll(ctx, invite, []byte("key-1"), "age1web", now)
 	wantErr(t, err, domain.ErrInvalid)
 
+	_, err = s.HostByInvite(ctx, invite) // the one replaced
+	wantErr(t, err, domain.ErrNotFound)
+	if h, err := s.HostByInvite(ctx, again); err != nil || h.Name != "web" { // looked up, not used (Q572)
+		t.Fatalf("by invite: %+v %v", h, err)
+	}
 	h, err = s.Enroll(ctx, again, []byte("key-1"), "age1web", now)
 	must(t, err)
 	if h.Name != "web" || h.Fingerprint != domain.Fingerprint([]byte("key-1")) || h.AgeRecipient != "age1web" || h.Approved {
@@ -452,6 +457,8 @@ func TestEnrollment(t *testing.T) {
 	}
 	_, err = s.Enroll(ctx, again, []byte("key-2"), "age1other", now) // used up
 	wantErr(t, err, domain.ErrInvalid)
+	_, err = s.HostByInvite(ctx, again)
+	wantErr(t, err, domain.ErrNotFound)
 	got, err := s.HostBySigningKey(ctx, []byte("key-1"))
 	must(t, err)
 	if got.Name != "web" {
@@ -562,12 +569,12 @@ func TestApplyAgentReport(t *testing.T) {
 	waiting, _ := s.CreateOp(ctx, domain.SyncOperation{App: "web", Revision: "r2"})
 	must(t, s.SetOpPhase(ctx, waiting, domain.OpWaiting, "waiting for Host edge"))
 	at := time.Date(2026, 11, 9, 3, 0, 0, 0, time.UTC)
-	_, err = s.ApplyAgentReport(ctx, "edge", 2, domain.AgentReport{App: "web", Revision: "r0", Checksum: "t0", Trigger: "rollback",
+	applied, err = s.ApplyAgentReport(ctx, "edge", 2, domain.AgentReport{App: "web", Revision: "r0", Checksum: "t0", Trigger: "rollback",
 		Phase: domain.OpSucceeded, At: at})
 	must(t, err)
 	ops, _ := s.ListOps(ctx, "web")
 	a, _ := s.GetApp(ctx, "web")
-	if len(ops) != 3 || ops[0].Trigger != domain.TriggerHostRollback || ops[0].TreeHash != "t0" ||
+	if !applied || len(ops) != 3 || ops[0].Trigger != domain.TriggerHostRollback || ops[0].TreeHash != "t0" ||
 		ops[0].Message != "rolled back on edge with omegacd agent rollback" || !ops[0].StartedAt.Equal(at) || !a.RolledBack || a.AutoSync {
 		t.Fatalf("a rollback on the Host: ops %+v, app rolled back %v auto-sync %v", ops, a.RolledBack, a.AutoSync)
 	}
@@ -575,17 +582,28 @@ func TestApplyAgentReport(t *testing.T) {
 		t.Fatalf("a Sync waiting for the Host would undo its rollback on reconnect: %+v", op)
 	}
 
-	_, err = s.ApplyAgentReport(ctx, "edge", 3, domain.AgentReport{App: "db", Trigger: "self-heal", Phase: domain.OpFailed})
+	// Q572: a report that changes nothing is consumed, but not applied: nothing to tell the controller
+	applied, err = s.ApplyAgentReport(ctx, "edge", 3, domain.AgentReport{App: "db", Trigger: "self-heal", Phase: domain.OpFailed})
 	must(t, err)
-	if ops, _ := s.ListOps(ctx, "db"); len(ops) != 0 {
+	if ops, _ := s.ListOps(ctx, "db"); applied || len(ops) != 0 {
 		t.Fatalf("an Agent reported on another Host's Application: %+v", ops)
 	}
 	theirs, _ := s.CreateOp(ctx, domain.SyncOperation{App: "db", Revision: "r9"})
 	must(t, s.SetOpPhase(ctx, theirs, domain.OpWaiting, "waiting for Host other"))
-	_, err = s.ApplyAgentReport(ctx, "edge", 4, domain.AgentReport{App: "db", Trigger: "rollback", Phase: domain.OpSucceeded})
+	applied, err = s.ApplyAgentReport(ctx, "edge", 4, domain.AgentReport{App: "db", Trigger: "rollback", Phase: domain.OpSucceeded})
 	must(t, err)
-	if op, _ := s.GetOp(ctx, theirs); op.Phase != domain.OpWaiting {
-		t.Fatalf("another Host's rollback superseded this Host's Sync: %+v", op)
+	if op, _ := s.GetOp(ctx, theirs); applied || op.Phase != domain.OpWaiting {
+		t.Fatalf("another Host's rollback superseded this Host's Sync (applied %v): %+v", applied, op)
+	}
+	for i, r := range []domain.AgentReport{
+		{App: "web", Op: id, Phase: domain.OpFailed, Message: "late"}, // already finished
+		{App: "db", Op: theirs, Phase: domain.OpFailed},               // another Host's
+	} {
+		seq := uint64(5 + i)
+		applied, err = s.ApplyAgentReport(ctx, "edge", seq, r)
+		if op, _ := s.GetOp(ctx, int64(r.Op)); err != nil || applied || op.Phase == domain.OpFailed {
+			t.Fatalf("seq %d: applied %v, %v, op %+v", seq, applied, err, op)
+		}
 	}
 	_, err = s.ApplyAgentReport(ctx, "nope", 1, domain.AgentReport{App: "web"})
 	wantErr(t, err, domain.ErrNotFound)

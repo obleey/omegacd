@@ -8,7 +8,10 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/obleey/omegacd/internal/domain"
 	"github.com/obleey/omegacd/internal/secrets"
@@ -63,15 +66,15 @@ func (c *CLI) approve(cl *client, k keyring, old, rules []secrets.Rule, accepted
 	var added, gone, ask []string
 	for host, keys := range want {
 		for _, key := range keys {
-			if line := "  Host " + host + "  " + key + "  " + k.names([]string{key}); !slices.Contains(known[host], key) && !slices.Contains(added, line) {
+			if line := "  Host " + shown(host) + "  " + shown(key) + "  " + k.names([]string{key}); !slices.Contains(known[host], key) && !slices.Contains(added, line) {
 				added = append(added, line)
-				if !slices.Contains(accepted, key) && !slices.Contains(ask, key) {
-					ask = append(ask, key)
+				if !slices.Contains(accepted, key) && !slices.Contains(ask, shown(key)) {
+					ask = append(ask, shown(key))
 				}
 			}
 		}
 		for _, key := range known[host] {
-			if line := "  Host " + host + "  " + key; !slices.Contains(keys, key) && !slices.Contains(gone, line) {
+			if line := "  Host " + shown(host) + "  " + shown(key); !slices.Contains(keys, key) && !slices.Contains(gone, line) {
 				gone = append(gone, line)
 			}
 		}
@@ -103,6 +106,16 @@ func (c *CLI) approve(cl *client, k keyring, old, rules []secrets.Rule, accepted
 	}
 	cl.log.Debug("the new keys accepted at the terminal", "keys", len(added))
 	return nil
+}
+
+// shown is s, from the server, as it is: quoted with its escapes when it holds anything a terminal wouldn't print as
+// such (a control character, an escape sequence, a newline), so the keys a person checks are the ones encrypted for
+// (Q572).
+func shown(s string) string {
+	if utf8.ValidString(s) && !strings.ContainsFunc(s, func(r rune) bool { return !unicode.IsPrint(r) }) {
+		return s
+	}
+	return strconv.Quote(s)
 }
 
 // acceptFlag is --accept-keys: age public keys, repeatable or comma-separated.
@@ -220,7 +233,7 @@ func (c *CLI) secretsInit(ctx context.Context, args []string) error {
 		return err
 	}
 	for _, r := range rules {
-		fmt.Fprintf(c.Stdout, "%s  %s\n", r.Path, k.names(r.Recipients))
+		fmt.Fprintf(c.Stdout, "%s  %s\n", shown(r.Path), k.names(r.Recipients))
 	}
 	fmt.Fprintf(c.Stderr, "Wrote %d rule(s) for Host %s: commit them.\n", len(rules), *host)
 	return nil
@@ -230,11 +243,11 @@ func (c *CLI) secretsInit(ctx context.Context, args []string) error {
 func (k keyring) names(recipients []string) string {
 	var out []string
 	for _, r := range recipients {
-		name := r
+		name := shown(r)
 		if i := slices.IndexFunc(k.keys, func(e domain.EncryptionKey) bool { return e.Recipient == r }); i >= 0 {
-			name = k.keys[i].Name
+			name = shown(k.keys[i].Name)
 		} else if i := slices.IndexFunc(k.hosts, func(h domain.HostView) bool { return h.AgeRecipient == r }); i >= 0 {
-			name = "Host " + k.hosts[i].Name
+			name = "Host " + shown(k.hosts[i].Name)
 		}
 		out = append(out, name)
 	}

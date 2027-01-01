@@ -168,12 +168,17 @@ Each puts the proxy and the Control Plane on a network of their own, the proxy a
 
 #### Caddy and its certificate
 
-With `proxy/caddy.yaml`, `OMEGACD_TLS` in `.env` says how Caddy gets the certificate for `OMEGACD_DOMAIN`:
+With `proxy/caddy.yaml`, `OMEGACD_TLS` in `.env` says how Caddy gets the certificate for `OMEGACD_DOMAIN`. Caddy runs
+OmegaCD's own image, `ghcr.io/obleey/omegacd-caddy`: Caddy with the
+[caddy-dns/cloudflare](https://github.com/caddy-dns/cloudflare) module, rebuilt by each release with the fixes since
+Caddy's own image (its Alpine packages upgraded, its Go modules past their known vulnerabilities). `install.sh` sets
+`OMEGACD_CADDY_IMAGE` in `.env` to its release's by digest, also listed in the release's `SHA256SUMS`; by hand, without
+it, `proxy/caddy.yaml` runs the latest release's `omegacd-caddy:2.11`.
 
 | `OMEGACD_TLS` | The certificate | It needs |
 |---|---|---|
 | `public` (default) | Let's Encrypt's (ZeroSSL's besides), over ports 80 and 443; your company's ACME server instead with `OMEGACD_ACME_CA`, its directory URL | the name pointing at this machine, ports 80 and 443 open to the internet |
-| `cloudflare-dns` | Let's Encrypt's, proven through Cloudflare's DNS: no inbound port, so a name only your network knows gets a public certificate too: nothing to install on any browser, CLI or Agent, the choice when you have a domain on Cloudflare (`install.sh` suggests it for a name that doesn't resolve on the internet) | the zone on Cloudflare; `CLOUDFLARE_API_TOKEN` in `.env`, a token from My Profile → API Tokens with Zone → DNS → Edit on that zone alone; `COMPOSE_FILE` with `proxy/caddy-cloudflare-dns.yaml`, which runs `ghcr.io/obleey/omegacd-caddy` (Caddy with [caddy-dns/cloudflare](https://github.com/caddy-dns/cloudflare), built by each release, its digest pinned by that release's `install.sh` and listed in its `SHA256SUMS`) |
+| `cloudflare-dns` | Let's Encrypt's, proven through Cloudflare's DNS: no inbound port, so a name only your network knows gets a public certificate too: nothing to install on any browser, CLI or Agent, the choice when you have a domain on Cloudflare (`install.sh` suggests it for a name that doesn't resolve on the internet) | the zone on Cloudflare; `CLOUDFLARE_API_TOKEN` in `.env`, a token from My Profile → API Tokens with Zone → DNS → Edit on that zone alone; `COMPOSE_FILE` with `proxy/caddy-cloudflare-dns.yaml`, which gives Caddy the token |
 | `internal` | Caddy's own CA's: for a network with no public domain at all (`omegacd.home.lan`) | nothing; every browser, CLI and Agent must be given its root, which `install.sh` saves as `ca.pem` next to `compose.yaml` |
 | `files` | yours, `OMEGACD_TLS_CERT` (the full chain) and `OMEGACD_TLS_KEY`, read where they are | `COMPOSE_FILE` with `proxy/caddy-files.yaml`, which mounts `OMEGACD_TLS_DIR`, the folder holding both and what their links point to (certbot's `live/` and `archive/`: `/etc/letsencrypt`); for a private CA, its certificate as `ca.pem` |
 
@@ -191,8 +196,9 @@ Where your proxy runs decides how it reaches OmegaCD and whom OmegaCD trusts to 
 
 What each proxy needs, with `trustedProxies` as the placement above says (`10.0.0.5:8080` stands for where it reaches OmegaCD). The Agents hold a WebSocket open, pinging every 30 s, and the UI an event stream:
 
-- **nginx**: the WebSocket upgrade and a read timeout above 60 s:
+- **nginx**: the WebSocket upgrade and a read timeout above 60 s, and `/metrics` kept off it ([Metrics](#metrics)):
   ```nginx
+  location = /metrics { return 404; }
   location / {
     proxy_pass http://10.0.0.5:8080;
     proxy_http_version 1.1;
@@ -205,12 +211,18 @@ What each proxy needs, with `trustedProxies` as the placement above says (`10.0.
     proxy_buffering off;
   }
   ```
-- **Caddy**: nothing more, it passes both and sets the headers: `omegacd.example.com { reverse_proxy 10.0.0.5:8080 }`.
+- **Caddy**: nothing more, it passes both and sets the headers; `/metrics` kept off it:
+  ```
+  omegacd.example.com {
+    respond /metrics 404
+    reverse_proxy 10.0.0.5:8080
+  }
+  ```
 - **Traefik** on another VPS, with its file provider: nothing more for WebSockets:
   ```yaml
   http:
     routers:
-      omegacd: { rule: "Host(`omegacd.example.com`)", service: omegacd, tls: { certResolver: le } }
+      omegacd: { rule: "Host(`omegacd.example.com`) && !Path(`/metrics`)", service: omegacd, tls: { certResolver: le } }
     services:
       omegacd: { loadBalancer: { servers: [{ url: "http://10.0.0.5:8080" }] } }
   ```
@@ -446,14 +458,17 @@ agent:
     - apps: [vpn]
       capabilities: [NET_ADMIN]      # cap_add
       privileged: true               # privileged, another runtime, a cgroup parent, a security_opt other than
-                                     # no-new-privileges, label=level:… or a named AppArmor profile
+                                     # no-new-privileges or the runtime's default AppArmor profile (an SELinux
+                                     # label:, another AppArmor profile)
       hostNamespaces: [pid]          # pid, ipc, uts, userns, cgroup: host
-      containers: true               # another container's namespaces or volumes
-      volumes: [shared-certs]        # volumes outside its project (external:, name:, another driver, a disk or share
-                                     # mounted by driver_opts), or one that exists for another project or that
-                                     # another project's container uses
-      networks: [proxy]              # networks outside its project (external:, name:, driver_opts), or one that
-                                     # exists for another project
+      containers: true               # another container's namespaces (container: in network_mode, pid, ipc, uts,
+                                     # userns_mode, cgroup) or volumes
+      volumes: [shared-certs]        # volumes outside its project (external:, name:, another driver, an NFS or CIFS
+                                     # share mounted by driver_opts), or one that exists for another project or
+                                     # that another project's container uses; a disk or any other filesystem
+                                     # mounted by driver_opts (an overlay) needs privileged: true in the same entry
+      networks: [proxy]              # networks outside its project (external:, name:, driver_opts, network_mode
+                                     # naming one), or one that exists for another project
 ```
 
 Restart the Agent after changing it; `allow` is set in `omegacd.yaml` only, no environment variable. Upgrading from
@@ -462,9 +477,17 @@ containers keep running. A `pre_start` hook is checked as a container of its own
 now. A logging driver other than `json-file`, `local`, `journald` or `none` needs `privileged`: the engine runs it
 with the Host's files and sockets. Never allowed: the Agent's state dir, its work dirs and other Applications' folders,
 `provider:` services and `models:`, a bind (or a config's or secret's file) under a folder of the Application's that a
-container binds writable, a path naming `..` (past a link it leads elsewhere than it reads), and any service setting
-this OmegaCD doesn't know yet (a newer Compose's): the Sync names it. A container of the last Revision that can write
-what the new one reads or mounts is stopped first, and the project loaded again; it starts again if the Sync fails.
+container binds writable, a bind or a file under a folder a running container of another
+project binds writable (so don't nest the folders `binds:` allows one Application in those another writes: give each
+its own), a namespace named by its path (Podman's `ns:`), a file the Agent reads that isn't a regular file (a FIFO), a
+path naming `..` (past a link it leads elsewhere than it reads), and any service setting this OmegaCD doesn't know yet
+(a newer Compose's): the Sync names it. A container of the last Revision that can write
+what the new one reads or mounts is stopped first (one writing a file compose opens, `.env` or an `env_file`, before
+the project is loaded; an `env_file` named by a variable is found from the folder's `.env`, and when it can't be, one
+writing anywhere under the part before the variable), and the project loaded again; it starts again if the Sync fails. A file the Agent reads or writes in the
+folder that isn't a regular file (a FIFO), or is a link out of it, fails the Sync, never holds it. A status report, a drift
+check and a Self-Heal's look load the deployed Revision's own files, staged once beside the folder, not the folder
+itself; the files its containers mount are hashed where they are, so one a container rewrote is still drift.
 That is on every Sync, Self-Heal's too: a container binding the Application's folder writable (`.:/app`) restarts
 each time. Bind it read-only (`.:/app:ro`), or only the subfolder it writes. Every file the Agent reads for a project
 (compose files, `.env`, `env_file`, `label_file`, `include` with its `env_file`, `extends`, configs' and secrets'
@@ -831,7 +854,7 @@ The **Hosts** page shows each Host's public key and copies a ready rule for it (
 When the key list changes, or a Host's key does, run `omegacd secrets rekey` in the checkout and commit: it refreshes the rules OmegaCD wrote and re-encrypts every Encrypted Secret for them with your key, the values unchanged and a new data key, so a key removed (or one that once learned the old data key) opens nothing written after. It lists the files it can't open (encrypted only for keys you don't hold, such as a Host's alone): write those values again. Until then, an Application whose files are encrypted for an outdated set of keys warns in its Diff.
 
 - **Keep one key offline** (made with `omegacd keygen --out recovery.key`, stored safely) on the list for recovery. With the list empty, only the Hosts can decrypt: nobody can edit the secrets, and a lost Host loses them; `secrets init` and `import` refuse that unless you pass `--host-only`.
-- **A key new to your `.sops.yaml` is shown before anything is encrypted for it**: `secrets init`, `secrets rekey` and `import` list each key OmegaCD serves that the rules in Git don't name for that Host yet, and the ones dropped. Its name comes from OmegaCD too, so compare the key itself: a Host Key with the `hostKey=age1…` its Agent logs when it starts, a person's with the one their `omegacd keygen` printed. At a terminal they ask; in a script, pass `--accept-keys age1…,age1…` once you checked each. The keys in Git are the record they trust: a compromised OmegaCD can't slip its own key in.
+- **A key new to your `.sops.yaml` is shown before anything is encrypted for it**: `secrets init`, `secrets rekey` and `import` list each key OmegaCD serves that the rules in Git don't name for that Host yet, and the ones dropped. Its name comes from OmegaCD too (anything in it a terminal wouldn't print as such shown quoted, with escapes), so compare the key itself: a Host Key with the `hostKey=age1…` its Agent logs when it starts, a person's with the one their `omegacd keygen` printed. At a terminal they ask; in a script, pass `--accept-keys age1…,age1…` once you checked each. The keys in Git are the record they trust: a compromised OmegaCD can't slip its own key in.
 - **The list decides who can read the secrets, not who can change them**: anyone who can push to the repository can encrypt a new value with a Host's public key. Who may change production is decided in Git (branch protection, reviews).
 - **When someone leaves**, remove their key and rekey, then **change the secret values**: old commits stay readable to the removed key.
 - **A Host whose keys are lost** gets a new Host Key: with Applications, forget them (`app delete NAME --forget`), delete the Host and add it again, create the Applications again, and rekey. Deleting a Host takes it off the keys that named it.
@@ -971,7 +994,7 @@ For each Compose project it:
 - leaves **data** where it is: writable or big folders become absolute paths on the Host (`./wp-content` → `/opt/stacks/blog/wp-content`), named volumes stay as they are; a project whose data would be inside another tool's storage (a Docker or Podman volume, e.g. another deploy tool's checkout) is refused, naming it: move the data out first;
 - treats what a project reads from **beside its folder** (`env_file: ../shared/app.env`, `../traefik/site.conf:/etc/site.conf:ro`) the same way, the copy going into `apps/<name>/` without the `../` (`shared/app.env`) and the compose file pointing at it;
 - **encrypts secrets** with the Host's Host Key: env files with password-like keys (`*PASSWORD*`, `*_PASS`, `*_PWD`, `*SECRET*`, `*TOKEN*`, `*CREDENTIAL*`, `*JWT*`, `*_SALT`, `*PASSPHRASE`, `APP_KEY`, `ERLANG_COOKIE`, API, private, access, auth, signing, master, session, HMAC, service-role and encryption keys, or a URL with a password in it), and any it can't read as an env file (with a warning), become `*.sops.env`, Compose secret files and any other file that holds a key or credential (by name, or by content: private keys, age keys, `password:`/`token=` settings) `*.sops.*` — never as is; one without a file extension is left out with a warning — and passwords written in `environment:` move into an encrypted `.sops.env` (the compose file then says `${WORDPRESS_DB_PASSWORD}`; one also set differently in `.env` refuses the stack until they're one). The keys are the Host Key and the people's keys covering it (see [Secrets](#secrets)), looked up on your OmegaCD by `--host`, or given with `--recipient age1…`; with no person's key covering the Host a Compose project with secrets is refused unless you pass `--host-only` (not with `--recipient`);
-- adds a definition to `platform/apps.yaml` with `host: vps` and `adopt: true`, Auto-Sync **off**, and prints the `agent:` settings its Host needs to let it be taken over: `adopt: true`, and an `allow` entry for its data folders;
+- adds a definition to `platform/apps.yaml` with `host: vps` and `adopt: true`, Auto-Sync **off**, written by the CLI from what it asked (the repository, the branch, the Host), not taken from the Agent's answer, which may name only the projects asked for; and prints the `agent:` settings its Host needs to let it be taken over: `adopt: true`, and an `allow` entry for its data folders;
 - names the files on the Host that still hold in plain text what it encrypted (the originals, and a compose file it moved a password out of), to remove once it is Adopted; the rest of the project's folder can stay as a backup (Q496);
 - says what Adopting it will do: it recreates every container once, so each carries this OmegaCD's label (`dev.omegacd.owner`, which a running container can't be given) and a later delete or Prune finds it; named volumes and data paths stay as they are.
 
@@ -1015,7 +1038,7 @@ omegacd secrets rekey                      # in your checkout: rules and Encrypt
 | `import --host NAME [STACK]... [--recipient age1…] [--host-only] [--accept-keys age1…,…] [--apps-dir apps] [--definitions platform/apps.yaml] [--repo-url URL] [--dry-run] [--force] [--timeout 5m]` | run in your repository's checkout; Host NAME's Agent reads the Compose projects — see [Moving an existing server](#moving-an-existing-server-to-omegacd) |
 | `host list` | |
 | `host add NAME`, `host approve NAME FINGERPRINT` | enrolls a Host's Agent with a single-use invite (valid an hour), approved by its key's fingerprint; Applications on it then deploy through the Agent, which decrypts their secrets and reports their Health, containers, resources and logs (a Sync to it while it's offline waits for it; offline, the app shows its last known state and since when the Host is gone). The Agent connects over https only, except to its own machine; `OMEGACD_AGENT_CA_FILE` trusts a private CA |
-| `host allow NAME [CIDR]...` | the addresses the Host's Agent may connect from (behind a reverse proxy: set `OMEGACD_TRUSTED_PROXIES`); none: anywhere |
+| `host allow NAME [CIDR]...` | the addresses the Host's Agent may connect from, and enroll from: an invite used elsewhere is refused and stays unused (behind a reverse proxy: set `OMEGACD_TRUSTED_PROXIES`); none: anywhere |
 | `app cancel NAME` | cancel the Sync waiting for the Application's offline Host: it won't run when the Host is back |
 | `host rename NAME NEW` | rename a Host no Application uses; its Agent reconnects under the new name |
 | `host rotate NAME`, `host unlock NAME`, `host delete NAME` | a new signing key for the connected Agent; let a Host locked by two connections with its key connect again; delete a Host, revoking its Agent's key |
@@ -1113,7 +1136,7 @@ The keys, from the code's own table (`go test ./internal/config` checks this one
 | `historyKeep` | `OMEGACD_HISTORY_KEEP` | *all* | Sync Operations kept per Application, the deployed one always |
 | `historyMaxAge` | `OMEGACD_HISTORY_MAX_AGE` | *forever* | older Sync Operations are deleted (a Go duration, e.g. 720h) |
 | `sessionIdle` | `OMEGACD_SESSION_IDLE` | `30m` | a UI session ends after so long without a user action; the UI's polling doesn't count |
-| `sessionMax` | `OMEGACD_SESSION_MAX` | `12h` | a UI session ends so long after its login, active or not; API tokens keep their own expiry |
+| `sessionMax` | `OMEGACD_SESSION_MAX` | `12h` | a UI session ends so long after its login, active or not; API tokens don't expire, they last until deleted |
 | `sshKnownHosts` | `OMEGACD_SSH_KNOWN_HOSTS` | `/etc/omegacd/known_hosts` | Git servers' host keys, for Git over SSH (in-process Source Server) |
 | `sourceServer` | `OMEGACD_SOURCE_SERVER` | *in-process* | https://host:port of a standalone Source Server |
 | `sourceTlsDir` | `OMEGACD_SOURCE_TLS_DIR` | `/etc/omegacd/source-tls` | ca.pem, client.pem, client.key from omegacd source-certs |
@@ -1194,7 +1217,7 @@ The CLI has no part in `omegacd.yaml`: `OMEGACD_SERVER`, `OMEGACD_TOKEN` and its
 
 ## Metrics
 
-`GET /metrics` (no authentication) serves Prometheus metrics:
+`GET /metrics` (no authentication) serves Prometheus metrics. They name every Application with its status, so they stay off the internet: the bundled proxies (`deploy/proxy`) answer `/metrics` with 404, and the configs for a proxy of yours in [A proxy of yours](#a-proxy-of-yours) do the same with nginx, Caddy and Traefik (with another, leave `/metrics` out of what it forwards). Scrape it where OmegaCD listens: from its machine, `http://127.0.0.1:8080/metrics` (`OMEGACD_PORT`); from a Prometheus on a private network, `OMEGACD_BIND` set to this machine's address there; from a container on the same Docker network, `http://omegacd:8080/metrics`. They are:
 
 - `omegacd_sync_operations_total{app, phase}` — finished Sync Operations
 - `omegacd_sync_duration_seconds{app}` — Sync Operation duration histogram
@@ -1209,13 +1232,13 @@ The CLI has no part in `omegacd.yaml`: `OMEGACD_SERVER`, `OMEGACD_TOKEN` and its
 - **Credentials are sealed at rest**: registry credentials with the Master Key, repository credentials by the Source Server with its own key. Secrets in Git are decrypted only on their Host, by its Agent.
 - **API tokens** (`ocd_…`) are shown once and stored only as SHA-256 hashes; the admin password is stored as a bcrypt hash.
 - **The admin's first password** is generated at the first start, never set by a setting, and written only to `initial-admin-password` in the data folder (owner-only; the log says where, never what). The first login must change it, which deletes the file. A lost password: on the Control Plane's machine, `docker compose exec omegacd omegacd reset-admin-password` (Compose) or `sudo omegacd-reset-admin-password` (the `.deb`) writes a new one to the same file, to change at the next login; every session ends, API tokens keep working.
-- **Sessions** are HttpOnly, SameSite=Lax cookies (Secure behind HTTPS) that end after 30 minutes without a user action (the UI's background polling doesn't count) and 12 hours after the login in any case: `sessionIdle`, `sessionMax` in [`omegacd.yaml`](#configuration); an open stream ends with its session. API tokens keep their own expiry. State-changing requests from the browser must carry an `X-Requested-With` header, which cross-site forms cannot send (CSRF protection).
+- **Sessions** are HttpOnly, SameSite=Lax cookies (Secure behind HTTPS) that end after 30 minutes without a user action (the UI's background polling doesn't count) and 12 hours after the login in any case: `sessionIdle`, `sessionMax` in [`omegacd.yaml`](#configuration); an open stream ends with its session. API tokens don't expire: each lasts until it is deleted in Settings → API tokens, which also ends the streams it has open. State-changing requests from the browser must carry an `X-Requested-With` header, which cross-site forms cannot send (CSRF protection).
 - **No plain http on the internet**: OmegaCD refuses to start on a public address, or every address of its machine, unless `OMEGACD_BIND_PUBLIC=yes`; a private one works with a warning at every start ([Reverse proxy](#reverse-proxy)).
 - **Login throttling** with exponential backoff per client IP. Behind a reverse proxy, set `OMEGACD_TRUSTED_PROXIES` so the real client IP is used. A failed login is logged at warn with the client's address and the name tried, never the password.
-- **An Agent's state dir is as sensitive as the secrets themselves.** It holds the Host's keys, `signing.key` and `host.key`, and the cache of the Revisions it deployed, their secrets still encrypted; with `host.key` they can be decrypted, so a copy of the whole state dir can deploy the Host's Applications elsewhere, secrets included, offline. Protect it and back it up like the secrets. A copy that connects while the Host's own Agent does locks the Host (the Hosts page shows both connections' machines, to tell them apart); the lock only keeps it from the Control Plane. OmegaCD refuses to start with a key of its own (the Master Key, a Host Key, `signing.key`, the Source Server's) that anyone but its owner can read, or an Agent's state dir others can write.
+- **An Agent's state dir is as sensitive as the secrets themselves.** It holds the Host's keys, `signing.key` and `host.key`, and the cache of the Revisions it deployed, their secrets still encrypted; with `host.key` they can be decrypted, so a copy of the whole state dir can deploy the Host's Applications elsewhere, secrets included, offline. Protect it and back it up like the secrets. A copy that connects while the Host's own Agent does locks the Host (the Hosts page shows both connections' machines, to tell them apart); the lock only keeps it from the Control Plane. OmegaCD refuses to start with a key of its own (the Master Key, a Host Key, `signing.key`, the Source Server's, the two parts' TLS keys `server.key` and `client.key`) that anyone but its owner can read, or an Agent's state dir others can write.
 - **Host keys** are always verified for Git over SSH; there is no "accept unknown host" mode.
-- **OmegaCD decides what runs on every Host**, so treat admin access to it, and write access to the Repositories it deploys from, like access to those Hosts: within what each Host's [`agent.allow`](#what-an-application-may-use) grants, and on rootful Docker with an entry like `socket: true` or `privileged: true`, that is root. What each part holds and what a compromise of it gives: [SECURITY.md](SECURITY.md#the-security-model).
-- **Releases**: a release's `install.sh` runs that release's image by its digest and refuses a deploy file whose SHA-256 isn't the one it carries; `SHA256SUMS` lists the archives, the packages and both images' digests. Signatures (cosign) come after v0.2.0; until then a release rests on GitHub's account and tag protection. CI fails on a known vulnerability in what the code calls (`govulncheck`) or what the UI ships (`pnpm audit --prod`).
+- **OmegaCD decides what runs on every Host**, so treat admin access to it, and write access to the Repositories it deploys from, like access to those Hosts and their secrets: within what each Host's [`agent.allow`](#what-an-application-may-use) grants, and on rootful Docker with an entry like `socket: true` or `privileged: true`, that is root. Secrets are decrypted only on their Host, but for whatever is deployed there: a compromised OmegaCD, or anyone who can write such a Repository, can have a Host's secrets deployed into a container of their choosing. A Host's secrets are as safe as OmegaCD and the Repositories deploying to it. What each part holds and what a compromise of it gives: [SECURITY.md](SECURITY.md#the-security-model).
+- **Releases**: a release's `install.sh` runs that release's image by its digest and refuses a deploy file or `.deb` whose SHA-256 isn't the one it carries; `SHA256SUMS` lists the archives, the packages and both images' digests. A release builds from no cache of earlier CI runs, and the images it builds on (Caddy, buildkit, binfmt) are pinned by digest, Renovate keeping them current. Signatures (cosign) come after v0.2.0; until then a release rests on GitHub's account and tag protection. CI fails on a known vulnerability in what the code calls (`govulncheck`) or what the UI ships (`pnpm audit --prod`).
 
 Please report vulnerabilities privately, see [SECURITY.md](SECURITY.md).
 

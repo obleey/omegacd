@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"gopkg.in/yaml.v3"
 
@@ -23,12 +25,18 @@ import (
 // naming file's, or an include's project_directory, depending; each is checked against all of them, so no choice of
 // compose's leads out. A path named by a variable is refused: what it is isn't known before the load. It returns the
 // env files compose reads for an include's interpolation, wherever compose may take them from: their values may be
-// secrets; and every compose file compose may read for them, there or not.
+// secrets; and every compose file compose may read for them, there or not, with the env and label files their services
+// name (one named by a variable as it is): compose opens them all.
 func Files(dir string, files []string) (envs, read []string, err error) {
 	bases, named, envNamed, seen, walked := []string{dir}, []string{}, []string{}, map[string]bool{}, map[string]bool{}
+	var svcFiles []string
 	compose := func() []string { // what it walked, also when it refuses: a writer may have changed what compose read
 		maps.Copy(walked, seen)
-		return slices.Sorted(maps.Keys(walked))
+		read := slices.Sorted(maps.Keys(walked))
+		for _, f := range svcFiles {
+			read = append(read, candidates(f, bases)...)
+		}
+		return read
 	}
 	envList := func() (envs []string) { // likewise
 		for _, e := range envNamed {
@@ -45,11 +53,14 @@ func Files(dir string, files []string) (envs, read []string, err error) {
 		if !slices.Contains(bases, filepath.Dir(f)) {
 			bases = append(bases, filepath.Dir(f))
 		}
-		r, err := os.Open(f)
+		r, err := os.OpenFile(f, os.O_RDONLY|syscall.O_NONBLOCK, 0) // a FIFO doesn't hold it
 		if err != nil {
 			return fmt.Errorf("%w: %v", domain.ErrInvalid, err)
 		}
 		defer r.Close()
+		if fi, err := r.Stat(); err != nil || !fi.Mode().IsRegular() {
+			return notRegular(f)
+		}
 		var composeFiles []string
 		for dec := yaml.NewDecoder(r); ; {
 			var y struct {
@@ -96,6 +107,12 @@ func Files(dir string, files []string) (envs, read []string, err error) {
 				if e, ok := s["extends"].(map[string]any); ok {
 					composeFiles = append(composeFiles, strs(e["file"])...)
 				}
+				hooks, _ := s["pre_start"].([]any)
+				for _, h := range append(hooks, any(s)) {
+					if h, ok := h.(map[string]any); ok {
+						svcFiles = append(append(svcFiles, envFiles(h["env_file"])...), strs(h["label_file"])...)
+					}
+				}
 			}
 		}
 		named = append(named, composeFiles...)
@@ -135,6 +152,45 @@ func Files(dir string, files []string) (envs, read []string, err error) {
 	return envList(), compose(), nil
 }
 
+// Regular refuses p when it is there and isn't a regular file (Q572): compose opening a FIFO waits for its writer,
+// the Sync for good, holding the Agent.
+func Regular(p string) error {
+	if fi, err := os.Stat(p); err == nil && !fi.Mode().IsRegular() {
+		return notRegular(p)
+	}
+	return nil
+}
+
+func notRegular(p string) error {
+	return fmt.Errorf("%w: %s is not a regular file, which is all OmegaCD reads or writes in an Application's folder: make it one", domain.ErrInvalid, p)
+}
+
+// Open opens name with open (os.OpenFile, or an os.Root's) without waiting on it, and refuses what isn't a regular
+// file there: a FIFO a container of the app made since it was checked would hold an open for good, the Agent's lock
+// with it (Q572).
+func Open(open func(name string, flag int, perm fs.FileMode) (*os.File, error), name string, flag int, perm fs.FileMode) (*os.File, error) {
+	f, err := open(name, flag|syscall.O_NONBLOCK, perm)
+	if err != nil {
+		return nil, err
+	}
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		f.Close()
+		return nil, notRegular(name)
+	}
+	return f, nil
+}
+
+// ReadIn is root's file name read through Open: through no link out of root, which a container of the app may have
+// swapped in since it was checked (Q572).
+func ReadIn(root *os.Root, name string) ([]byte, error) {
+	f, err := Open(root.OpenFile, name, os.O_RDONLY, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(f)
+}
+
 // candidates is p resolved against each base, or p when it is absolute.
 func candidates(p string, bases []string) []string {
 	if filepath.IsAbs(p) {
@@ -145,6 +201,18 @@ func candidates(p string, bases []string) []string {
 		c = append(c, filepath.Join(b, p))
 	}
 	return c
+}
+
+// envFiles is an env_file's paths: a string, or a list of strings and {path: …}.
+func envFiles(v any) []string {
+	s := strs(v)
+	l, _ := v.([]any)
+	for _, x := range l {
+		if m, ok := x.(map[string]any); ok {
+			s = append(s, strs(m["path"])...)
+		}
+	}
+	return s
 }
 
 // strs is a yaml value that is a string or a list of them.

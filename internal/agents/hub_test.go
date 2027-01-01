@@ -393,6 +393,46 @@ func TestAuthenticatingPerAddress(t *testing.T) {
 	}
 }
 
+// Q572: a connection refused after the challenge keeps its address's slot until it is closed: refused ones left open
+// count against the 16, as authenticating ones do.
+func TestRefusedHoldsSlot(t *testing.T) {
+	h, _, url := newHub(t)
+	logs := logTo(h)
+	ctx := t.Context()
+	var open []*wire.Conn
+	for range 16 {
+		c, err := wire.Dial(ctx, url, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		open = append(open, c)
+		e, _ := c.Recv(ctx)
+		key := newKey()
+		c.Send(ctx, &agentv1.Envelope{Body: &agentv1.Envelope_ChallengeResponse{ChallengeResponse: &agentv1.ChallengeResponse{
+			PublicKey: key.Public().(ed25519.PublicKey), Signature: ed25519.Sign(key, append([]byte(ChallengePrefix), e.GetChallenge().Nonce...))}}})
+		e, _ = c.Recv(ctx)
+		refused(t, e, "no Host has the key")
+	}
+	if _, err := wire.Dial(ctx, url, nil); err == nil {
+		t.Fatal("a 17th connection served while 16 refused ones are open")
+	}
+	waitLog(t, logs, `msg="agent connection refused: too many authenticating from its address" remote=127.0.0.1`)
+	open[0].Close()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		c, err := wire.Dial(ctx, url, nil)
+		if err == nil {
+			c.Close()
+			break // a slot freed
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no slot after one closed")
+		}
+	}
+	for _, c := range open[1:] {
+		c.Close()
+	}
+}
+
 func TestAddressKey(t *testing.T) {
 	for in, want := range map[string]string{
 		"127.0.0.1":             "127.0.0.1",
@@ -784,6 +824,34 @@ func TestAllowlist(t *testing.T) {
 	}
 }
 
+// Q572: an invite used from outside its Host's allowlist is refused before it is used: no key recorded, and the
+// invite still enrolls an Agent from inside the list.
+func TestEnrollOutsideAllowlist(t *testing.T) {
+	h, st, url := newHub(t)
+	logs := logTo(h)
+	ctx := t.Context()
+	invite, _ := st.CreateInvite(ctx, "web", time.Now().Add(time.Hour))
+	if _, err := h.SetAllowlist(ctx, "web", []string{"203.0.113.7/32"}); err != nil {
+		t.Fatal(err)
+	}
+	_, e := agent(t, url, newKey(), invite, nil) // from 127.0.0.1
+	refused(t, e, "Host web's Agent may connect only from 203.0.113.7/32, not from 127.0.0.1")
+	waitLog(t, logs, `level=WARN msg="agent refused" remote=127.0.0.1 err="Host web's Agent may connect only from`)
+	if host, _ := st.GetHost(ctx, "web"); host.Fingerprint != "" {
+		t.Fatalf("a key recorded: %s", host.Fingerprint)
+	}
+	if _, err := h.SetAllowlist(ctx, "web", []string{"127.0.0.1"}); err != nil {
+		t.Fatal(err)
+	}
+	key := newKey()
+	if _, e := agent(t, url, key, invite, nil); !e.GetEnrollmentStatus().GetEnrolledNow() {
+		t.Fatalf("the invite, from inside the list: %v", e)
+	}
+	if host, _ := st.GetHost(ctx, "web"); host.Fingerprint != domain.Fingerprint(key.Public().(ed25519.PublicKey)) {
+		t.Fatalf("enrolled %q", host.Fingerprint)
+	}
+}
+
 // Deploy sends the Desired State, serves the blobs it lists (and no other), and returns the Agent's report.
 func TestDeploy(t *testing.T) {
 	h, st, url := newHub(t)
@@ -887,6 +955,19 @@ func TestOutboxExactlyOnce(t *testing.T) {
 	}
 	if ops, _ := st.ListOps(ctx, "app"); len(ops) != 1 || ops[0].Trigger != "self-heal" || reported.Load() != 1 {
 		t.Fatalf("applied %d times, reported %d", len(ops), reported.Load())
+	}
+	// Q572: one that changes nothing, on an Application not of its Host, is acknowledged and the controller not told
+	approvedAgent(t, h, st, url, "db")
+	if err := st.CreateApp(ctx, domain.Application{Name: "theirs", Host: "db"}); err != nil {
+		t.Fatal(err)
+	}
+	c.Send(ctx, &agentv1.Envelope{Body: &agentv1.Envelope_OutboxEntry{OutboxEntry: &agentv1.OutboxEntry{Seq: 2, Event: &agentv1.OutboxEntry_SyncOperationReport{
+		SyncOperationReport: &agentv1.SyncOperationReport{App: "theirs", Trigger: "self-heal", Phase: "Succeeded"}}}}})
+	if e := next(t, got); e.GetOutboxAck().GetSeq() != 2 {
+		t.Fatalf("want the ack, got %v", e)
+	}
+	if ops, _ := st.ListOps(ctx, "theirs"); len(ops) != 0 || reported.Load() != 1 {
+		t.Fatalf("another Host's Application: %d ops, reported %d", len(ops), reported.Load())
 	}
 }
 

@@ -23,6 +23,7 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/obleey/omegacd/internal/domain"
+	"github.com/obleey/omegacd/internal/infolder"
 )
 
 // Decryptor decrypts with the identities passed to each call. It never reads SOPS_AGE_KEY* from the
@@ -73,11 +74,12 @@ func (Decryptor) DecryptDir(dir string, identities []string) ([]string, error) {
 			return nil
 		}
 		out := filepath.Join(filepath.Dir(path), DecryptedName(e.Name()))
-		data, err := os.ReadFile(path)
+		rel, _ := filepath.Rel(dir, path)
+		// through root: a FIFO, or a link out of the folder, a container swapped in since the walk is refused (Q572)
+		data, err := infolder.ReadIn(root, rel)
 		if err != nil {
 			return err
 		}
-		rel, _ := filepath.Rel(dir, path)
 		plain, err := decryptData(data, formatFor(out), ids, rel)
 		if err != nil {
 			return err
@@ -86,11 +88,16 @@ func (Decryptor) DecryptDir(dir string, identities []string) ([]string, error) {
 			return err
 		}
 		written = append(written, out)
-		// the containers read the plaintext; the encrypted copy stays in Git, where it belongs
-		return os.Remove(path)
+		afterDecrypt()
+		// the containers read the plaintext; the encrypted copy stays in Git, where it belongs. Through root: a folder
+		// swapped for a link since removes nothing outside (Q572)
+		return root.Remove(rel)
 	})
 	return written, err
 }
+
+// afterDecrypt runs between a file's decrypted copy written and its encrypted one removed; tests change the folder there.
+var afterDecrypt = func() {}
 
 // Encrypt encrypts plain for the age recipients as a SOPS file named name ("x.sops.env"): the format comes
 // from the decrypted name's extension, as DecryptDir reads it back. Used by omegacd import; the result is a
@@ -242,8 +249,13 @@ func writeInPlace(root *os.Root, name string, data []byte) error {
 			return err
 		}
 	}
-	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	// what stands there now may not be what the Lstat saw: a container may have swapped a FIFO in (Q572)
+	f, err := infolder.Open(root.OpenFile, name, os.O_WRONLY|os.O_CREATE, 0o600)
 	if err != nil {
+		return err
+	}
+	if err := f.Truncate(0); err != nil { // coverage: unreachable, a file just opened for writing
+		f.Close()
 		return err
 	}
 	if err := f.Chmod(0o600); err != nil { // coverage: unreachable, a file just opened for writing

@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/obleey/omegacd/internal/domain"
+	"github.com/obleey/omegacd/internal/infolder"
 	"github.com/obleey/omegacd/internal/secrets"
 )
 
@@ -44,7 +45,7 @@ func Write(dest string, files []domain.File, blob func(hash string) ([]byte, err
 			keep[out] = true
 		}
 	}
-	if err := prune(dest, keep); err != nil {
+	if err := prune(root, keep); err != nil {
 		return err
 	}
 	werr := writeAll(root, files, blob)
@@ -121,44 +122,48 @@ func writeEntry(root *os.Root, f domain.File, content []byte) error {
 			return err
 		}
 	} else if statErr == nil {
-		if cur, err := root.ReadFile(target); err == nil && bytes.Equal(cur, content) {
+		if cur, err := infolder.ReadIn(root, target); err == nil && bytes.Equal(cur, content) {
 			if fi.Mode().Perm() == perm {
 				return nil
 			}
 			return root.Chmod(target, perm)
 		}
 	}
-	// Truncate in place instead of rename so the inode stays the same for Docker bind mounts.
-	file, err := root.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
+	// Truncate in place instead of rename so the inode stays the same for Docker bind mounts. What stands there now may
+	// not be what the Lstat saw: a container of the app may have swapped a FIFO in (Q572).
+	file, err := infolder.Open(root.OpenFile, target, os.O_WRONLY|os.O_CREATE, perm)
 	if err != nil {
 		return err
 	}
-	_, err = file.Write(content)
+	err = file.Truncate(0)
+	if err == nil {
+		_, err = file.Write(content)
+	}
+	if err == nil {
+		err = file.Chmod(perm)
+	}
 	if cerr := file.Close(); err == nil {
 		err = cerr
 	}
-	if err != nil { // coverage: unreachable, a file just opened for writing; only a full disk fails
-		return err
-	}
-	return root.Chmod(target, perm)
+	return err
 }
 
-// prune deletes files under dest not in keep, then empty directories.
-func prune(dest string, keep map[string]bool) error {
+// prune deletes files under root not in keep, then empty directories. Through root: a folder swapped for a link since
+// it was read removes nothing outside it (Q572).
+func prune(root *os.Root, keep map[string]bool) error {
 	var dirs []string
-	err := filepath.WalkDir(dest, func(p string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		rel, _ := filepath.Rel(dest, p)
 		if d.IsDir() {
-			if rel != "." {
+			if p != "." {
 				dirs = append(dirs, p)
 			}
 			return nil
 		}
-		if !keep[filepath.ToSlash(rel)] {
-			return os.Remove(p)
+		if !keep[p] {
+			return root.Remove(filepath.FromSlash(p))
 		}
 		return nil
 	})
@@ -167,7 +172,7 @@ func prune(dest string, keep map[string]bool) error {
 	}
 	slices.Reverse(dirs)
 	for _, d := range dirs {
-		_ = os.Remove(d) // fails while non-empty, which is what we want
+		_ = root.Remove(filepath.FromSlash(d)) // fails while non-empty, which is what we want
 	}
 	return nil
 }
@@ -179,7 +184,12 @@ func prune(dest string, keep map[string]bool) error {
 // folders named in kids.
 func Claim(dir, name string, owned bool, kids []string) error {
 	marker := filepath.Join(dir, domain.MarkerFile)
-	b, err := os.ReadFile(marker)
+	root, err := os.OpenRoot(dir)
+	var b []byte
+	if err == nil { // not waiting on a FIFO a container made there, nor following a link out (Q572)
+		b, err = infolder.ReadIn(root, domain.MarkerFile)
+		root.Close()
+	}
 	if err == nil && string(b) == name || err != nil && (owned || !hasFiles(dir) || onlyDirs(dir, kids)) {
 		if err == nil {
 			os.Remove(marker) // a marker left behind is name's own, and the next Write deletes it (Q141)

@@ -51,8 +51,11 @@ All personas are one binary (Q5, Q15):
 | Control Plane | ❌ names and URL prefixes only | ❌ public keys only | ❌ | ✅ |
 | Agent | ❌ | ✅ its own Host Key and signing key | ✅ its Host only | its own small one |
 
-- A breached **Source Server** leaks Git credentials, no secrets, no Hosts.
-- A breached **Control Plane** can tell Agents what to deploy, but can read no secret and no Git credential.
+- A breached **Source Server** leaks Git credentials; it holds no secret, but what it renders is deployed, so it can
+  change what runs on the Hosts its Repositories deploy to, their secrets within reach the way the Control Plane's are.
+- A breached **Control Plane** holds no key that decrypts a secret and no Git credential, but it tells Agents what to
+  deploy: it can have a Host's secrets deployed into a container of its choosing, as can anyone who can write a
+  Repository a Host deploys from. A Host's secrets are as safe as the Control Plane and those Repositories (Q546, Q572).
 - A breached **Host** exposes only that Host's secrets.
 
 ## Source Server (Q5, Q12, Q13, Q15, Q17, Q31, Q45, Q46)

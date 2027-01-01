@@ -49,16 +49,17 @@ func TestNew(t *testing.T) {
 	}
 }
 
-// Q62: whatever the code logs under a secret's name is replaced, also in the context and in groups.
+// Q62: whatever the code logs under a secret's name is replaced, also in the context and in groups, a $ in it too: a
+// logged value has nothing left to fill in (Q572).
 func TestSecretsAreRedacted(t *testing.T) {
 	var b bytes.Buffer
 	log, _ := New(&b, "debug", "text")
 	ctx := With(context.Background(), "apiToken", "t0k3n-ctx")
-	log.With("db_password", "hunter2").InfoContext(ctx, "oops", slog.Group("cred", "secret", "s3cr3t"), "token", "abc123",
+	log.With("db_password", "hunter2").InfoContext(ctx, "oops", slog.Group("cred", "secret", "s3cr3t"), "token", "abc123", "auth_token", "t0k$en",
 		"tokens", 3, "passwordFile", "/run/secrets/pw", "hostKey", "age1public",
 		"err", errors.New("parse AGE-SECRET-KEY-1QQQ: bad"), "file", "-----BEGIN PRIVATE KEY-----\nMIIE")
 	s := b.String()
-	for _, leak := range []string{"hunter2", "t0k3n-ctx", "s3cr3t", "abc123", "AGE-SECRET-KEY-1QQQ", "MIIE"} {
+	for _, leak := range []string{"hunter2", "t0k3n-ctx", "s3cr3t", "abc123", "t0k$en", "AGE-SECRET-KEY-1QQQ", "MIIE"} {
 		if strings.Contains(s, leak) {
 			t.Errorf("%s logged: %s", leak, s)
 		}

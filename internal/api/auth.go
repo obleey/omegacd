@@ -229,14 +229,24 @@ func (s *server) touchSession(ctx context.Context, token string, active bool) bo
 	return true
 }
 
-// sessionCheck is how often a stream checks its UI session is still live; tests shorten it.
+// sessionCheck is how often a stream checks its UI session or API token is still live; tests shorten it.
 var sessionCheck = 15 * time.Second
 
-// sessionWatch cancels a stream when its UI session ends (Q429, Q430): one opened while logged in doesn't outlive the
-// session. Checked every sessionCheck, never sliding it; a request by API token isn't watched (checked at its start).
+// sessionWatch cancels a stream when its UI session ends (Q429, Q430) or its API token is deleted (Q572): one opened
+// while logged in, or by a token, doesn't outlive it. Checked every sessionCheck, never sliding a session.
 func (s *server) sessionWatch(ctx context.Context, r *http.Request, cancel context.CancelFunc) {
-	c, err := r.Cookie(sessionCookie)
-	if err != nil || strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+	var live func() bool
+	if tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok { // as auth decides: a token first
+		live = func() bool {
+			_, err := s.Store.VerifyToken(ctx, tok)
+			if err != nil && !errors.Is(err, domain.ErrNotFound) {
+				s.Log.ErrorContext(ctx, "verify token", "err", err)
+			}
+			return err == nil
+		}
+	} else if c, err := r.Cookie(sessionCookie); err == nil {
+		live = func() bool { return s.touchSession(ctx, c.Value, false) }
+	} else {
 		return
 	}
 	go func() {
@@ -247,7 +257,8 @@ func (s *server) sessionWatch(ctx context.Context, r *http.Request, cancel conte
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				if !s.touchSession(ctx, c.Value, false) {
+				if !live() {
+					s.Log.InfoContext(ctx, "stream ended: its session or API token is no longer valid", "path", r.URL.Path)
 					cancel()
 					return
 				}

@@ -26,11 +26,12 @@ check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fail=1; fi; 
 waitfor() { for _ in $(seq $((${2:-30} * 5))); do eval "$1" && return 0; sleep 0.2; done; return 1; } # CMD [SECONDS]
 cp_() { docker compose -p $CP --project-directory "$CPD" -f "$CPD/compose.yaml" "$@"; }
 # setup FILES SETTING=VALUE…: this checkout's install.sh (or $INSTALL) in full mode on $CPD, with Compose's files given
-# (Caddy on the test's own port)
+# (Caddy on the test's own port, omegacd-caddy as built here: a release's install.sh pins its own)
 setup() {
-  local f=$1; shift
+  local f=$1 caddy=OMEGACD_CADDY_IMAGE=$CADDY; shift
+  [ -z "${INSTALL:-}" ] || caddy=
   env COMPOSE_PROJECT_NAME=$CP COMPOSE_FILE="$f" OMEGACD_VERSION=v0.0.0-e2e OMEGACD_RAW="file://$ROOT/deploy" OMEGACD_IMAGE=$IMAGE \
-    OMEGACD_MODE=full OMEGACD_DIR="$CPD" OMEGACD_PORT=18080 OMEGACD_HTTPS_PORT=18443 OMEGACD_HTTPS_WAIT=60 SSH_CONNECTION= "$@" \
+    OMEGACD_MODE=full OMEGACD_DIR="$CPD" OMEGACD_PORT=18080 OMEGACD_HTTPS_PORT=18443 OMEGACD_HTTPS_WAIT=60 SSH_CONNECTION= $caddy "$@" \
     sh "${INSTALL:-$ROOT/deploy/install.sh}" > "$T/install.out" 2>&1 </dev/null
 }
 envof() { docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' $CP-omegacd-1 | sed -n "s/^$1=//p"; }
@@ -74,6 +75,8 @@ setup "$CADDYF:$CAF:$T/ports.yaml" OMEGACD_PROXY=caddy OMEGACD_DOMAIN=$DOM OMEGA
 FP=$(openssl x509 -noout -fingerprint -sha256 -in "$CPD/ca.pem" 2>/dev/null | sed 's/.*=//')
 check "internal: install.sh says OmegaCD is at https://$DOM, checked against Caddy's CA in ca.pem (Q405, Q407)" \
   'grep -q "OmegaCD is at https://$DOM" "$T/install.out" && curl -sf --cacert "$CPD/ca.pem" --resolve $DOM:18443:127.0.0.1 https://$DOM:18443/api/version | grep -q version || { cat "$T/install.out"; false; }'
+check "and Caddy runs omegacd-caddy, OMEGACD_CADDY_IMAGE in .env, in this mode too (Q572)" \
+  'grep -qx "OMEGACD_CADDY_IMAGE=$CADDY" "$CPD/.env" && [ "$(docker inspect -f {{.Config.Image}} $CP-caddy-1)" = $CADDY ]'
 check "and prints ca.pem's SHA-256 fingerprint, which omegacd.yaml has as caFingerprint (Q407, Q482)" \
   '[ -n "$FP" ] && grep -q "fingerprint $FP" "$T/install.out" && grep -q "^  caFingerprint: $FP" "$CPD/omegacd.yaml" && grep -qx OMEGACD_TLS=internal "$CPD/.env"'
 ADMIN_FIRST_PW=$(sed -n 's/^Initial admin password: \([^ ]*\) .*/\1/p' "$T/install.out")
@@ -133,7 +136,7 @@ check "a renewal is served after the reload the README gives the renewal's hook 
 # --- cloudflare-dns: a token Cloudflare refuses, named; the token in no log
 TOKEN=e2e$(openssl rand -hex 18)
 setup "$CADDYF:proxy/caddy-cloudflare-dns.yaml:$T/ports.yaml" OMEGACD_DOMAIN=omegacd-e2e.example.com OMEGACD_TLS=cloudflare-dns \
-  CLOUDFLARE_API_TOKEN=$TOKEN OMEGACD_CADDY_IMAGE=$CADDY OMEGACD_HTTPS_WAIT=30
+  CLOUDFLARE_API_TOKEN=$TOKEN OMEGACD_HTTPS_WAIT=30
 check "cloudflare-dns: Caddy runs omegacd-caddy with the token from .env, 0600, Caddy's alone (Q406)" \
   '[ "$(docker inspect -f {{.Config.Image}} $CP-caddy-1)" = $CADDY ] && grep -qx "CLOUDFLARE_API_TOKEN=$TOKEN" "$CPD/.env" && [ "$(stat -c %a "$CPD/.env")" = 600 ] && [ -z "$(envof CLOUDFLARE_API_TOKEN)" ] || { cat "$T/install.out"; false; }'
 check "a public CA now: no ca.pem, no caFingerprint left for Add Host (Q482)" '[ ! -e "$CPD/ca.pem" ] && ! grep -q "^  caFingerprint: [0-9A-F]" "$CPD/omegacd.yaml"'
@@ -143,10 +146,10 @@ check "no certificate in time: the token and its zone named, no port advice (Q40
 # says of a refused token (libdns/cloudflare: "got error status: HTTP %d: %+v", Cloudflare's errors) and of a zone
 printf 'services:\n  caddy:\n    image: busybox:1.38\n    command: ["sh", "-c", "echo \x27%s\x27 >&2; exec sleep 3600"]\n' \
   'could not get certificate: presenting for challenge: got error status: HTTP 400: [{Code:6003 Message:Invalid request headers}]' > "$T/cf-token.yaml"
-setup "$CADDYF:proxy/caddy-cloudflare-dns.yaml:$T/ports.yaml:$T/cf-token.yaml" OMEGACD_CADDY_IMAGE=$CADDY OMEGACD_HTTPS_WAIT=5
+setup "$CADDYF:proxy/caddy-cloudflare-dns.yaml:$T/ports.yaml:$T/cf-token.yaml" OMEGACD_HTTPS_WAIT=5
 check "a token Cloudflare refuses is named as the cause (Q409)" 'grep -q "Cloudflare refused CLOUDFLARE_API_TOKEN" "$T/install.out" || { cat "$T/install.out"; false; }'
 sed -i "s/got error status: HTTP 400: \[{Code:6003 Message:Invalid request headers}\]/expected 1 zone, got 0 for example.com./" "$T/cf-token.yaml"
-setup "$CADDYF:proxy/caddy-cloudflare-dns.yaml:$T/ports.yaml:$T/cf-token.yaml" OMEGACD_CADDY_IMAGE=$CADDY OMEGACD_HTTPS_WAIT=5
+setup "$CADDYF:proxy/caddy-cloudflare-dns.yaml:$T/ports.yaml:$T/cf-token.yaml" OMEGACD_HTTPS_WAIT=5
 check "and a zone the token can't edit, as no zone for the name (Q409)" 'grep -q "no zone for omegacd-e2e.example.com that CLOUDFLARE_API_TOKEN can edit" "$T/install.out" || { cat "$T/install.out"; false; }'
 check "the token is in no output or log (Q62)" '! { cat "$T/install.out"; logs; } | grep -qF "$TOKEN"'
 # install.sh as a release ships it (the release's own make target) pins its omegacd-caddy image; this checkout's,
@@ -157,7 +160,7 @@ INSTALL="$T/install.sh" setup "$CADDYF:proxy/caddy-cloudflare-dns.yaml:$T/ports.
   CLOUDFLARE_API_TOKEN=$TOKEN OMEGACD_HTTPS_WAIT=5
 check "a released install.sh: cloudflare-dns with the omegacd-caddy image it pins (Q406, Q495)" \
   '! grep -q "has no omegacd-caddy image" "$T/install.out" &&
-   grep -qx "OMEGACD_CADDY_IMAGE=ghcr.io/obleey/omegacd-caddy:2.10-v0.0.0-e2e@$DIGEST" "$CPD/.env" || { cat "$T/install.out"; false; }'
+   grep -qx "OMEGACD_CADDY_IMAGE=ghcr.io/obleey/omegacd-caddy:2.11-v0.0.0-e2e@$DIGEST" "$CPD/.env" || { cat "$T/install.out"; false; }'
 check "and its own image by digest, unless OMEGACD_IMAGE says otherwise (E1)" \
   'grep -qF "IMAGE=\${OMEGACD_IMAGE:-ghcr.io/obleey/omegacd:\${VERSION#v}@$DIGEST}" "$T/install.sh"'
 # the deploy files it fetches are the release's, by the sha256 it carries: one changed is refused, the one there kept
@@ -168,8 +171,8 @@ INSTALL="$T/install.sh" setup "$CADDYF:proxy/caddy-cloudflare-dns.yaml:$T/ports.
 check "a released install.sh refuses a deploy file that isn't its release's, keeping the one there (E1)" \
   'grep -q "file://$T/changed/deploy/compose.yaml isn'"'"'t the file of release v0.0.0-e2e: refused" "$T/install.out" &&
    [ "$(cksum < "$CPD/compose.yaml")" = "$was" ] && [ ! -e "$CPD/compose.yaml.new" ] || { cat "$T/install.out"; false; }'
-setup "$CADDYF:proxy/caddy-cloudflare-dns.yaml:$T/ports.yaml" OMEGACD_TLS=cloudflare-dns CLOUDFLARE_API_TOKEN=$TOKEN
-check "this checkout's install.sh, no image built for it: cloudflare-dns stops, naming OMEGACD_CADDY_IMAGE (Q406)" \
+setup "$CADDYF:$CAF:$T/ports.yaml" OMEGACD_TLS=internal OMEGACD_CADDY_IMAGE=
+check "this checkout's install.sh, no image built for it: Caddy stops in any mode, naming OMEGACD_CADDY_IMAGE (Q406, Q572)" \
   'grep -q "this install.sh has no omegacd-caddy image: set OMEGACD_CADDY_IMAGE" "$T/install.out" || { cat "$T/install.out"; false; }'
 
 # --- a proxy on another machine: this machine's address on their network bound, the proxy's alone trusted; a public one
@@ -195,7 +198,8 @@ check "and warns it is plain http between them (Q418), the Control Plane too, at
   'grep -q "plain http: keep that network private" "$T/install.out" && logs | grep -q "serving plain http on $LAN (OMEGACD_BIND)"'
 check "and prints configs for nginx, Caddy and Traefik, pointed at that address (Q508)" \
   'grep -q "nginx:   location / { proxy_pass http://$LAN:18080; proxy_http_version 1.1; proxy_set_header Upgrade" "$T/install.out" &&
-   grep -q "Caddy:   omegacd.example.com { reverse_proxy $LAN:18080 }" "$T/install.out" &&
+   grep -q "proxy_buffering off; } location = /metrics { return 404; }" "$T/install.out" && grep -q "Caddy:   omegacd.example.com {" "$T/install.out" &&
+   grep -q "^ *respond /metrics 404$" "$T/install.out" && grep -q "^ *reverse_proxy $LAN:18080$" "$T/install.out" &&
    grep -q "Traefik: a file provider.s service, loadBalancer.servers url http://$LAN:18080" "$T/install.out" || { cat "$T/install.out"; false; }'
 login 198.51.100.9 $LAN:18080; login 198.51.100.8 $LAN:18080
 check "an X-Forwarded-For from another address is ignored, said once, naming that address (Q415)" \

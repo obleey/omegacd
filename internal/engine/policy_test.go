@@ -3,15 +3,19 @@ package engine
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/obleey/omegacd/internal/domain"
 )
@@ -35,7 +39,21 @@ func newPolicyHost(t *testing.T) policyHost {
 		os.MkdirAll(d, 0o755)
 	}
 	os.WriteFile(filepath.Join(h.state, "host.key"), []byte("k"), 0o600)
-	os.WriteFile(h.socket, nil, 0o600) // the engine's socket is known by its path
+	// the engine's socket is known by its path; it runs no container, so no writer stops before a load
+	ln, err := net.Listen("unix", h.socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/_ping") {
+			w.Header().Set("Api-Version", "1.47")
+			return
+		}
+		w.Write([]byte("[]"))
+	}))
+	srv.Listener = ln
+	srv.Start()
+	t.Cleanup(srv.Close)
 	return h
 }
 
@@ -60,6 +78,9 @@ func (h policyHost) validate(t *testing.T, e *Engine, service string) error {
 // that Application; the refusal names the entry that would allow it. Some things no entry allows.
 func TestPolicy(t *testing.T) {
 	h := newPolicyHost(t)
+	os.MkdirAll(filepath.Join(h.app, "data"), 0o755)
+	os.WriteFile(filepath.Join(h.app, "data", "x.env"), []byte("A=1\n"), 0o644)
+	os.WriteFile(filepath.Join(h.app, "data", "x.labels"), []byte("a=1\n"), 0o644)
 	for _, tc := range []struct {
 		name, service string
 		allow         domain.Allow // what allows it; zero: nothing does
@@ -117,7 +138,18 @@ func TestPolicy(t *testing.T) {
 		{"a volume binding under a writable bind", "    volumes: [./data:/data, vol:/v]\nvolumes:\n  vol:\n    driver_opts: {type: none, o: bind, device: " + h.app + "/data/root}\n", domain.Allow{}, "under the writable bind ./data of service \"s\": no setting allows it"},
 		{"a bind under an allowed writable bind", "    volumes: [\"" + h.srv + ":/srv\", \"" + h.srv + "/media:/m\"]\n", domain.Allow{}, "under the writable bind " + h.srv + " of service \"s\": no setting allows it"},
 		{"an rbind of the state dir", "    volumes: [vol:/v]\nvolumes:\n  vol:\n    driver_opts: {type: none, o: rbind, device: " + h.state + "}\n", domain.Allow{}, "the Agent's state dir: no setting allows it"},
-		{"a disk of the Host", "    volumes: [vol:/v]\nvolumes:\n  vol:\n    driver_opts: {type: ext4, device: /dev/sda1}\n", domain.Allow{Volumes: []string{"web_vol"}}, "volumes:\n        - web_vol"},
+		{"a disk of the Host", "    volumes: [vol:/v]\nvolumes:\n  vol:\n    driver_opts: {type: ext4, device: /dev/sda1}\n", domain.Allow{Volumes: []string{"web_vol"}, Privileged: true}, "  privileged: true\n      volumes:\n        - web_vol"},
+		{"an overlay of a folder", "    volumes: [vol:/v]\nvolumes:\n  vol:\n    driver_opts: {type: overlay, device: overlay, o: \"lowerdir=" + h.state + ":" + h.srv + "\"}\n", domain.Allow{Volumes: []string{"web_vol"}, Privileged: true}, "a disk or filesystem of the Host's: privileged too"},
+		{"a mount of a folder not by bind", "    volumes: [vol:/v]\nvolumes:\n  vol:\n    driver_opts: {type: none, device: " + h.state + ", o: x-bind}\n", domain.Allow{Volumes: []string{"web_vol"}, Privileged: true}, "a disk or filesystem of the Host's: privileged too"},
+		{"a share with an overlay's layer", "    volumes: [vol:/v]\nvolumes:\n  vol:\n    driver_opts: {type: nfs, device: \":/x\", o: \"addr=10.0.0.1,lowerdir=" + h.state + "\"}\n", domain.Allow{Volumes: []string{"web_vol"}, Privileged: true}, "privileged too"},
+		{"a network share", "    volumes: [vol:/v]\nvolumes:\n  vol:\n    driver_opts: {type: nfs, device: \":/export/media\", o: \"addr=10.0.0.1,ro\"}\n", domain.Allow{Volumes: []string{"web_vol"}}, "volumes:\n        - web_vol"},
+		{"another network by network_mode", "    network_mode: other_internal\n", domain.Allow{Networks: []string{"other_internal"}}, "networks:\n        - other_internal"},
+		{"a network namespace by its path", "    network_mode: ns:/proc/1/ns/net\n", domain.Allow{}, "the network namespace ns:/proc/1/ns/net: no setting allows it"},
+		{"a pid namespace by its path", "    pid: ns:/proc/1/ns/pid\n", domain.Allow{}, "the pid namespace ns:/proc/1/ns/pid: no setting allows it"},
+		{"another container's user namespace", "    userns_mode: container:db\n", domain.Allow{Containers: true}, "containers: true"},
+		{"another container's uts", "    uts: container:db\n", domain.Allow{Containers: true}, "containers: true"},
+		{"an AppArmor profile of the Host's", "    security_opt: [apparmor=unprivileged_userns]\n", domain.Allow{Privileged: true}, "privileged: true"},
+		{"an SELinux level", "    security_opt: [\"label=level:s0-s0:c0.c1023\"]\n", domain.Allow{Privileged: true}, "privileged: true"},
 		{"a network outside the project", "    networks: [o]\nnetworks:\n  o: {external: true, name: other_internal}\n", domain.Allow{Networks: []string{"other_internal"}}, "networks:\n        - other_internal"},
 		{"a network's driver options", "    networks: [n]\nnetworks:\n  n:\n    driver_opts: {com.docker.network.bridge.name: docker0}\n", domain.Allow{Networks: []string{"web_n"}}, "networks:\n        - web_n"},
 		{"a job", "jobs:\n  j: {image: x, triggers: {schedule: [\"* * * * *\"]}}\n", domain.Allow{}, "jobs: the Agent's policy doesn't know it: no setting allows it"},
@@ -143,11 +175,30 @@ func TestPolicy(t *testing.T) {
 		})
 	}
 	// what stays allowed without an entry: its own folder, named volumes, host networking, sysctls, confinement kept
-	os.MkdirAll(filepath.Join(h.app, "data"), 0o755)
 	if err := h.validate(t, h.engine(t), "    volumes: [./data:/d, vol:/v, tmp:/t]\n    network_mode: host\n    sysctls: {net.core.somaxconn: 1024}\n"+
-		"    security_opt: [\"no-new-privileges:true\", \"label=level:s0:c1\", apparmor=docker-default]\n    cap_drop: [ALL]\n"+
+		"    security_opt: [\"no-new-privileges:true\", apparmor=docker-default, apparmor=containers-default-0.62.0]\n    cap_drop: [ALL]\n"+
 		"volumes:\n  vol: {}\n  tmp:\n    driver_opts: {type: tmpfs, device: tmpfs}\n"); err != nil {
 		t.Fatalf("its own folder, a named volume, host networking, sysctls: %v", err)
+	}
+	// an env or label file under a writable bind of its own: the Sync stops that writer before compose opens it (Q572)
+	os.WriteFile(filepath.Join(h.app, ".env"), []byte("A=1\n"), 0o644)
+	for _, s := range []string{"    volumes: [.:/app]\n    env_file: [.env]\n    label_file: [./data/x.labels]\n",
+		"    volumes: [./data:/data]\n    env_file: [./data/x.env]\n"} {
+		if err := h.validate(t, h.engine(t), s); err != nil {
+			t.Errorf("%s: %v", s, err)
+		}
+	}
+	os.Remove(filepath.Join(h.app, ".env"))
+	// the project's own networks, by network_mode too (Q572)
+	for _, m := range []string{"none", "bridge", "default", "service:t"} {
+		if err := h.validate(t, h.engine(t), "    network_mode: \""+m+"\"\n  t:\n    image: x\n"); err != nil {
+			t.Errorf("network_mode %s: %v", m, err)
+		}
+	}
+	// a disk of the Host's needs its volume and privileged in one entry
+	disk := "    volumes: [vol:/v]\nvolumes:\n  vol:\n    driver_opts: {type: xfs, device: /dev/sdb1}\n"
+	if err := h.validate(t, h.engine(t, domain.Allow{Apps: []string{"web"}, Volumes: []string{"web_vol"}}, domain.Allow{Apps: []string{"*"}, Privileged: true}), disk); err == nil {
+		t.Error("a disk allowed by two entries")
 	}
 	// a capability named either way
 	if err := h.validate(t, h.engine(t, domain.Allow{Apps: []string{"web"}, Capabilities: []string{"CAP_NET_ADMIN"}}), "    cap_add: [net_admin]\n"); err != nil {
@@ -250,7 +301,7 @@ func TestThroughIncluded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	os.MkdirAll(filepath.Join(dir, "data"), 0o755)
+	os.MkdirAll(filepath.Join(dir, "data", "x"), 0o755)
 	os.MkdirAll(filepath.Join(dir, "ext"), 0o755)
 	os.WriteFile(filepath.Join(dir, "data", "inc.yaml"), []byte("services:\n  c:\n    image: x\n"), 0o644)
 	os.WriteFile(filepath.Join(dir, "ext", "base.yaml"), []byte("services:\n  base:\n    image: x\n"), 0o644)
@@ -312,6 +363,16 @@ func TestLoadTellsNoValue(t *testing.T) {
 				t.Fatalf("want %q and nothing of the line: %v", tc.want, err)
 			}
 		})
+	}
+	// compose tells a ${ it can't fill in with no line, quoting the value: named alone (Q572)
+	for _, file := range []string{".env", "db.env"} {
+		os.Remove(filepath.Join(h.app, ".env"))
+		os.WriteFile(filepath.Join(h.app, "db.env"), []byte("B=2\n"), 0o600)
+		os.WriteFile(filepath.Join(h.app, file), []byte("A=1\nPASSWORD=hunter2${x\n"), 0o600)
+		err := e.Validate(t.Context(), domain.Application{Name: "web"}, h.app)
+		if want := file + " doesn't parse as KEY=value, or a ${…} in it can't be filled in"; err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "hunter2") {
+			t.Fatalf("%s: want %q and nothing of the value: %v", file, want, err)
+		}
 	}
 	os.Remove(filepath.Join(h.app, ".env"))
 	os.WriteFile(filepath.Join(h.app, "db.env"), []byte("B=2\n"), 0o600)
@@ -379,6 +440,251 @@ func TestLoadTellsNoValue(t *testing.T) {
 	}
 	os.Remove(filepath.Join(h.app, ".env"))
 	os.Remove(filepath.Join(h.app, "plain.env"))
+}
+
+// opens tells the folders holding a file compose opens, as named before the load: one named by a variable, any
+// folder under where its name leads to the variable (Q572).
+func TestOpens(t *testing.T) {
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	app := domain.Application{Name: "web"}
+	os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("services:\n  s:\n    image: x\n    env_file: [./config/app.env]\n"), 0o644)
+	for w, want := range map[string]bool{dir + "/config": true, dir: true, dir + "/data": false, filepath.Dir(dir): true} {
+		if opens(app, dir)(w) != want {
+			t.Errorf("%s: want %v", w, want)
+		}
+	}
+	os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("services:\n  s:\n    image: x\n    env_file: [\"./${X}/app.env\"]\n"), 0o644)
+	for w, want := range map[string]bool{dir + "/data": true, filepath.Dir(dir): true, t.TempDir(): false} {
+		if opens(app, dir)(w) != want {
+			t.Errorf("by a variable, %s: want %v", w, want)
+		}
+	}
+	// a variable in the file's name only: in the folder named, so a database's own folder beside it holds none
+	os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("services:\n  web:\n    image: x\n    env_file: .env.${STAGE:-prod}\n"+
+		"  db:\n    image: postgres\n    volumes: [\"./pgdata:/var/lib/postgresql/data\"]\n"), 0o644)
+	for w, want := range map[string]bool{dir + "/pgdata": false, dir: true, filepath.Dir(dir): true} {
+		if opens(app, dir)(w) != want {
+			t.Errorf("by a variable in its name, %s: want %v", w, want)
+		}
+	}
+	// a variable's value, from the folder's .env, may name a folder: the one it names holds it; a default too; one not
+	// told may be anywhere in the folder
+	os.WriteFile(filepath.Join(dir, ".env"), []byte("WEB_ENV=data/web.env\nEMPTY=\n"), 0o644)
+	for f, held := range map[string]map[string]bool{
+		"${WEB_ENV}":              {dir + "/data": true, dir + "/pgdata": false},
+		"$WEB_ENV":                {dir + "/data": true, dir + "/pgdata": false},
+		".env.${S:-x/y}":          {dir + "/.env.x": true, dir + "/data": false},
+		"${EMPTY:-data/a.env}":    {dir + "/data": true, dir + "/pgdata": false},
+		"conf/${EMPTY-x}a.env":    {dir + "/conf": true, dir + "/data": false},
+		"${UNSET}":                {dir + "/data": true, dir + "/pgdata": true, filepath.Dir(dir): true},
+		"conf/${A:-${B}}.env":     {dir + "/conf": true, dir + "/data": true}, // not told: its value may hold a ..
+		"data/${A:?x}":            {dir + "/other": true, dir + "/pgdata": true},
+		"data/${B:+../other/e}":   {dir + "/other": true},
+		"conf/${A:?needed}/a.env": {dir + "/conf/x": true, dir + "/data": true},
+	} {
+		os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("services:\n  web:\n    image: x\n    env_file: \""+f+"\"\n"), 0o644)
+		for w, want := range held {
+			if opens(app, dir)(w) != want {
+				t.Errorf("%s, %s: want %v", f, w, want)
+			}
+		}
+	}
+}
+
+// A container of the project that can write a file compose opens stops before the load, so it can't make that file a
+// FIFO between the check and compose's open, which would wait for good (Q572); one that fails starts it again.
+func TestWritersStopBeforeTheLoad(t *testing.T) {
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("services:\n  s:\n    image: x\n    volumes: [.:/app]\n"), 0o644)
+	run, err := os.MkdirTemp("/tmp", "pol")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(run) })
+	ln, err := net.Listen("unix", filepath.Join(run, "e.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var swapper chan struct{} // closed to stop the container's writing; it closes done once it has
+	var done chan struct{}
+	var calls []string
+	failList, failStop, failWait, running := false, false, false, false
+	src := dir       // what the container writes
+	swap := func() { // what the container does: .env a FIFO, then a file again, over and over
+		mu.Lock()
+		stop, d := make(chan struct{}), make(chan struct{})
+		swapper, done, running = stop, d, true
+		mu.Unlock()
+		go func() {
+			defer close(d)
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				f, r := filepath.Join(dir, ".fifo"), filepath.Join(dir, ".reg")
+				syscall.Mkfifo(f, 0o644)
+				os.WriteFile(r, []byte("A=1\n"), 0o644)
+				os.Rename(f, filepath.Join(dir, ".env"))
+				os.Rename(r, filepath.Join(dir, ".env"))
+			}
+		}()
+	}
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		parts := strings.Split(r.URL.Path, "/")
+		calls = append(calls, r.Method+" /"+strings.Join(parts[len(parts)-2:], "/"))
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/_ping"):
+			w.Header().Set("Api-Version", "1.47")
+		case strings.HasSuffix(r.URL.Path, "/containers/json") && !failList && !running:
+			w.Write([]byte("[]"))
+		case strings.HasSuffix(r.URL.Path, "/containers/json") && !failList:
+			fmt.Fprintf(w, `[{"Id":"c1","Names":["/web-s-1"],"Labels":{"com.docker.compose.project":"web","com.docker.compose.project.working_dir":%q},`+
+				`"Mounts":[{"Type":"bind","Source":%q,"RW":true}]}]`, dir, src)
+		case strings.HasSuffix(r.URL.Path, "/c1/stop") && !failStop:
+			select {
+			case <-swapper: // a container started again writes nothing here
+			default:
+				close(swapper)
+			}
+			<-done
+			running = false
+			w.WriteHeader(http.StatusNoContent)
+		case strings.HasSuffix(r.URL.Path, "/c1/wait") && !failWait:
+			w.Write([]byte(`{"StatusCode":0}`))
+		case strings.HasSuffix(r.URL.Path, "/c1/start"):
+			running = true
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.Error(w, `{"message":"engine down"}`, http.StatusInternalServerError)
+		}
+	}))
+	srv.Listener = ln
+	srv.Start()
+	t.Cleanup(srv.Close)
+	t.Setenv("DOCKER_HOST", "unix://"+ln.Addr().String())
+	e, err := New(Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { e.Close() })
+	app := domain.Application{Name: "web"}
+	called := func(c string) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Contains(calls, c)
+	}
+	for i := range 200 {
+		swap()
+		res := make(chan error, 1)
+		go func() { res <- e.Validate(t.Context(), app, dir) }()
+		select {
+		case err := <-res:
+			if err != nil {
+				t.Fatalf("load %d: %v", i, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("load %d waits on a FIFO", i)
+		}
+	}
+	// what Validate stopped, its Sync starts again when it fails
+	mu.Lock()
+	calls = nil
+	mu.Unlock()
+	if err := e.Sync(t.Context(), app, dir, domain.SyncOptions{}); err == nil {
+		t.Fatal("want the fake engine's error")
+	}
+	if !called("POST /c1/start") {
+		t.Errorf("not started again: %v", calls)
+	}
+	e.mu.Lock()
+	if len(e.held) != 0 {
+		t.Errorf("held after the Sync: %v", e.held)
+	}
+	e.mu.Unlock()
+	// a refused load starts it again at once
+	swap()
+	os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("services:\n  s:\n    image: x\n    privileged: true\n    volumes: [.:/app]\n"), 0o644)
+	mu.Lock()
+	calls = nil
+	mu.Unlock()
+	if err := e.Validate(t.Context(), app, dir); !errors.Is(err, domain.ErrInvalid) || !called("POST /c1/start") {
+		t.Errorf("refused: %v, %v", err, calls)
+	}
+	// the engine failing: nothing loaded
+	mu.Lock()
+	failWait = true
+	mu.Unlock()
+	if err := e.Validate(t.Context(), app, dir); err == nil || !strings.Contains(err.Error(), "stop container web-s-1") {
+		t.Errorf("a wait that fails: %v", err)
+	}
+	mu.Lock()
+	failWait, running = false, true
+	failStop = true
+	mu.Unlock()
+	if err := e.Validate(t.Context(), app, dir); err == nil || !strings.Contains(err.Error(), "stop container web-s-1") {
+		t.Errorf("a stop that fails: %v", err)
+	}
+	mu.Lock()
+	failList = true
+	mu.Unlock()
+	if err := e.Validate(t.Context(), app, dir); err == nil || !strings.Contains(err.Error(), "list containers") {
+		t.Errorf("a list that fails: %v", err)
+	}
+	if err := e.Sync(t.Context(), app, dir, domain.SyncOptions{}); err == nil || !strings.Contains(err.Error(), "list containers") {
+		t.Errorf("a list that fails: %v", err)
+	}
+	// one writing only what the Revision mounts stops after the load; a stop failing there fails the Sync
+	os.MkdirAll(filepath.Join(dir, "data", "x"), 0o755)
+	os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("services:\n  s:\n    image: x\n    volumes: [./data/x:/d]\n"), 0o644)
+	mu.Lock()
+	failList, running, src = false, true, filepath.Join(dir, "data")
+	mu.Unlock()
+	if err := e.Sync(t.Context(), app, dir, domain.SyncOptions{}); err == nil || !strings.Contains(err.Error(), "stop container web-s-1") {
+		t.Errorf("a stop after the load that fails: %v", err)
+	}
+}
+
+// A file the Agent reads for a project that isn't a regular file, a FIFO a container made, is refused before compose
+// opens it: opening one waits for a writer, the Sync for good (Q572).
+func TestLoadRefusesWhatIsNotAFile(t *testing.T) {
+	for name, compose := range map[string]string{
+		"an env_file":           "services:\n  s:\n    image: x\n    env_file: [{path: ./data/x, required: false}]\n",
+		"a label_file":          "services:\n  s:\n    image: x\n    label_file: [./data/x]\n",
+		"an include":            "include: [./data/x]\nservices:\n  s:\n    image: x\n",
+		"an include's env_file": "include: [{path: ./inc.yaml, env_file: ./data/x}]\nservices:\n  s:\n    image: x\n",
+		"an extends":            "services:\n  s:\n    extends: {file: ./data/x, service: b}\n",
+		"a config's file":       "services:\n  s:\n    image: x\n    configs: [c]\nconfigs:\n  c: {file: ./data/x}\n",
+		".env":                  "services:\n  s:\n    image: x\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newPolicyHost(t)
+			os.MkdirAll(filepath.Join(h.app, "data"), 0o755)
+			fifo := filepath.Join(h.app, "data", "x")
+			if name == ".env" {
+				fifo = filepath.Join(h.app, ".env")
+			}
+			if err := syscall.Mkfifo(fifo, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			os.WriteFile(filepath.Join(h.app, "inc.yaml"), []byte("services: {i: {image: x}}\n"), 0o644)
+			os.WriteFile(filepath.Join(h.app, "compose.yaml"), []byte(compose), 0o644)
+			done := make(chan error, 1)
+			go func() { done <- h.engine(t).Validate(t.Context(), domain.Application{Name: "web"}, h.app) }()
+			select {
+			case err := <-done:
+				if !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), fifo+" is not a regular file") {
+					t.Fatalf("want a refusal naming it: %v", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("the load waits on the FIFO")
+			}
+		})
+	}
 }
 
 // The scrubber reads a .env only as a regular file in the folder, through no link out of it, never blocking: a
@@ -497,6 +803,16 @@ func TestVolumesOwnedEngineFails(t *testing.T) {
 			t.Errorf("want %q, got %v", want, err)
 		}
 	}
+	// the containers of other projects that write where the Revision mounts
+	for l, want := range map[string]string{
+		"": "list containers",
+		`[{"Id":"c2","Names":["/other-s-1"],"Mounts":[{"Type":"volume","Name":"gone","RW":true}]}]`: "inspect volume gone",
+	} {
+		list, failRunning = l, true
+		if err := e.othersWrite(t.Context(), "web", dir, func(string) bool { return true }); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("another project's: want %q, got %v", want, err)
+		}
+	}
 	// a container that doesn't start again is logged, the Sync's own error told
 	var buf bytes.Buffer
 	e.cfg.Log = slog.New(slog.NewTextHandler(&buf, nil))
@@ -511,7 +827,7 @@ func throughDir(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	os.MkdirAll(filepath.Join(dir, "data"), 0o755)
+	os.MkdirAll(filepath.Join(dir, "data", "x"), 0o755)
 	return dir
 }
 

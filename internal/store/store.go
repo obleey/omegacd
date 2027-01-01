@@ -762,9 +762,10 @@ func (s *Store) ApplyAgentReport(ctx context.Context, host string, seq uint64, r
 		r.At = time.Now() // finished_at 0 would read as unfinished
 	}
 	at := toUnix(r.At)
+	var res sql.Result // what the report changed: nothing, and it was applied as nothing (Q572)
 	if r.Op != 0 {
 		// a report on a Sync the Control Plane sent; one on another Host's Application, or already finished, changes nothing
-		_, err = tx.ExecContext(ctx, `UPDATE ops SET phase=?, message=?, finished_at=?, tree_hash=COALESCE(NULLIF(?, ''), tree_hash)
+		res, err = tx.ExecContext(ctx, `UPDATE ops SET phase=?, message=?, finished_at=?, tree_hash=COALESCE(NULLIF(?, ''), tree_hash)
 			WHERE id=? AND app=? AND finished_at=0 AND app IN (SELECT name FROM apps WHERE host=?)`,
 			r.Phase, r.Message, at, r.Checksum, r.Op, r.App, host)
 	} else {
@@ -776,7 +777,7 @@ func (s *Store) ApplyAgentReport(ctx context.Context, host string, seq uint64, r
 				msg = "rolled back on " + host + " with omegacd agent rollback"
 			}
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO ops (app, revision, tree_hash, phase, message, trigger, started_at, finished_at)
+		res, err = tx.ExecContext(ctx, `INSERT INTO ops (app, revision, tree_hash, phase, message, trigger, started_at, finished_at)
 			SELECT name, ?, ?, ?, ?, ?, ?, ? FROM apps WHERE name=? AND host=?`,
 			r.Revision, r.Checksum, r.Phase, msg, trigger, at, at, r.App, host)
 		if err == nil && r.Trigger == "rollback" && r.Phase == domain.OpSucceeded {
@@ -794,7 +795,8 @@ func (s *Store) ApplyAgentReport(ctx context.Context, host string, seq uint64, r
 	if _, err := tx.ExecContext(ctx, `UPDATE hosts SET outbox_seq=? WHERE name=?`, seq, host); err != nil { // coverage: unreachable, the same transaction, holding the write lock, on a healthy SQLite
 		return false, err
 	}
-	return true, tx.Commit()
+	n, _ := res.RowsAffected() // SQLite always knows it
+	return n > 0, tx.Commit()
 }
 
 func (s *Store) SetAppDeleting(ctx context.Context, name, how string) error {
@@ -949,6 +951,10 @@ func (s *Store) Enroll(ctx context.Context, invite string, signingKey []byte, ag
 		return domain.Host{}, err
 	}
 	return s.GetHost(ctx, host)
+}
+
+func (s *Store) HostByInvite(ctx context.Context, invite string) (domain.Host, error) {
+	return s.scanHost(s.db.QueryRowContext(ctx, hostSelect+` WHERE name = (SELECT host FROM invites WHERE hash = ?)`, hashToken(invite)))
 }
 
 // ControlPlaneID is this Control Plane's ID (Q341), made by the migration that added it.

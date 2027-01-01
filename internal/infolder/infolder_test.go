@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -36,6 +38,49 @@ func TestFiles(t *testing.T) {
 	envs, _, err := Files(dir, []string{filepath.Join(dir, "null.yaml")})
 	if err != nil || !slices.Contains(envs, filepath.Join(dir, "sub", ".env")) || slices.Contains(envs, "/dev/null") {
 		t.Errorf("the env files compose reads: %v, %v", envs, err)
+	}
+	// and the env and label files its services name, a hook's too, as named: compose opens them
+	os.WriteFile(filepath.Join(dir, "svc.yaml"), []byte("services:\n  s:\n    env_file: [a.env, {path: b.env}]\n    label_file: c.labels\n"+
+		"    pre_start: [{env_file: d.env}]\n  t:\n    env_file: ${X}.env\n"), 0o644)
+	_, read, err := Files(dir, []string{filepath.Join(dir, "svc.yaml")})
+	for _, f := range []string{"a.env", "b.env", "c.labels", "d.env", "${X}.env"} {
+		if err != nil || !slices.Contains(read, filepath.Join(dir, f)) {
+			t.Errorf("%s not among %v, %v", f, read, err)
+		}
+	}
+}
+
+// A compose file that isn't a regular file is refused before it is read: a FIFO would hold the reader (Q572).
+func TestNotRegular(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(dir, "f.yaml"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("include: [f.yaml]\n"), 0o644)
+	if _, _, err := Files(dir, []string{filepath.Join(dir, "compose.yaml")}); err == nil || !strings.Contains(err.Error(), "f.yaml is not a regular file") {
+		t.Errorf("an include that is a FIFO: %v", err)
+	}
+	for p, ok := range map[string]bool{"compose.yaml": true, "none": true, "f.yaml": false, ".": false} {
+		if err := Regular(filepath.Join(dir, p)); (err == nil) != ok {
+			t.Errorf("%s: %v", p, err)
+		}
+	}
+	// and read so, never waiting on a FIFO, nor through a link out of the folder
+	outside := filepath.Join(t.TempDir(), "x")
+	os.WriteFile(outside, nil, 0o644)
+	os.Symlink(outside, filepath.Join(dir, "out"))
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	for p, ok := range map[string]bool{"compose.yaml": true, "none": false, "f.yaml": false, "out": false} {
+		if _, err := ReadIn(root, p); (err == nil) != ok {
+			t.Errorf("read %s: %v", p, err)
+		}
 	}
 }
 

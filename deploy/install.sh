@@ -59,8 +59,9 @@ RAW=${OMEGACD_RAW:-https://raw.githubusercontent.com/obleey/omegacd/$VERSION/dep
 IMAGE=${OMEGACD_IMAGE:-ghcr.io/obleey/omegacd:${VERSION#v}@@IMAGE_DIGEST@} # the release's image by its digest (E1)
 # the placeholder split by quotes, as CADDY_IMAGE's (Q495): the development copy pulls by tag
 case $IMAGE in *@'IMAGE'_DIGEST@) IMAGE=${IMAGE%%@*} ;; esac
-# Caddy with caddy-dns/cloudflare for OMEGACD_TLS=cloudflare-dns, built with this release, its digest pinned (Q406)
-CADDY_IMAGE=${OMEGACD_CADDY_IMAGE:-ghcr.io/obleey/omegacd-caddy:2.10-$VERSION@@CADDY_DIGEST@}
+# Caddy for OMEGACD_PROXY=caddy, every OMEGACD_TLS: with caddy-dns/cloudflare and the fixes since Caddy's own image,
+# built with this release, its digest pinned (Q406, Q572)
+CADDY_IMAGE=${OMEGACD_CADDY_IMAGE:-ghcr.io/obleey/omegacd-caddy:2.11-$VERSION@@CADDY_DIGEST@}
 
 have() { command -v "$1" >/dev/null 2>&1; }
 asroot() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; }
@@ -217,10 +218,13 @@ https() {
 
 # proxy_configs: ready lines for the common proxies, forwarding to TARGET (Q416, on another machine too: Q508)
 proxy_configs() {
-	bold "Point your proxy at $TARGET, passing WebSockets (the Agents' connection and the UI's live view), for instance:"
+	bold "Point your proxy at $TARGET, passing WebSockets (the Agents' connection and the UI's live view), /metrics kept to this machine (Q572), for instance:"
 	# shellcheck disable=SC2016 # nginx's variables, printed as they are
-	say '  nginx:   location / { proxy_pass '"$TARGET"'; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $http_connection; proxy_set_header Host $host; proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for; proxy_set_header X-Forwarded-Proto $scheme; proxy_read_timeout 1h; proxy_buffering off; }'
-	say "  Caddy:   ${OMEGACD_DOMAIN:-omegacd.example.com} { reverse_proxy ${TARGET#http://} }"
+	say '  nginx:   location / { proxy_pass '"$TARGET"'; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $http_connection; proxy_set_header Host $host; proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for; proxy_set_header X-Forwarded-Proto $scheme; proxy_read_timeout 1h; proxy_buffering off; } location = /metrics { return 404; }'
+	say "  Caddy:   ${OMEGACD_DOMAIN:-omegacd.example.com} {"
+	say "             respond /metrics 404"
+	say "             reverse_proxy ${TARGET#http://}"
+	say "           }"
 	say "  Traefik: a file provider's service, loadBalancer.servers url $TARGET (README -> Reverse proxy has all three in full)"
 }
 
@@ -422,8 +426,6 @@ install_compose() {
 			CLOUDFLARE_API_TOKEN=${CLOUDFLARE_API_TOKEN:-$(dotenv CLOUDFLARE_API_TOKEN)}
 			secret CLOUDFLARE_API_TOKEN "Cloudflare API token, with Zone -> DNS -> Edit on the zone of $OMEGACD_DOMAIN (not shown)"
 			[ -n "$CLOUDFLARE_API_TOKEN" ] || die "OMEGACD_TLS=cloudflare-dns needs CLOUDFLARE_API_TOKEN (README -> Reverse proxy)"
-			# the placeholder split by quotes: the release's sed fills in CADDY_IMAGE's default, not this one (Q495)
-			case $CADDY_IMAGE in *@'CADDY'_DIGEST@*) die "this install.sh has no omegacd-caddy image: set OMEGACD_CADDY_IMAGE" ;; esac
 		fi
 		if [ "$OMEGACD_TLS" = files ]; then
 			ask OMEGACD_TLS_CERT "Certificate file, the full chain (PEM)" "$(dotenv OMEGACD_TLS_CERT)"
@@ -451,6 +453,9 @@ install_compose() {
 		else
 			OMEGACD_CLOUDFLARE=N # Cloudflare's proxy checks the certificate against public CAs: not a private one
 		fi
+		# every mode runs omegacd-caddy (Q572). The placeholder split by quotes: the release's sed fills in CADDY_IMAGE's
+		# default, not this one (Q495)
+		case $CADDY_IMAGE in *@'CADDY'_DIGEST@*) die "this install.sh has no omegacd-caddy image: set OMEGACD_CADDY_IMAGE" ;; esac
 	fi
 	getdeploy "deploy/compose.yaml" compose.yaml
 	proxy= # Caddy, from deploy/proxy
@@ -537,10 +542,10 @@ EOF
 				[ "${OMEGACD_BIND_PUBLIC:-}" != yes ] || echo OMEGACD_BIND_PUBLIC=yes
 			fi
 			if [ -n "$proxy" ]; then
-				printf 'OMEGACD_CADDYFILE=%s\nOMEGACD_TLS=%s\n' "$caddyfile" "$OMEGACD_TLS"
+				printf 'OMEGACD_CADDYFILE=%s\nOMEGACD_TLS=%s\nOMEGACD_CADDY_IMAGE=%s\n' "$caddyfile" "$OMEGACD_TLS" "$CADDY_IMAGE"
 				acme=${OMEGACD_ACME_CA:-$(dotenv OMEGACD_ACME_CA)}
 				[ -z "$acme" ] || [ "$OMEGACD_TLS" != public ] || printf 'OMEGACD_ACME_CA=%s\n' "$acme"
-				[ "$OMEGACD_TLS" != cloudflare-dns ] || printf 'OMEGACD_CADDY_IMAGE=%s\nCLOUDFLARE_API_TOKEN=%s\n' "$CADDY_IMAGE" "$CLOUDFLARE_API_TOKEN"
+				[ "$OMEGACD_TLS" != cloudflare-dns ] || printf 'CLOUDFLARE_API_TOKEN=%s\n' "$CLOUDFLARE_API_TOKEN"
 				[ "$OMEGACD_TLS" != files ] || printf 'OMEGACD_TLS_CERT=%s\nOMEGACD_TLS_KEY=%s\nOMEGACD_TLS_DIR=%s\n' "$OMEGACD_TLS_CERT" "$OMEGACD_TLS_KEY" "$OMEGACD_TLS_DIR"
 			fi
 		} >.env.new
@@ -753,17 +758,29 @@ move() {
 	ok "moved the Agent's keys and database from $was, which is stopped: the Host keeps its identity (M7-04 finding 40)"
 }
 
-# deb: the release's package for this machine, checked against the release's SHA256SUMS, installed or upgraded
+# deb: the release's package for this machine, checked against the sha256 the release wrote into this script (Q572),
+# not a SHA256SUMS fetched beside it; the development copy has none, and checks the SHA256SUMS. Installed or upgraded
+DEB_SUMS='@DEB_SUMS@'
 deb() {
 	arch=$(dpkg --print-architecture)
 	name=omegacd_${VERSION}_linux_$arch.deb
 	tmp=$(mktemp -d)
 	trap 'rm -rf "$tmp"' EXIT
 	fetch "$DOWNLOAD/$name" "$tmp/$name"
-	fetch "$DOWNLOAD/SHA256SUMS" "$tmp/SHA256SUMS"
-	(cd "$tmp" && grep " $name\$" SHA256SUMS | sha256sum -c - >/dev/null) || die "$name doesn't match the release's SHA256SUMS"
+	case $DEB_SUMS in
+	@*)
+		fetch "$DOWNLOAD/SHA256SUMS" "$tmp/SHA256SUMS"
+		(cd "$tmp" && grep " $name\$" SHA256SUMS | sha256sum -c - >/dev/null) || die "$name doesn't match the release's SHA256SUMS"
+		;;
+	*)
+		want=
+		for e in $DEB_SUMS; do [ "${e#*:}" != "$name" ] || want=${e%%:*}; done
+		got=$( (sha256sum "$tmp/$name" 2>/dev/null || shasum -a 256 "$tmp/$name") | cut -d' ' -f1)
+		[ -n "$want" ] && [ "$got" = "$want" ] || die "$DOWNLOAD/$name isn't the package of release $VERSION: refused"
+		;;
+	esac
 	chmod 0755 "$tmp" && chmod 0644 "$tmp/$name" # apt reads it as its own user
-	say "Installing $name…"
+	say "Installing ${name}…"
 	# apt's own daily run (apt-daily, unattended-upgrades) may hold dpkg's lock, on a fresh server most of all: waited
 	# for, up to 5 minutes, not failed on at once
 	asroot env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y -q "$tmp/$name" >"$tmp/apt.log" 2>&1 ||
