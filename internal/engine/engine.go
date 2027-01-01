@@ -908,7 +908,7 @@ func (e *Engine) Remove(ctx context.Context, app domain.Application, volumes boo
 	return nil
 }
 
-// Status derives the desired services from the project last loaded for app (Validate/Diff/Sync).
+// Status derives the desired services from the project last loaded for app (Sync, ProjectFiles, a Diff of its folder).
 // Until one was loaded in this process, it falls back to the services seen on containers, so Missing cannot show.
 func (e *Engine) Status(ctx context.Context, app domain.Application) (domain.LiveState, error) {
 	hc := e.hc

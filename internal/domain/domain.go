@@ -758,8 +758,9 @@ type Engine interface {
 	// Logs streams the logs (stdout+stderr, demultiplexed, with timestamps) of one of app's containers to w
 	// until ctx ends or, if !follow, EOF. A container of another project is ErrNotFound.
 	Logs(ctx context.Context, app Application, containerID string, follow bool, tail int, w io.Writer) error
-	// ProjectFiles lists the env files, configs, secrets and bind mounts (inside dir) of the project in dir.
-	ProjectFiles(ctx context.Context, app Application, dir string) ([]Resource, error)
+	// ProjectFiles lists the env files, configs, secrets and bind mounts (inside dir) of the project in dir; when asDir
+	// is set, dir is a staging copy, as for Diff.
+	ProjectFiles(ctx context.Context, app Application, dir, asDir string) ([]Resource, error)
 	// Inspect describes a volume or network of the project.
 	Inspect(ctx context.Context, app Application, kind, name string) (map[string]string, error)
 	// Watch calls changed with the Compose project name whenever one of its containers changes state, and with an

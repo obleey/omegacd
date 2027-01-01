@@ -173,13 +173,20 @@ func (ag *Agent) Status(ctx context.Context, name string) (domain.LiveState, err
 	return ag.engine.Status(ctx, application(a, r))
 }
 
-// Drift is how the running containers differ from the deployed Revision: empty when they match.
+// Drift is how the running containers differ from the deployed Revision: empty when they match. It reads the
+// Revision's own files, staged: in its folder a running container may have made one a FIFO compose's open would wait
+// on (Q572).
 func (ag *Agent) Drift(ctx context.Context, name string) ([]domain.ServiceDiff, error) {
 	a, r, err := ag.deployed(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	return ag.engine.Diff(ctx, application(a, r), a.Dir, "")
+	stage, done, err := ag.staged(a, r, fromCache)
+	defer done()
+	if err != nil {
+		return nil, err
+	}
+	return ag.engine.Diff(ctx, application(a, r), stage, a.Dir)
 }
 
 // Logs writes the logs of an Application's containers to w: every container, or a service's (or one container's)

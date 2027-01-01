@@ -476,7 +476,7 @@ volumes:
 		t.Fatal(err)
 	}
 
-	files, err := e.ProjectFiles(ctx, app, dir)
+	files, err := e.ProjectFiles(ctx, app, dir, "")
 	if err != nil {
 		t.Fatal(err)
 	}

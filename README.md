@@ -471,7 +471,8 @@ its own), a namespace named by its path (Podman's `ns:`), a file the Agent reads
 path naming `..` (past a link it leads elsewhere than it reads), and any service setting this OmegaCD doesn't know yet
 (a newer Compose's): the Sync names it. A container of the last Revision that can write
 what the new one reads or mounts is stopped first (one writing a file compose opens, `.env` or an `env_file`, before
-the project is loaded), and the project loaded again; it starts again if the Sync fails.
+the project is loaded), and the project loaded again; it starts again if the Sync fails. A status report, a drift
+check and a Self-Heal's look read the deployed Revision's own files, staged beside the folder, not the folder itself.
 That is on every Sync, Self-Heal's too: a container binding the Application's folder writable (`.:/app`) restarts
 each time. Bind it read-only (`.:/app:ro`), or only the subfolder it writes. Every file the Agent reads for a project
 (compose files, `.env`, `env_file`, `label_file`, `include` with its `env_file`, `extends`, configs' and secrets'

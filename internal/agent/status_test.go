@@ -3,7 +3,9 @@ package agent
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -76,23 +78,41 @@ func (f failingEngine) Diff(context.Context, domain.Application, string, string)
 	return nil, nil
 }
 
-func (f failingEngine) ProjectFiles(context.Context, domain.Application, string) ([]domain.Resource, error) {
+func (f failingEngine) ProjectFiles(context.Context, domain.Application, string, string) ([]domain.Resource, error) {
 	return nil, errors.New("files unreadable")
 }
 
 // An engine that fails while a report is built: no report, the error says why (logged, the next change tries again).
 func TestStatusReportEngineFails(t *testing.T) {
-	cache, db, _ := openCache(t, 10)
+	cache, db, state := openCache(t, 10)
 	src := &source{}
 	r := src.revision("web", "r1", map[string]string{"compose.yaml": "services: {}\n"})
 	if err := cache.Add(t.Context(), r, src.fetch); err != nil {
 		t.Fatal(err)
 	}
 	db.SaveApp(t.Context(), App{Name: "web", Revision: "r1", Dir: t.TempDir()})
-	for _, step := range []string{"status", "diff", "files"} {
-		ag := New(db, cache, nil, nil, failingEngine{fail: step}, nil)
+	work := NewWorkDir(filepath.Join(t.TempDir(), "work"), db, cache, nil)
+	for _, step := range []string{"status", "diff", "files", "stage"} {
+		secrets := NewSecrets(-1)
+		if step == "stage" { // the Revision's own files can't be staged: nothing is loaded
+			secrets = NewSecrets(-1, failSource{})
+		}
+		ag := New(db, cache, work, secrets, failingEngine{fail: step}, nil)
 		if _, err := ag.statusReport(t.Context(), "web"); err == nil {
 			t.Errorf("%s fails: a report anyway", step)
 		}
+		if _, err := ag.Drift(t.Context(), "web"); step == "stage" && err == nil {
+			t.Error("a Drift of what can't be staged")
+		}
+	}
+	if entries, _ := os.ReadDir(filepath.Join(work.Root, stagingDir)); len(entries) != 0 {
+		t.Errorf("staged folders left: %v", entries)
+	}
+	// a file of the deployed Revision gone from the cache: nothing to stage, the error says so
+	h := r.Files[0].SHA256
+	os.Remove(filepath.Join(state, "cache", h[:2], h))
+	ag := New(db, cache, work, NewSecrets(-1), failingEngine{}, nil)
+	if _, err := ag.Drift(t.Context(), "web"); !errors.Is(err, domain.ErrNotFound) || !strings.Contains(err.Error(), "not in the cache") {
+		t.Errorf("a file not in the cache: %v", err)
 	}
 }

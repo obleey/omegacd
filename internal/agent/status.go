@@ -29,11 +29,17 @@ func (ag *Agent) statusReport(ctx context.Context, name string) (*agentv1.Status
 	if err != nil {
 		return nil, err
 	}
-	drift, err := ag.engine.Diff(ctx, app, a.Dir, "")
+	// the Revision's own files, not its folder's: a running container may have made one a FIFO (Q572)
+	stage, done, err := ag.staged(a, r, fromCache)
+	defer done()
 	if err != nil {
 		return nil, err
 	}
-	files, err := ag.engine.ProjectFiles(ctx, app, a.Dir)
+	drift, err := ag.engine.Diff(ctx, app, stage, a.Dir)
+	if err != nil {
+		return nil, err
+	}
+	files, err := ag.engine.ProjectFiles(ctx, app, stage, a.Dir)
 	if err != nil {
 		return nil, err
 	}

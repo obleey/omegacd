@@ -65,7 +65,7 @@ func TestLoadFailures(t *testing.T) {
 		if _, err := e.Diff(ctx, app, dir, ""); err == nil {
 			t.Errorf("Diff of %q", want)
 		}
-		if _, err := e.ProjectFiles(ctx, app, dir); err == nil {
+		if _, err := e.ProjectFiles(ctx, app, dir, ""); err == nil {
 			t.Errorf("ProjectFiles of %q", want)
 		}
 	}
@@ -90,7 +90,7 @@ func TestProjectFilesSecretTargets(t *testing.T) {
 	dir := project(t, map[string]string{"key.txt": "k", "cert.txt": "c",
 		"compose.yaml": "services:\n  a:\n    image: x\n    secrets: [key, {source: cert, target: /etc/app/cert}, {source: cert, target: app/cert}]\n" +
 			"secrets:\n  key:\n    file: ./key.txt\n  cert:\n    file: ./cert.txt\n"})
-	files, err := unitEngine(t).ProjectFiles(t.Context(), domain.Application{Name: "p"}, dir)
+	files, err := unitEngine(t).ProjectFiles(t.Context(), domain.Application{Name: "p"}, dir, "")
 	if err != nil {
 		t.Fatal(err)
 	}
