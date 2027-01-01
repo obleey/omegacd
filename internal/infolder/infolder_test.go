@@ -68,6 +68,12 @@ func TestNotRegular(t *testing.T) {
 			t.Errorf("%s: %v", p, err)
 		}
 	}
+	// and read so, never waiting on a FIFO
+	for p, ok := range map[string]bool{"compose.yaml": true, "none": false, "f.yaml": false} {
+		if _, err := ReadFile(filepath.Join(dir, p)); (err == nil) != ok {
+			t.Errorf("read %s: %v", p, err)
+		}
+	}
 }
 
 func TestDirs(t *testing.T) {

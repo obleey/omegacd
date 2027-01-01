@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/obleey/omegacd/internal/domain"
 )
@@ -273,5 +275,61 @@ func TestWriteRefusesDecryptingOverGit(t *testing.T) {
 	}
 	if err := write(dest, map[string]string{".sops.yaml": "creation_rules: []\n", ".yaml": "a: 1\n"}); err != nil {
 		t.Errorf("Write with .sops.yaml = %v", err)
+	}
+}
+
+// What a container of the app swaps in while the Agent writes its folder, a FIFO where a file of the Revision goes, is
+// refused or replaced, never waited on: the Agent's lock is held meanwhile, no writer stopped yet (Q572).
+func TestWriteUnderAWriter(t *testing.T) {
+	base := t.TempDir()
+	dir := filepath.Join(base, "app")
+	os.Mkdir(dir, 0o755)
+	quit, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		tmp := filepath.Join(base, "p.fifo")
+		for {
+			select {
+			case <-quit:
+				return
+			default:
+			}
+			syscall.Mkfifo(tmp, 0o644)
+			os.Rename(tmp, filepath.Join(dir, "app.conf"))
+		}
+	}()
+	defer func() { close(quit); <-done }()
+	for i := range 2000 {
+		c := []byte{'v', byte('a' + i%20)}
+		s := sha256.Sum256(c)
+		res := make(chan error, 1)
+		go func() {
+			res <- Write(dir, []domain.File{{Path: "app.conf", SHA256: hex.EncodeToString(s[:]), Mode: 0o644}}, func(string) ([]byte, error) { return c, nil })
+		}()
+		select {
+		case err := <-res:
+			if err != nil && !errors.Is(err, domain.ErrInvalid) && !errors.Is(err, syscall.ENXIO) && !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("write %d: %v", i, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("write %d waits on a FIFO", i)
+		}
+	}
+}
+
+// A file of the folder read to compare, a FIFO by then, is refused, not waited on.
+func TestReadInAFIFO(t *testing.T) {
+	dir := t.TempDir()
+	syscall.Mkfifo(filepath.Join(dir, "f"), 0o644)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if _, err := readIn(root, "f"); !errors.Is(err, domain.ErrInvalid) {
+		t.Errorf("a FIFO: %v", err)
+	}
+	if _, err := readIn(root, "none"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("none: %v", err)
 	}
 }

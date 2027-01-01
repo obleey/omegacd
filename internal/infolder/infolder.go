@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -161,7 +162,32 @@ func Regular(p string) error {
 }
 
 func notRegular(p string) error {
-	return fmt.Errorf("%w: %s is not a regular file, which is all compose reads: make it one", domain.ErrInvalid, p)
+	return fmt.Errorf("%w: %s is not a regular file, which is all OmegaCD reads or writes in an Application's folder: make it one", domain.ErrInvalid, p)
+}
+
+// Open opens name with open (os.OpenFile, or an os.Root's) without waiting on it, and refuses what isn't a regular
+// file there: a FIFO a container of the app made since it was checked would hold an open for good, the Agent's lock
+// with it (Q572).
+func Open(open func(name string, flag int, perm fs.FileMode) (*os.File, error), name string, flag int, perm fs.FileMode) (*os.File, error) {
+	f, err := open(name, flag|syscall.O_NONBLOCK, perm)
+	if err != nil {
+		return nil, err
+	}
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		f.Close()
+		return nil, notRegular(name)
+	}
+	return f, nil
+}
+
+// ReadFile is os.ReadFile through Open.
+func ReadFile(p string) ([]byte, error) {
+	f, err := Open(os.OpenFile, p, os.O_RDONLY, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(f)
 }
 
 // candidates is p resolved against each base, or p when it is absolute.

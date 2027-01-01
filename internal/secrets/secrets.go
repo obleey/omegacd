@@ -23,6 +23,7 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/obleey/omegacd/internal/domain"
+	"github.com/obleey/omegacd/internal/infolder"
 )
 
 // Decryptor decrypts with the identities passed to each call. It never reads SOPS_AGE_KEY* from the
@@ -73,7 +74,7 @@ func (Decryptor) DecryptDir(dir string, identities []string) ([]string, error) {
 			return nil
 		}
 		out := filepath.Join(filepath.Dir(path), DecryptedName(e.Name()))
-		data, err := os.ReadFile(path)
+		data, err := infolder.ReadFile(path) // a FIFO a container swapped in since the walk is refused, not waited on (Q572)
 		if err != nil {
 			return err
 		}
@@ -242,8 +243,13 @@ func writeInPlace(root *os.Root, name string, data []byte) error {
 			return err
 		}
 	}
-	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	// what stands there now may not be what the Lstat saw: a container may have swapped a FIFO in (Q572)
+	f, err := infolder.Open(root.OpenFile, name, os.O_WRONLY|os.O_CREATE, 0o600)
 	if err != nil {
+		return err
+	}
+	if err := f.Truncate(0); err != nil { // coverage: unreachable, a file just opened for writing
+		f.Close()
 		return err
 	}
 	if err := f.Chmod(0o600); err != nil { // coverage: unreachable, a file just opened for writing

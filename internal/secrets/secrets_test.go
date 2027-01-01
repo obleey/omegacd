@@ -13,6 +13,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"filippo.io/age"
 
@@ -149,6 +150,75 @@ func newID(t *testing.T) *age.X25519Identity {
 		t.Fatal(err)
 	}
 	return id
+}
+
+// swapping keeps putting a FIFO at name in dir until stop: what a container of the app writing its folder could do.
+func swapping(t *testing.T, dir, name string) (stop func()) {
+	t.Helper()
+	quit, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		tmp := filepath.Join(filepath.Dir(dir), name+".fifo")
+		for {
+			select {
+			case <-quit:
+				return
+			default:
+			}
+			syscall.Mkfifo(tmp, 0o644)
+			os.Rename(tmp, filepath.Join(dir, name))
+		}
+	}()
+	return func() { close(quit); <-done }
+}
+
+// bounded fails t if f doesn't return within a few seconds: a FIFO opened waits for good (Q572).
+func bounded(t *testing.T, what string, f func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() { f(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("%s waits on a FIFO", what)
+	}
+}
+
+// What a container swaps in while the Agent decrypts, a FIFO at the file it reads or the one it writes, is refused or
+// replaced, never waited on (Q572).
+func TestDecryptDirUnderAWriter(t *testing.T) {
+	id := newID(t)
+	enc, err := Encrypt([]byte("K=v\n"), "db.sops.env", []string{id.Recipient().String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "app")
+	os.MkdirAll(dir, 0o755)
+	for _, name := range []string{"db.env", "db.sops.env"} {
+		stop := swapping(t, dir, name)
+		for i := range 300 {
+			os.WriteFile(filepath.Join(dir, "db.tmp"), enc, 0o644) // the test's own write mustn't open a FIFO either
+			os.Rename(filepath.Join(dir, "db.tmp"), filepath.Join(dir, "db.sops.env"))
+			bounded(t, fmt.Sprintf("decrypting with a FIFO at %s, %d", name, i), func() {
+				if _, err := (Decryptor{}).DecryptDir(dir, []string{id.String()}); err != nil && !errors.Is(err, domain.ErrInvalid) &&
+					!errors.Is(err, syscall.ENXIO) && !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("%s: %v", name, err)
+				}
+			})
+		}
+		stop()
+	}
+	// writeInPlace itself: one swapped in after its Lstat is refused
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	stop := swapping(t, dir, "x.env")
+	defer stop()
+	for i := range 1000 {
+		bounded(t, fmt.Sprintf("writing with a FIFO swapped in, %d", i), func() { writeInPlace(root, "x.env", []byte("K=v\n")) })
+	}
 }
 
 // A link at a decrypted file's name (one an earlier Revision left), or a pipe a container made there, is replaced: the
