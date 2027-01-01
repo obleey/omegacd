@@ -301,7 +301,7 @@ func TestThroughIncluded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	os.MkdirAll(filepath.Join(dir, "data"), 0o755)
+	os.MkdirAll(filepath.Join(dir, "data", "x"), 0o755)
 	os.MkdirAll(filepath.Join(dir, "ext"), 0o755)
 	os.WriteFile(filepath.Join(dir, "data", "inc.yaml"), []byte("services:\n  c:\n    image: x\n"), 0o644)
 	os.WriteFile(filepath.Join(dir, "ext", "base.yaml"), []byte("services:\n  base:\n    image: x\n"), 0o644)
@@ -510,6 +510,7 @@ func TestWritersStopBeforeTheLoad(t *testing.T) {
 	var done chan struct{}
 	var calls []string
 	failList, failStop, failWait, running := false, false, false, false
+	src := dir       // what the container writes
 	swap := func() { // what the container does: .env a FIFO, then a file again, over and over
 		mu.Lock()
 		stop, d := make(chan struct{}), make(chan struct{})
@@ -543,7 +544,7 @@ func TestWritersStopBeforeTheLoad(t *testing.T) {
 			w.Write([]byte("[]"))
 		case strings.HasSuffix(r.URL.Path, "/containers/json") && !failList:
 			fmt.Fprintf(w, `[{"Id":"c1","Names":["/web-s-1"],"Labels":{"com.docker.compose.project":"web","com.docker.compose.project.working_dir":%q},`+
-				`"Mounts":[{"Type":"bind","Source":%q,"RW":true}]}]`, dir, dir)
+				`"Mounts":[{"Type":"bind","Source":%q,"RW":true}]}]`, dir, src)
 		case strings.HasSuffix(r.URL.Path, "/c1/stop") && !failStop:
 			select {
 			case <-swapper: // a container started again writes nothing here
@@ -636,6 +637,15 @@ func TestWritersStopBeforeTheLoad(t *testing.T) {
 	}
 	if err := e.Sync(t.Context(), app, dir, domain.SyncOptions{}); err == nil || !strings.Contains(err.Error(), "list containers") {
 		t.Errorf("a list that fails: %v", err)
+	}
+	// one writing only what the Revision mounts stops after the load; a stop failing there fails the Sync
+	os.MkdirAll(filepath.Join(dir, "data", "x"), 0o755)
+	os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("services:\n  s:\n    image: x\n    volumes: [./data/x:/d]\n"), 0o644)
+	mu.Lock()
+	failList, running, src = false, true, filepath.Join(dir, "data")
+	mu.Unlock()
+	if err := e.Sync(t.Context(), app, dir, domain.SyncOptions{}); err == nil || !strings.Contains(err.Error(), "stop container web-s-1") {
+		t.Errorf("a stop after the load that fails: %v", err)
 	}
 }
 
@@ -817,7 +827,7 @@ func throughDir(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	os.MkdirAll(filepath.Join(dir, "data"), 0o755)
+	os.MkdirAll(filepath.Join(dir, "data", "x"), 0o755)
 	return dir
 }
 
