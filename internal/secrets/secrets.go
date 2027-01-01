@@ -88,11 +88,16 @@ func (Decryptor) DecryptDir(dir string, identities []string) ([]string, error) {
 			return err
 		}
 		written = append(written, out)
-		// the containers read the plaintext; the encrypted copy stays in Git, where it belongs
-		return os.Remove(path)
+		afterDecrypt()
+		// the containers read the plaintext; the encrypted copy stays in Git, where it belongs. Through root: a folder
+		// swapped for a link since removes nothing outside (Q572)
+		return root.Remove(rel)
 	})
 	return written, err
 }
+
+// afterDecrypt runs between a file's decrypted copy written and its encrypted one removed; tests change the folder there.
+var afterDecrypt = func() {}
 
 // Encrypt encrypts plain for the age recipients as a SOPS file named name ("x.sops.env"): the format comes
 // from the decrypted name's extension, as DecryptDir reads it back. Used by omegacd import; the result is a

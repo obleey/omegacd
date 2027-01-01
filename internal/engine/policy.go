@@ -330,15 +330,16 @@ func through(app domain.Application, p *types.Project, dir string) func(string) 
 // opens reports whether a folder holds a file compose opens for app's project in dir, as the files name them before
 // the load: a writer there could make one a FIFO once the Agent checked it, and compose's open would wait for good
 // (Q572). A name holding variables is interpolated as compose does, from the folder's .env alone; one it can't tell
-// (a variable unset without a default, a default naming another) may be anywhere under the part before the first.
+// (a variable unset without a default, a default naming another, a form it doesn't read) may be anywhere in the folder:
+// its value may hold a .. or a /.
 func opens(app domain.Application, dir string) func(string) bool {
 	vals := readEnv(dir, filepath.Join(dir, ".env"))
 	var files, under []string
 	for _, f := range composeReads(app, dir) {
-		if i := strings.Index(f, "$"); i >= 0 {
+		if strings.Contains(f, "$") {
 			r, ok := interpolate(f, vals)
 			if !ok {
-				under = append(under, infolder.Physical(filepath.Dir(f[:i])))
+				under = append(under, infolder.Physical(dir))
 				continue
 			}
 			f = filepath.Clean(r)

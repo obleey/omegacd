@@ -467,7 +467,8 @@ func TestOpens(t *testing.T) {
 			t.Errorf("by a variable in its name, %s: want %v", w, want)
 		}
 	}
-	// a variable's value, from the folder's .env, may name a folder: the one it names holds it; a default too
+	// a variable's value, from the folder's .env, may name a folder: the one it names holds it; a default too; one not
+	// told may be anywhere in the folder
 	os.WriteFile(filepath.Join(dir, ".env"), []byte("WEB_ENV=data/web.env\nEMPTY=\n"), 0o644)
 	for f, held := range map[string]map[string]bool{
 		"${WEB_ENV}":              {dir + "/data": true, dir + "/pgdata": false},
@@ -476,8 +477,10 @@ func TestOpens(t *testing.T) {
 		"${EMPTY:-data/a.env}":    {dir + "/data": true, dir + "/pgdata": false},
 		"conf/${EMPTY-x}a.env":    {dir + "/conf": true, dir + "/data": false},
 		"${UNSET}":                {dir + "/data": true, dir + "/pgdata": true, filepath.Dir(dir): true},
-		"conf/${A:-${B}}.env":     {dir + "/conf": true, dir + "/conf/sub": true, dir + "/data": false},
-		"conf/${A:?needed}/a.env": {dir + "/conf/x": true, dir + "/data": false},
+		"conf/${A:-${B}}.env":     {dir + "/conf": true, dir + "/data": true}, // not told: its value may hold a ..
+		"data/${A:?x}":            {dir + "/other": true, dir + "/pgdata": true},
+		"data/${B:+../other/e}":   {dir + "/other": true},
+		"conf/${A:?needed}/a.env": {dir + "/conf/x": true, dir + "/data": true},
 	} {
 		os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("services:\n  web:\n    image: x\n    env_file: \""+f+"\"\n"), 0o644)
 		for w, want := range held {
