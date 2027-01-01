@@ -457,6 +457,25 @@ func TestOpens(t *testing.T) {
 			t.Errorf("by a variable in its name, %s: want %v", w, want)
 		}
 	}
+	// a variable's value, from the folder's .env, may name a folder: the one it names holds it; a default too
+	os.WriteFile(filepath.Join(dir, ".env"), []byte("WEB_ENV=data/web.env\nEMPTY=\n"), 0o644)
+	for f, held := range map[string]map[string]bool{
+		"${WEB_ENV}":              {dir + "/data": true, dir + "/pgdata": false},
+		"$WEB_ENV":                {dir + "/data": true, dir + "/pgdata": false},
+		".env.${S:-x/y}":          {dir + "/.env.x": true, dir + "/data": false},
+		"${EMPTY:-data/a.env}":    {dir + "/data": true, dir + "/pgdata": false},
+		"conf/${EMPTY-x}a.env":    {dir + "/conf": true, dir + "/data": false},
+		"${UNSET}":                {dir + "/data": true, dir + "/pgdata": true, filepath.Dir(dir): true},
+		"conf/${A:-${B}}.env":     {dir + "/conf": true, dir + "/conf/sub": true, dir + "/data": false},
+		"conf/${A:?needed}/a.env": {dir + "/conf/x": true, dir + "/data": false},
+	} {
+		os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("services:\n  web:\n    image: x\n    env_file: \""+f+"\"\n"), 0o644)
+		for w, want := range held {
+			if opens(app, dir)(w) != want {
+				t.Errorf("%s, %s: want %v", f, w, want)
+			}
+		}
+	}
 }
 
 // A container of the project that can write a file compose opens stops before the load, so it can't make that file a

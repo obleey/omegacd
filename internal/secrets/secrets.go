@@ -74,11 +74,12 @@ func (Decryptor) DecryptDir(dir string, identities []string) ([]string, error) {
 			return nil
 		}
 		out := filepath.Join(filepath.Dir(path), DecryptedName(e.Name()))
-		data, err := infolder.ReadFile(path) // a FIFO a container swapped in since the walk is refused, not waited on (Q572)
+		rel, _ := filepath.Rel(dir, path)
+		// through root: a FIFO, or a link out of the folder, a container swapped in since the walk is refused (Q572)
+		data, err := infolder.ReadIn(root, rel)
 		if err != nil {
 			return err
 		}
-		rel, _ := filepath.Rel(dir, path)
 		plain, err := decryptData(data, formatFor(out), ids, rel)
 		if err != nil {
 			return err

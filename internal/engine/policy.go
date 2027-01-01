@@ -329,21 +329,47 @@ func through(app domain.Application, p *types.Project, dir string) func(string) 
 
 // opens reports whether a folder holds a file compose opens for app's project in dir, as the files name them before
 // the load: a writer there could make one a FIFO once the Agent checked it, and compose's open would wait for good
-// (Q572). A file named by a variable is in the folder its name leads to up to the variable: anywhere under it when a
-// folder's name holds the variable.
+// (Q572). A name holding variables is interpolated as compose does, from the folder's .env alone; one it can't tell
+// (a variable unset without a default, a default naming another) may be anywhere under the part before the first.
 func opens(app domain.Application, dir string) func(string) bool {
+	vals := readEnv(dir, filepath.Join(dir, ".env"))
 	var files, under []string
 	for _, f := range composeReads(app, dir) {
-		if d := filepath.Dir(f); strings.Contains(d, "$") {
-			under = append(under, infolder.Physical(filepath.Dir(d[:strings.Index(d, "$")])))
-			continue
+		if i := strings.Index(f, "$"); i >= 0 {
+			r, ok := interpolate(f, vals)
+			if !ok {
+				under = append(under, infolder.Physical(filepath.Dir(f[:i])))
+				continue
+			}
+			f = filepath.Clean(r)
 		}
-		files = append(files, f) // a variable only in the file's own name: its folder is known
+		files = append(files, f)
 	}
 	held := holds(files)
 	return func(w string) bool {
 		return held(w) || slices.ContainsFunc(under, func(u string) bool { return infolder.Within(w, u) || infolder.Within(u, w) })
 	}
+}
+
+// variable is one in a path: ${NAME}, ${NAME-default} or ${NAME:-default} with no variable in the default, or $NAME.
+var variable = regexp.MustCompile(`\$\{(\w+)(?:(:?-)([^}$]*))?\}|\$(\w+)`)
+
+// interpolate is p with its variables from vals, as compose interpolates a path; false when one isn't set and has no
+// default, or it holds a form it doesn't know.
+func interpolate(p string, vals map[string]string) (string, bool) {
+	ok := true
+	out := variable.ReplaceAllStringFunc(p, func(m string) string {
+		s := variable.FindStringSubmatch(m)
+		if v, set := vals[s[1]+s[4]]; set && (v != "" || s[2] != ":-") {
+			return v
+		}
+		if s[2] != "" {
+			return s[3]
+		}
+		ok = false
+		return ""
+	})
+	return out, ok && !strings.Contains(out, "$")
 }
 
 // holds reports whether a folder holds one that resolving a path of paths reads.

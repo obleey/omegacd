@@ -180,9 +180,10 @@ func Open(open func(name string, flag int, perm fs.FileMode) (*os.File, error), 
 	return f, nil
 }
 
-// ReadFile is os.ReadFile through Open.
-func ReadFile(p string) ([]byte, error) {
-	f, err := Open(os.OpenFile, p, os.O_RDONLY, 0)
+// ReadIn is root's file name read through Open: through no link out of root, which a container of the app may have
+// swapped in since it was checked (Q572).
+func ReadIn(root *os.Root, name string) ([]byte, error) {
+	f, err := Open(root.OpenFile, name, os.O_RDONLY, 0)
 	if err != nil {
 		return nil, err
 	}
