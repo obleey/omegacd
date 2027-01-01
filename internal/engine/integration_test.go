@@ -1346,7 +1346,8 @@ func TestOwnWriterOfWhatComposeOpens(t *testing.T) {
 		logs := &syncBuffer{}
 		e := newTestEngine(t)
 		e.cfg.Log = slog.New(slog.NewTextHandler(logs, nil))
-		app, dir := testApp(t, e), enginetest.TempDir(t)
+		dir := enginetest.TempDir(t) // before the app: its cleanup, removing the writer, runs first
+		app := testApp(t, e)
 		if err := os.Chmod(dir, 0o777); err != nil { // the container writes there: an engine's user isn't the test's on CI
 			t.Fatal(err)
 		}

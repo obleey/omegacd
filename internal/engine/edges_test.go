@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -82,6 +83,21 @@ func TestLoadFailures(t *testing.T) {
 	}
 	if _, err := e.Inspect(ctx, app, "image", "x"); err == nil || !strings.Contains(err.Error(), `cannot inspect kind "image"`) {
 		t.Errorf("an unknown kind: %v", err)
+	}
+}
+
+// Drift hashes the files the containers mount where they run: one there that isn't a regular file, a config made a
+// FIFO, is an error, not waited on (Q572).
+func TestDriftOfAFIFO(t *testing.T) {
+	files := map[string]string{"c.txt": "c", "compose.yaml": "services:\n  a:\n    image: x\n    configs: [c]\nconfigs:\n  c:\n    file: ./c.txt\n"}
+	stage, live := project(t, files), project(t, files)
+	os.Remove(filepath.Join(live, "c.txt"))
+	if err := syscall.Mkfifo(filepath.Join(live, "c.txt"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := unitEngine(t).Drift(t.Context(), domain.Application{Name: "p"}, stage, live); !errors.Is(err, domain.ErrInvalid) ||
+		!strings.Contains(err.Error(), "c.txt is not a regular file") {
+		t.Errorf("want a refusal naming it: %v", err)
 	}
 }
 

@@ -46,6 +46,10 @@ func (e scriptedEngine) Diff(context.Context, domain.Application, string, string
 	return e.drift, nil
 }
 
+func (e scriptedEngine) Drift(context.Context, domain.Application, string, string) ([]domain.ServiceDiff, error) {
+	return e.drift, nil
+}
+
 func (scriptedEngine) ProjectFiles(context.Context, domain.Application, string, string) ([]domain.Resource, error) {
 	return nil, nil
 }

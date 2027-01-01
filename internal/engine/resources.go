@@ -17,8 +17,7 @@ import (
 	"github.com/obleey/omegacd/internal/domain"
 )
 
-// ProjectFiles lists the files of the deployed Revision's project in dir, as if in asDir when set (dir then a staged
-// copy, Q572), and remembers its services for Status.
+// ProjectFiles lists the files of the project in dir, as if in asDir when set (dir then a staged copy, Q572).
 func (e *Engine) ProjectFiles(ctx context.Context, app domain.Application, dir, asDir string) ([]domain.Resource, error) {
 	p, err := e.load(ctx, app, dir)
 	if err != nil {
@@ -27,7 +26,6 @@ func (e *Engine) ProjectFiles(ctx context.Context, app domain.Application, dir, 
 	if asDir != "" {
 		rebase(p, dir, asDir)
 	}
-	e.remember(app, p)
 	found := map[[2]string]*domain.Resource{}
 	add := func(kind, path, target, service string) {
 		if _, err := os.Stat(path); err != nil || !insideDir(p.WorkingDir, path) {

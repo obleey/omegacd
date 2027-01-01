@@ -211,7 +211,7 @@ func TestRemovalFailures(t *testing.T) {
 	ctx := t.Context()
 	db := openDB(t, filepath.Join(t.TempDir(), "agent.db"))
 	defer db.Close()
-	ag := New(db, nil, nil, nil, removeFails{}, nil)
+	ag := New(db, nil, NewWorkDir(filepath.Join(t.TempDir(), "work"), db, nil, nil), nil, removeFails{}, nil)
 	if err := ag.Forget(ctx, "nope"); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("forget an unknown app: %v", err)
 	}

@@ -68,7 +68,12 @@ func TestReportsReadTheRevision(t *testing.T) {
 			}
 		}
 	}()
-	defer func() { close(stop); <-done }()
+	defer func() {
+		if stop != nil {
+			close(stop)
+			<-done
+		}
+	}()
 	bounded := func(what string, f func() error) {
 		t.Helper()
 		res := make(chan error, 1)
@@ -99,7 +104,36 @@ func TestReportsReadTheRevision(t *testing.T) {
 		})
 		bounded("a Self-Heal", func() error { return ag.selfHeal(ctx, name) })
 	}
-	if entries, err := os.ReadDir(filepath.Join(ag.work.Root, stagingDir)); err != nil || len(entries) != 0 {
+	close(stop)
+	<-done
+	stop = nil
+
+	// a file its container mounts, rewritten in the folder, is drift, as it was when the folder was loaded, and
+	// Self-Heal puts it back; one made a FIFO is drift too, not waited on
+	os.WriteFile(filepath.Join(a.Dir, ".env"), []byte("SECRET=s1\n"), 0o600)
+	os.WriteFile(filepath.Join(a.Dir, "app.env"), []byte("A=1\n"), 0o644)
+	os.WriteFile(filepath.Join(a.Dir, "conf.txt"), []byte("rewritten"), 0o644)
+	if rep, err := ag.statusReport(ctx, name); err != nil || !rep.Drifted {
+		t.Fatalf("a rewritten bind-mounted file: no drift: %v, %v", rep, err)
+	}
+	bounded("a Self-Heal of a rewritten file", func() error { return ag.selfHeal(ctx, name) })
+	if d, err := ag.Drift(ctx, name); err != nil || len(d) != 0 {
+		t.Fatalf("after the Self-Heal: %v, %v", d, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(a.Dir, "conf.txt")); string(b) != "conf" {
+		t.Errorf("conf.txt after the Self-Heal: %q", b)
+	}
+	os.Remove(filepath.Join(a.Dir, "conf.txt"))
+	syscall.Mkfifo(filepath.Join(a.Dir, "conf.txt"), 0o644)
+	bounded("a Drift of a FIFO", func() error {
+		if d, err := ag.Drift(ctx, name); err == nil && len(d) == 0 {
+			t.Error("a FIFO where a file is mounted: no drift")
+		}
+		return nil
+	})
+	os.Remove(filepath.Join(a.Dir, "conf.txt"))
+	os.WriteFile(filepath.Join(a.Dir, "conf.txt"), []byte("conf"), 0o644)
+	if entries, err := os.ReadDir(filepath.Join(ag.work.Root, stagingDir)); err != nil || len(entries) != 1 || entries[0].Name() != deployedDir {
 		t.Errorf("staged folders left: %v, %v", entries, err)
 	}
 	if strings.Contains(string(before.LiveState), "s1") {

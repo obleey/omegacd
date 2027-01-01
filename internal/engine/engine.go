@@ -488,16 +488,36 @@ func checkNoBuild(p *types.Project) error {
 }
 
 func (e *Engine) Diff(ctx context.Context, app domain.Application, dir, asDir string) ([]domain.ServiceDiff, error) {
+	return e.diff(ctx, app, dir, asDir, false)
+}
+
+// Drift is Diff of the deployed Revision staged in stage, as if in dir, the files its containers mount (bound,
+// configs, secrets) hashed where they run, in dir: one a container rewrote is drift, as a Diff of dir itself told
+// (Q572). They are read without waiting: a FIFO there is an error.
+func (e *Engine) Drift(ctx context.Context, app domain.Application, stage, dir string) ([]domain.ServiceDiff, error) {
+	return e.diff(ctx, app, stage, dir, true)
+}
+
+func (e *Engine) diff(ctx context.Context, app domain.Application, dir, asDir string, deployed bool) ([]domain.ServiceDiff, error) {
 	hc := e.hc
 	p, err := e.load(ctx, app, dir)
 	if err != nil {
 		return nil, err
 	}
-	if asDir == "" {
+	if asDir == "" || deployed {
 		e.remember(app, p)
 	}
-	if asDir != "" { // content hashes were computed from the staged files already
+	if asDir != "" { // content hashes were computed from the staged files already: a Diff's are the new Revision's
 		rebase(p, dir, asDir)
+	}
+	if deployed { // those of the files in asDir, where the containers mount them
+		for name, s := range p.Services {
+			delete(s.Labels, contentHashLabel)
+			p.Services[name] = s
+		}
+		if err := addContentHashes(p); err != nil {
+			return nil, err
+		}
 	}
 	ctrs, err := containers(ctx, hc.cli.Client(), app.Name)
 	if err != nil {
