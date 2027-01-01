@@ -335,7 +335,7 @@ func addContentHashes(p *types.Project) error {
 		n := 0
 		add := func(kind, id, file, content string) error {
 			if file != "" {
-				b, err := readRegular(file)
+				b, err := infolder.ReadFile(file) // not waiting on a FIFO a container made since the load (Q572)
 				if err != nil {
 					return fmt.Errorf("service %q %s %q: %w", name, kind, id, err)
 				}
@@ -381,20 +381,6 @@ func addContentHashes(p *types.Project) error {
 		p.Services[name] = s
 	}
 	return nil
-}
-
-// readRegular reads file, refusing one that isn't a regular file without waiting on it: a FIFO a container made after
-// the load checked it (Q572).
-func readRegular(file string) ([]byte, error) {
-	f, err := os.OpenFile(file, os.O_RDONLY|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
-		return nil, fmt.Errorf("%w: %s is not a regular file", domain.ErrInvalid, file)
-	}
-	return io.ReadAll(f)
 }
 
 func insideDir(dir, path string) bool {

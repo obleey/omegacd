@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -13,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/obleey/omegacd/internal/domain"
+	"github.com/obleey/omegacd/internal/infolder"
 	"github.com/obleey/omegacd/internal/secrets"
 )
 
@@ -121,26 +123,40 @@ func writeEntry(root *os.Root, f domain.File, content []byte) error {
 			return err
 		}
 	} else if statErr == nil {
-		if cur, err := root.ReadFile(target); err == nil && bytes.Equal(cur, content) {
+		if cur, err := readIn(root, target); err == nil && bytes.Equal(cur, content) {
 			if fi.Mode().Perm() == perm {
 				return nil
 			}
 			return root.Chmod(target, perm)
 		}
 	}
-	// Truncate in place instead of rename so the inode stays the same for Docker bind mounts.
-	file, err := root.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
+	// Truncate in place instead of rename so the inode stays the same for Docker bind mounts. What stands there now may
+	// not be what the Lstat saw: a container of the app may have swapped a FIFO in (Q572).
+	file, err := infolder.Open(root.OpenFile, target, os.O_WRONLY|os.O_CREATE, perm)
 	if err != nil {
 		return err
 	}
-	_, err = file.Write(content)
+	err = file.Truncate(0)
+	if err == nil {
+		_, err = file.Write(content)
+	}
+	if err == nil {
+		err = file.Chmod(perm)
+	}
 	if cerr := file.Close(); err == nil {
 		err = cerr
 	}
-	if err != nil { // coverage: unreachable, a file just opened for writing; only a full disk fails
-		return err
+	return err
+}
+
+// readIn is root's file name, read without waiting on it (infolder.Open).
+func readIn(root *os.Root, name string) ([]byte, error) {
+	f, err := infolder.Open(root.OpenFile, name, os.O_RDONLY, 0)
+	if err != nil {
+		return nil, err
 	}
-	return root.Chmod(target, perm)
+	defer f.Close()
+	return io.ReadAll(f)
 }
 
 // prune deletes files under root not in keep, then empty directories. Through root: a folder swapped for a link since
@@ -179,7 +195,7 @@ func prune(root *os.Root, keep map[string]bool) error {
 // folders named in kids.
 func Claim(dir, name string, owned bool, kids []string) error {
 	marker := filepath.Join(dir, domain.MarkerFile)
-	b, err := os.ReadFile(marker)
+	b, err := infolder.ReadFile(marker) // not waiting on a FIFO a container made there (Q572)
 	if err == nil && string(b) == name || err != nil && (owned || !hasFiles(dir) || onlyDirs(dir, kids)) {
 		if err == nil {
 			os.Remove(marker) // a marker left behind is name's own, and the next Write deletes it (Q141)

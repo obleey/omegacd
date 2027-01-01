@@ -329,14 +329,21 @@ func through(app domain.Application, p *types.Project, dir string) func(string) 
 
 // opens reports whether a folder holds a file compose opens for app's project in dir, as the files name them before
 // the load: a writer there could make one a FIFO once the Agent checked it, and compose's open would wait for good
-// (Q572). One named by a variable may be anywhere in the folder.
+// (Q572). A file named by a variable is in the folder its name leads to up to the variable: anywhere under it when a
+// folder's name holds the variable.
 func opens(app domain.Application, dir string) func(string) bool {
-	files := composeReads(app, dir)
-	if slices.ContainsFunc(files, func(f string) bool { return strings.Contains(f, "$") }) {
-		dir := infolder.Physical(dir)
-		return func(w string) bool { return infolder.Within(w, dir) || infolder.Within(dir, w) }
+	var files, under []string
+	for _, f := range composeReads(app, dir) {
+		if d := filepath.Dir(f); strings.Contains(d, "$") {
+			under = append(under, infolder.Physical(filepath.Dir(d[:strings.Index(d, "$")])))
+			continue
+		}
+		files = append(files, f) // a variable only in the file's own name: its folder is known
 	}
-	return holds(files)
+	held := holds(files)
+	return func(w string) bool {
+		return held(w) || slices.ContainsFunc(under, func(u string) bool { return infolder.Within(w, u) || infolder.Within(u, w) })
+	}
 }
 
 // holds reports whether a folder holds one that resolving a path of paths reads.

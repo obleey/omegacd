@@ -442,8 +442,8 @@ func TestLoadTellsNoValue(t *testing.T) {
 	os.Remove(filepath.Join(h.app, "plain.env"))
 }
 
-// opens tells the folders holding a file compose opens, as named before the load: one named by a variable, every
-// folder of the project's (Q572).
+// opens tells the folders holding a file compose opens, as named before the load: one named by a variable, any
+// folder under where its name leads to the variable (Q572).
 func TestOpens(t *testing.T) {
 	dir, _ := filepath.EvalSymlinks(t.TempDir())
 	app := domain.Application{Name: "web"}
@@ -457,6 +457,14 @@ func TestOpens(t *testing.T) {
 	for w, want := range map[string]bool{dir + "/data": true, filepath.Dir(dir): true, t.TempDir(): false} {
 		if opens(app, dir)(w) != want {
 			t.Errorf("by a variable, %s: want %v", w, want)
+		}
+	}
+	// a variable in the file's name only: in the folder named, so a database's own folder beside it holds none
+	os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("services:\n  web:\n    image: x\n    env_file: .env.${STAGE:-prod}\n"+
+		"  db:\n    image: postgres\n    volumes: [\"./pgdata:/var/lib/postgresql/data\"]\n"), 0o644)
+	for w, want := range map[string]bool{dir + "/pgdata": false, dir: true, filepath.Dir(dir): true} {
+		if opens(app, dir)(w) != want {
+			t.Errorf("by a variable in its name, %s: want %v", w, want)
 		}
 	}
 }
@@ -597,18 +605,6 @@ func TestWritersStopBeforeTheLoad(t *testing.T) {
 	}
 	if err := e.Sync(t.Context(), app, dir, domain.SyncOptions{}); err == nil || !strings.Contains(err.Error(), "list containers") {
 		t.Errorf("a list that fails: %v", err)
-	}
-}
-
-// A file the Agent hashes that a container made a FIFO since the load checked it is refused, not waited on.
-func TestReadRegular(t *testing.T) {
-	dir := t.TempDir()
-	syscall.Mkfifo(filepath.Join(dir, "f"), 0o644)
-	if _, err := readRegular(filepath.Join(dir, "f")); !errors.Is(err, domain.ErrInvalid) {
-		t.Errorf("a FIFO: %v", err)
-	}
-	if _, err := readRegular(filepath.Join(dir, "none")); err == nil {
-		t.Error("none: want an error")
 	}
 }
 
