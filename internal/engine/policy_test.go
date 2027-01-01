@@ -509,7 +509,7 @@ func TestWritersStopBeforeTheLoad(t *testing.T) {
 	var swapper chan struct{} // closed to stop the container's writing; it closes done once it has
 	var done chan struct{}
 	var calls []string
-	failList, failStop, running := false, false, false
+	failList, failStop, failWait, running := false, false, false, false
 	swap := func() { // what the container does: .env a FIFO, then a file again, over and over
 		mu.Lock()
 		stop, d := make(chan struct{}), make(chan struct{})
@@ -553,6 +553,8 @@ func TestWritersStopBeforeTheLoad(t *testing.T) {
 			<-done
 			running = false
 			w.WriteHeader(http.StatusNoContent)
+		case strings.HasSuffix(r.URL.Path, "/c1/wait") && !failWait:
+			w.Write([]byte(`{"StatusCode":0}`))
 		case strings.HasSuffix(r.URL.Path, "/c1/start"):
 			running = true
 			w.WriteHeader(http.StatusNoContent)
@@ -614,6 +616,13 @@ func TestWritersStopBeforeTheLoad(t *testing.T) {
 	}
 	// the engine failing: nothing loaded
 	mu.Lock()
+	failWait = true
+	mu.Unlock()
+	if err := e.Validate(t.Context(), app, dir); err == nil || !strings.Contains(err.Error(), "stop container web-s-1") {
+		t.Errorf("a wait that fails: %v", err)
+	}
+	mu.Lock()
+	failWait, running = false, true
 	failStop = true
 	mu.Unlock()
 	if err := e.Validate(t.Context(), app, dir); err == nil || !strings.Contains(err.Error(), "stop container web-s-1") {

@@ -249,6 +249,13 @@ func (e *Engine) stopWriters(ctx context.Context, project string, writes func(fo
 			if _, err := cl.ContainerStop(ctx, ct.ID, client.ContainerStopOptions{}); err != nil {
 				return stopped, fmt.Errorf("stop container %s: %w", canonicalName(ct), err)
 			}
+			// Docker 26 can answer the stop before the container is down: wait, or the load runs beside it
+			wait := cl.ContainerWait(ctx, ct.ID, client.ContainerWaitOptions{Condition: container.WaitConditionNotRunning})
+			select {
+			case err := <-wait.Error:
+				return stopped, fmt.Errorf("stop container %s: %w", canonicalName(ct), err)
+			case <-wait.Result:
+			}
 			stopped = append(stopped, ct.ID)
 			break
 		}
