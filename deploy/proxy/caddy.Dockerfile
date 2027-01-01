@@ -1,6 +1,6 @@
-# omegacd-caddy (Q406): Caddy with caddy-dns/cloudflare, for OMEGACD_TLS=cloudflare-dns only (proxy/caddy-cloudflare-dns.yaml);
-# built by each release for amd64 and arm64, its digest in the release's SHA256SUMS and in its install.sh. Other DNS
-# providers on request. Its bases by digest (E5).
+# omegacd-caddy (Q406, Q572): Caddy with caddy-dns/cloudflare, the Caddy of proxy/caddy.yaml in every OMEGACD_TLS mode;
+# built by each release for amd64 and arm64 with the fixes since Caddy's own image, its digest in the release's
+# SHA256SUMS and in its install.sh. Other DNS providers on request. Its bases by digest (E5).
 FROM caddy:2.11-builder@sha256:409a9e515de42fb07fda78ac23b0c37f75d6a039858c399cad3de5c1c97eeeeb AS build
 # and two of Caddy's modules past the fixes its release lacks (Q572); Renovate keeps each version
 RUN xcaddy build --with github.com/caddy-dns/cloudflare@v0.2.4 \

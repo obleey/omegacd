@@ -3,13 +3,14 @@
 # Q277-Q280), the files as shipped, side by side: https with http redirected, the login cookie Secure, an Agent
 # enrolled over wss:// trusting the proxy's certificate, the client's address taken from X-Forwarded-For only as the
 # proxy set it (Q278), the Agent's connection kept through 75 s of quiet, past nginx's 60 s idle timeout (Q51), and
-# a recreated Control Plane found again. Certificates: Caddy's own for localhost; Traefik and nginx a test CA's (the
+# a recreated Control Plane found again. Caddy is omegacd-caddy built from caddy.Dockerfile, as caddy.yaml runs it
+# (Q572). Certificates: Caddy's own for localhost; Traefik and nginx a test CA's (the
 # Traefik's Let's Encrypt resolver pointed nowhere). The binary is OMEGACD_BIN on Linux; elsewhere a Linux build.
 set -u # no pipefail: grep -q closing the pipe early must not fail a check
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 BIN=${OMEGACD_BIN:-$ROOT/bin/omegacd}
 D=${TMPDIR:-/tmp} T=$(mktemp -d "${D%/}/omegacd-e2ep.XXXX")
-IMAGE=omegacd-e2e:proxies PROXIES="caddy traefik nginx"
+IMAGE=omegacd-e2e:proxies CADDY=omegacd-e2e:caddy-proxies PROXIES="caddy traefik nginx"
 mkdir -p "$T/bc" "$T/tls"
 fail=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fail=1; fi; }
@@ -24,7 +25,7 @@ cleanup() {
     [ -z "${APID[$p]:-}" ] || { kill ${APID[$p]}; wait ${APID[$p]}; } 2>/dev/null
     dc $p down -v >/dev/null 2>&1
   done
-  docker rmi $IMAGE >/dev/null 2>&1
+  docker rmi $IMAGE $CADDY >/dev/null 2>&1
   rm -rf "$T"
 }
 declare -A APID CA TOKEN N
@@ -38,7 +39,11 @@ if [ "$(uname)" != Linux ]; then
     { echo "FAIL  build a Linux binary"; exit 1; }
 fi
 cp "$LBIN" "$T/bc/omegacd"
+# omegacd-caddy, caddy.yaml's image (Q572), built meanwhile: as the release builds it
+docker build -q -t $CADDY -f "$ROOT/deploy/proxy/caddy.Dockerfile" "$ROOT/deploy/proxy" > "$T/caddy-build.log" 2>&1 &
+CBUILD=$!
 check "the image builds from the Dockerfile" 'docker buildx build -q --load --build-context go="$T/bc" -t $IMAGE "$ROOT" >/dev/null 2>&1'
+check "omegacd-caddy builds from caddy.Dockerfile" 'wait $CBUILD || { tail -5 "$T/caddy-build.log"; false; }'
 
 # the test CA and localhost's certificate, named as certbot names them
 (cd "$T/tls" && openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -days 1 -subj /CN=e2e-ca &&
@@ -52,8 +57,8 @@ for p in $PROXIES; do
   mkdir -p "$T/$p" && cp "$ROOT/deploy/compose.yaml" "$T/$p/" && cp -R "$ROOT/deploy/proxy" "$T/$p/" && touch "$T/$p/known_hosts" # as install.sh's
   # omegacd.yaml as install.sh writes it: config example's, 0640, its group the one the containers join (M7-10)
   "$BIN" config example --section controlPlane,sourceServer > "$T/$p/omegacd.yaml" && chmod 0640 "$T/$p/omegacd.yaml"
-  printf 'OMEGACD_IMAGE=%s\nOMEGACD_PORT=%s\nOMEGACD_CONFIG_GID=%s\nOMEGACD_DOMAIN=localhost\nOMEGACD_PROXY_NET=%s\nOMEGACD_TLS_DIR=%s\nOMEGACD_ACME_EMAIL=e2e@example.com\n' \
-    $IMAGE ${PORT[$p]} "$(id -g)" ${NET[$p]} "$T/tls" > "$T/$p/.env"
+  printf 'OMEGACD_IMAGE=%s\nOMEGACD_PORT=%s\nOMEGACD_CONFIG_GID=%s\nOMEGACD_DOMAIN=localhost\nOMEGACD_PROXY_NET=%s\nOMEGACD_TLS_DIR=%s\nOMEGACD_ACME_EMAIL=e2e@example.com\nOMEGACD_CADDY_IMAGE=%s\n' \
+    $IMAGE ${PORT[$p]} "$(id -g)" ${NET[$p]} "$T/tls" $CADDY > "$T/$p/.env"
   { printf 'services:\n  omegacd:\n    environment: {OMEGACD_LOG_LEVEL: debug}\n'
     printf '  %s:\n    ports: !override ["%s:443", "%s:80"]\n' $p ${HTTPS[$p]} ${HTTP[$p]}
   } > "$T/$p/test.yaml"
@@ -65,9 +70,10 @@ for p in $PROXIES; do
   dc $p up -d --quiet-pull > "$T/$p/up.log" 2>&1 &
 done
 wait
-caddy=$(sed -n 's/^ *image: \(caddy:.*\)/\1/p' "$ROOT/deploy/proxy/caddy.yaml") # the Caddy caddy.yaml runs
+check "caddy.yaml runs omegacd-caddy, OMEGACD_CADDY_IMAGE's (Q572)" \
+  '[ "$(docker inspect -f {{.Config.Image}} e2e-px-caddy-caddy-1)" = $CADDY ] && grep -qx "    image: \${OMEGACD_CADDY_IMAGE:-ghcr.io/obleey/omegacd-caddy:2.11}" "$ROOT/deploy/proxy/caddy.yaml"'
 out=$(docker run --rm -e OMEGACD_DOMAIN=omegacd.example.com -v "$ROOT/deploy/proxy/Caddyfile.cloudflare:/etc/caddy/Caddyfile:ro" \
-  -v "$ROOT/deploy/proxy/tls:/etc/caddy/tls:ro" "$caddy" caddy validate --config /etc/caddy/Caddyfile 2>&1)
+  -v "$ROOT/deploy/proxy/tls:/etc/caddy/tls:ro" $CADDY caddy validate --config /etc/caddy/Caddyfile 2>&1)
 check "caddy: the Cloudflare variant is a valid Caddyfile (M7-04 row 1)" 'echo "$out" | grep -q "Valid configuration" || { echo "$out" | tail -5; false; }'
 check "caddy.yaml takes it from OMEGACD_CADDYFILE" \
   'OMEGACD_CADDYFILE=Caddyfile.cloudflare dc caddy config 2>/dev/null | grep -q "source: .*/proxy/Caddyfile.cloudflare"'
